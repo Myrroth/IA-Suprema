@@ -76,6 +76,22 @@ class Settings:
         self.save()
         return True
 
+    def remove_root(self, root: str) -> bool:
+        """Revoga acesso a uma pasta e salva imediatamente a configuração."""
+        candidate = Path(os.path.expanduser(root)).resolve(strict=False)
+        retained = []
+        removed = False
+        for item in self.approved_roots:
+            existing = Path(item).resolve(strict=False)
+            if existing == candidate:
+                removed = True
+            else:
+                retained.append(str(existing))
+        if removed:
+            self.approved_roots = retained
+            self.save()
+        return removed
+
     def save(self) -> None:
         APP_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         temporary = APP_CONFIG_DIR / "settings.json.tmp"
