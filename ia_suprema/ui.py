@@ -1,0 +1,242 @@
+from __future__ import annotations
+
+import json
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, scrolledtext
+
+from .agent import SupremaAgent
+from .config import DEFAULT_DB, Settings
+from .memory import ConversationMemory
+from .runtime import LocalModelRuntime
+from .tools import ToolExecutor
+
+BG, PANEL, ALT = "#10151F", "#171F2D", "#202B3B"
+FG, MUTED, ACCENT, PURPLE, RED = "#E8EEF7", "#96A4B8", "#65DCCB", "#A99BFF", "#F28B82"
+
+
+class SupremaApp:
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        root.title("IA Suprema")
+        root.geometry("980x720")
+        root.minsize(740, 560)
+        root.configure(bg=BG)
+
+        self.settings = Settings.load()
+        self.runtime = LocalModelRuntime(self.settings)
+        self.memory = ConversationMemory(DEFAULT_DB)
+        self.tools = ToolExecutor(self.settings)
+        self.agent: SupremaAgent | None = None
+        self.pending: dict | None = None
+        self.busy = False
+        self._build()
+        self._append("system", "Bem-vindo à IA Suprema. Seus dados ficam neste computador.")
+        self._append("system", "Adicione uma pasta aprovada para permitir que eu trabalhe nos seus arquivos.")
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        threading.Thread(target=self._boot, daemon=True).start()
+
+    def _build(self) -> None:
+        header = tk.Frame(self.root, bg=BG, padx=22, pady=16)
+        header.pack(fill="x")
+        brand = tk.Frame(header, bg=BG)
+        brand.pack(side="left", fill="x", expand=True)
+        tk.Label(brand, text="IA SUPREMA", bg=BG, fg=ACCENT, font=("Noto Sans", 18, "bold")).pack(anchor="w")
+        tk.Label(brand, text="Assistente local • privada • sob seu controle", bg=BG, fg=MUTED, font=("Noto Sans", 9)).pack(anchor="w")
+        self.status = tk.Label(header, text="INICIANDO", bg=ALT, fg=PURPLE, padx=12, pady=7, font=("Noto Sans", 9, "bold"))
+        self.status.pack(side="right")
+
+        toolbar = tk.Frame(self.root, bg=PANEL, padx=14, pady=9)
+        toolbar.pack(fill="x", padx=18)
+        tk.Button(toolbar, text="＋ Autorizar pasta", command=self.add_workspace, bg=ALT, fg=FG, relief="flat", padx=12, pady=7).pack(side="left")
+        self.roots_label = tk.Label(toolbar, text=self._roots_summary(), bg=PANEL, fg=MUTED, font=("Noto Sans", 9), anchor="w")
+        self.roots_label.pack(side="left", padx=12, fill="x", expand=True)
+        tk.Button(toolbar, text="Limpar conversa", command=self.clear_conversation, bg=ALT, fg=FG, relief="flat", padx=10, pady=7).pack(side="right")
+
+        body = tk.Frame(self.root, bg=BG, padx=18, pady=14)
+        body.pack(fill="both", expand=True)
+        self.chat = scrolledtext.ScrolledText(
+            body, wrap="word", state="disabled", bg=PANEL, fg=FG,
+            insertbackground=FG, relief="flat", borderwidth=0,
+            padx=18, pady=16, font=("Noto Sans", 10),
+        )
+        self.chat.pack(fill="both", expand=True)
+        for tag, color in (("user", ACCENT), ("assistant", FG), ("system", MUTED), ("action", PURPLE), ("error", RED)):
+            self.chat.tag_config(tag, foreground=color)
+
+        self.action_bar = tk.Frame(self.root, bg=BG, padx=18, pady=4)
+        self.approve = tk.Button(
+            self.action_bar, text="Autorizar e executar", command=self.approve_action,
+            bg=ACCENT, fg=BG, relief="flat", padx=14, pady=8,
+            font=("Noto Sans", 9, "bold"),
+        )
+        self.reject = tk.Button(
+            self.action_bar, text="Recusar", command=self.reject_action,
+            bg=ALT, fg=FG, relief="flat", padx=14, pady=8,
+        )
+
+        composer = tk.Frame(self.root, bg=PANEL, padx=12, pady=12)
+        composer.pack(fill="x", padx=18, pady=(5, 16))
+        self.entry = tk.Entry(composer, bg=ALT, fg=FG, insertbackground=FG, relief="flat", font=("Noto Sans", 11))
+        self.entry.pack(side="left", fill="x", expand=True, ipady=10, padx=(0, 10))
+        self.entry.bind("<Return>", lambda _event: self.send())
+        self.send_button = tk.Button(
+            composer, text="Enviar  ➤", command=self.send, bg=ACCENT,
+            fg=BG, relief="flat", padx=18, pady=9, font=("Noto Sans", 9, "bold"),
+        )
+        self.send_button.pack(side="right")
+
+    def _roots_summary(self) -> str:
+        roots = self.settings.approved_roots
+        if not roots:
+            return "Nenhuma pasta autorizada"
+        return roots[0] if len(roots) == 1 else f"{len(roots)} pastas autorizadas"
+
+    def _append(self, role: str, text: str) -> None:
+        labels = {"user": "VOCÊ", "assistant": "SUPREMA", "system": "SISTEMA", "action": "AÇÃO PENDENTE", "error": "ERRO"}
+        self.chat.configure(state="normal")
+        self.chat.insert("end", labels.get(role, "SUPREMA") + "\n", role)
+        self.chat.insert("end", text + "\n\n", role)
+        self.chat.configure(state="disabled")
+        self.chat.see("end")
+
+    def _status(self, text: str, color: str = PURPLE) -> None:
+        self.status.configure(text=text.upper(), fg=color)
+
+    def _boot(self) -> None:
+        try:
+            self.runtime.start()
+            self.agent = SupremaAgent(self.runtime, self.memory, self.tools)
+            self.root.after(0, lambda: self._status("LOCAL • PRONTA", ACCENT))
+            self.root.after(0, lambda: self._append("system", "Modelo local carregado."))
+        except Exception as exc:
+            message = str(exc)
+            self.root.after(0, lambda: self._status("CONFIGURAÇÃO PENDENTE", RED))
+            self.root.after(0, lambda: self._append("error", message))
+
+    def add_workspace(self) -> None:
+        selected = filedialog.askdirectory(title="Escolha uma pasta que a IA poderá acessar")
+        if not selected:
+            return
+        try:
+            self.settings.add_root(selected)
+            self.tools = ToolExecutor(self.settings)
+            if self.agent:
+                self.agent.tools = self.tools
+            self.roots_label.configure(text=self._roots_summary())
+            self._append("system", f"Pasta autorizada: {Path(selected).resolve()}")
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Não foi possível autorizar", str(exc), parent=self.root)
+
+    def send(self) -> None:
+        if self.busy or self.pending:
+            return
+        text = self.entry.get().strip()
+        if not text:
+            return
+        if not self.agent:
+            self._append("error", "O modelo ainda não está pronto. Confira a instalação e o log do llama-server.")
+            return
+        self.entry.delete(0, "end")
+        self._append("user", text)
+        self.busy = True
+        self.send_button.configure(state="disabled")
+        self._status("PENSANDO")
+        threading.Thread(target=self._respond_worker, args=(text,), daemon=True).start()
+
+    def _respond_worker(self, text: str) -> None:
+        try:
+            result = self.agent.respond(text)
+            self.root.after(0, lambda: self._show(result))
+        except Exception as exc:
+            message = str(exc)
+            self.root.after(0, lambda: self._finish_error(message))
+
+    def _show(self, result: dict) -> None:
+        self.busy = False
+        if result.get("kind") == "action":
+            self.pending = result
+            preview = (
+                result["reason"] + "\n\nFerramenta: " + result["tool"]
+                + "\n" + json.dumps(result["arguments"], ensure_ascii=False, indent=2)
+            )
+            self._append("action", preview)
+            self.action_bar.pack(fill="x", before=self.root.winfo_children()[-1])
+            self.approve.pack(side="left")
+            self.reject.pack(side="left", padx=8)
+            self.send_button.configure(state="disabled")
+            self._status("AGUARDANDO SUA AUTORIZAÇÃO")
+        else:
+            self.send_button.configure(state="normal")
+            self._append("assistant", result.get("text", ""))
+            self._status("LOCAL • PRONTA", ACCENT)
+
+    def approve_action(self) -> None:
+        if not self.pending or self.busy or not self.agent:
+            return
+        action, self.pending = self.pending, None
+        self.action_bar.pack_forget()
+        self.busy = True
+        self.approve.configure(state="disabled")
+        self._status("EXECUTANDO AÇÃO AUTORIZADA")
+        threading.Thread(target=self._execute_worker, args=(action,), daemon=True).start()
+
+    def _execute_worker(self, action: dict) -> None:
+        try:
+            result = self.agent.execute_approved(action) if self.agent else "Agente indisponível."
+            self.root.after(0, lambda: self._finish_action(result))
+        except Exception as exc:
+            message = str(exc)
+            self.root.after(0, lambda: self._finish_action_error(message))
+
+    def _finish_action(self, result: str) -> None:
+        self.busy = False
+        self.approve.configure(state="normal")
+        self.send_button.configure(state="normal")
+        self._append("assistant", result)
+        self._status("LOCAL • PRONTA", ACCENT)
+
+    def _finish_action_error(self, message: str) -> None:
+        self.busy = False
+        self.approve.configure(state="normal")
+        self.send_button.configure(state="normal")
+        self._append("error", "A ação não foi concluída: " + message)
+        self._status("LOCAL • PRONTA", ACCENT)
+
+    def _finish_error(self, message: str) -> None:
+        self.busy = False
+        self.send_button.configure(state="normal")
+        self._append("error", message)
+        self._status("ERRO", RED)
+
+    def reject_action(self) -> None:
+        if self.pending:
+            self.pending = None
+            self.action_bar.pack_forget()
+            self.send_button.configure(state="normal")
+            self._append("system", "Ação recusada. Nenhuma alteração foi feita.")
+            self._status("LOCAL • PRONTA", ACCENT)
+
+    def clear_conversation(self) -> None:
+        if not messagebox.askyesno("Limpar conversa", "Apagar o histórico local desta conversa?", parent=self.root):
+            return
+        self.memory.clear()
+        self.chat.configure(state="normal")
+        self.chat.delete("1.0", "end")
+        self.chat.configure(state="disabled")
+        self._append("system", "Histórico apagado.")
+
+    def close(self) -> None:
+        self.runtime.stop()
+        self.root.destroy()
+
+
+def main() -> None:
+    root = tk.Tk()
+    SupremaApp(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

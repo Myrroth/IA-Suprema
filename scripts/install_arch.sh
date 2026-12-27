@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "$EUID" -eq 0 ]]; then
+  echo "Execute sem sudo; o script pedirá elevação somente para instalar pacotes." >&2
+  exit 1
+fi
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+sudo pacman -S --needed python tk llama-cpp
+
+mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications"
+printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$ROOT/scripts/launch.sh" > "$HOME/.local/bin/ia-suprema"
+chmod +x "$HOME/.local/bin/ia-suprema"
+cat > "$HOME/.local/share/applications/ia-suprema.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=IA Suprema
+GenericName=Assistente local
+Comment=Assistente de IA local com limite de 4 GiB de RAM
+Exec=ia-suprema
+Icon=applications-science
+Terminal=false
+Categories=Utility;Development;
+StartupNotify=true
+DESKTOP
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database "$HOME/.local/share/applications" || true
+fi
+
+echo "Instalação concluída. Baixe o modelo com:"
+echo "  python '$ROOT/scripts/download_model.py'"
+echo "Depois abra IA Suprema pelo menu de aplicativos."
