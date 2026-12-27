@@ -10,7 +10,7 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 
 - Interface desktop Python/Tkinter.
 - Inferência local por llama.cpp, somente em 127.0.0.1.
-- Modelo inicial Qwen3.5 2B Q4_K_M (arquivo em torno de 1,38 GB).
+- Modelo inicial Qwen3.5 2B Q4_K_M (arquivo de 1,31 GB), validado por SHA-256.
 - Contexto de 2.048 tokens, seis threads, uma requisição paralela.
 - Limite cgroup: MemoryMax=4G e MemorySwapMax=0.
 - Memória de conversa SQLite.
