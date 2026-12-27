@@ -33,8 +33,8 @@
 - [ ] Avaliar uma voz neural Piper pt-BR se houver folga de RAM.
 
 ## Marco 3 — Agente de programação avançado
-- [ ] Criar patches unified-diff com prévia antes de aplicar.
-- [ ] Revisar diff e aprovar mudanças de múltiplos arquivos.
+- [x] Revisar prévia unified-diff antes/depois e aprovar alterações coordenadas de até 8 arquivos, com hashes individuais e backups.
+- [ ] Importar e aplicar patches unified-diff externos.
 - [ ] Executar testes de projetos dentro de sandbox temporário.
 - [ ] Integrar operações Git mais amplas sem shell genérico.
 - [ ] Criar recuperação e desfazer assistido de alterações.
