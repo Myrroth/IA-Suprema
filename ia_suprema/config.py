@@ -1,0 +1,72 @@
+from __future__ import annotations
+import json
+import os
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+APP_CONFIG_DIR = Path.home() / ".config" / "ia-suprema"
+APP_DATA_DIR = Path.home() / ".local/share/ia-suprema"
+MODEL_DIR = APP_DATA_DIR / "models"
+DEFAULT_MODEL = MODEL_DIR / "Qwen3.5-2B-Q4_K_M.gguf"
+DEFAULT_DB = APP_DATA_DIR / "memory.sqlite3"
+
+@dataclass
+class Settings:
+    model_path: str = str(DEFAULT_MODEL)
+    server_binary: str = "llama-server"
+    host: str = "127.0.0.1"
+    port: int = 12345
+    context_size: int = 2048
+    threads: int = 6
+    memory_limit: str = "4G"
+    approved_roots: list[str] = field(default_factory=list)
+
+    @classmethod
+    def load(cls) -> "Settings":
+        APP_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
+        MODEL_DIR.mkdir(parents=True, exist_ok=True)
+        path = APP_CONFIG_DIR / "settings.json"
+        if not path.exists():
+            result = cls()
+            result.save()
+            return result
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            allowed = {key: value for key, value in data.items() if key in cls.__dataclass_fields__}
+            result = cls(**allowed)
+        except (OSError, ValueError, TypeError):
+            result = cls()
+        result.context_size = min(4096, max(1024, int(result.context_size)))
+        result.threads = min(8, max(1, int(result.threads)))
+        result.host, result.port, result.memory_limit = "127.0.0.1", 12345, "4G"
+        result.approved_roots = result.clean_roots(result.approved_roots)
+        return result
+
+    @staticmethod
+    def clean_roots(roots: list[str]) -> list[str]:
+        cleaned = []
+        for item in roots:
+            try:
+                candidate = Path(os.path.expanduser(str(item))).resolve(strict=True)
+                if candidate.is_dir() and str(candidate) not in cleaned:
+                    cleaned.append(str(candidate))
+            except (OSError, RuntimeError):
+                continue
+        return cleaned
+
+    def add_root(self, root: str) -> bool:
+        candidate = Path(os.path.expanduser(root)).resolve(strict=True)
+        if not candidate.is_dir():
+            raise ValueError("A pasta selecionada não é um diretório.")
+        if str(candidate) in self.approved_roots:
+            return False
+        self.approved_roots.append(str(candidate))
+        self.save()
+        return True
+
+    def save(self) -> None:
+        APP_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        temporary = APP_CONFIG_DIR / "settings.json.tmp"
+        temporary.write_text(json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.replace(APP_CONFIG_DIR / "settings.json")

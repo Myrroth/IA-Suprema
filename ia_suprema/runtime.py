@@ -1,0 +1,95 @@
+from __future__ import annotations
+import json
+import shutil
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+from .config import APP_DATA_DIR, Settings
+
+class LocalModelRuntime:
+    """Gerencia llama-server local; nunca expõe a API na rede."""
+    def __init__(self, settings: Settings):
+        self.settings = settings
+        self.process: subprocess.Popen[bytes] | None = None
+        self.log_handle = None
+        self.base_url = f"http://127.0.0.1:{settings.port}"
+
+    def start(self, startup_timeout: int = 180) -> None:
+        model = Path(self.settings.model_path).expanduser()
+        if not model.is_file():
+            raise RuntimeError(f"Modelo não encontrado: {model}. Execute scripts/download_model.py.")
+        binary = shutil.which(self.settings.server_binary)
+        if not binary:
+            raise RuntimeError("llama-server não encontrado. Execute bash scripts/install_arch.sh.")
+        if self.process and self.process.poll() is None and self.ready():
+            return
+        APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
+        log_path = APP_DATA_DIR / "llama-server.log"
+        self.log_handle = log_path.open("ab")
+        args = [
+            binary, "--model", str(model), "--host", "127.0.0.1",
+            "--port", str(self.settings.port), "--ctx-size", str(self.settings.context_size),
+            "--threads", str(self.settings.threads),
+            "--threads-batch", str(min(4, self.settings.threads)),
+            "--parallel", "1", "--n-gpu-layers", "0",
+            "--cache-type-k", "q8_0", "--cache-type-v", "q8_0",
+        ]
+        self.process = subprocess.Popen(
+            args, stdin=subprocess.DEVNULL, stdout=self.log_handle,
+            stderr=subprocess.STDOUT, close_fds=True,
+        )
+        deadline = time.monotonic() + startup_timeout
+        while time.monotonic() < deadline:
+            if self.process.poll() is not None:
+                raise RuntimeError(f"llama-server encerrou. Consulte {log_path}.")
+            if self.ready():
+                return
+            time.sleep(1)
+        self.stop()
+        raise RuntimeError(f"Tempo limite ao carregar o modelo. Consulte {log_path}.")
+
+    def ready(self) -> bool:
+        try:
+            request = urllib.request.Request(f"{self.base_url}/health", method="GET")
+            with urllib.request.urlopen(request, timeout=2) as response:
+                return response.status == 200
+        except (OSError, urllib.error.URLError):
+            return False
+
+    def chat(self, messages: list[dict[str, str]]) -> str:
+        payload = {"model": "local", "messages": messages, "temperature": 0.2, "max_tokens": 512, "stream": False}
+        request = urllib.request.Request(
+            f"{self.base_url}/v1/chat/completions",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=180) as response:
+                data: dict[str, Any] = json.loads(response.read().decode("utf-8"))
+        except (OSError, ValueError, urllib.error.URLError) as exc:
+            raise RuntimeError(f"Falha ao conversar com o modelo local: {exc}") from exc
+        try:
+            content = data["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise RuntimeError("Resposta inesperada do servidor local.") from exc
+        if isinstance(content, list):
+            content = "".join(item.get("text", "") for item in content if isinstance(item, dict))
+        if not isinstance(content, str) or not content.strip():
+            raise RuntimeError("O modelo retornou uma resposta vazia.")
+        return content.strip()
+
+    def stop(self) -> None:
+        if self.process and self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=3)
+        self.process = None
+        if self.log_handle:
+            self.log_handle.close()
+            self.log_handle = None
