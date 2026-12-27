@@ -17,6 +17,9 @@ Cada chamada de ferramenta aparece na interface com motivo e argumentos. O usuá
 ## Aplicativos e comandos
 Não há shell genérico nem shell=True. A allowlist de diagnósticos contém Git status/log/diff, versões do Python e Godot e uname. Abrir aplicativos usa arquivos .desktop. Abrir projetos Godot exige project.godot numa pasta aprovada. Não há sudo, instalação de pacotes, alteração de permissões ou execução de scripts gerados pelo modelo.
 
+## Voz e microfone
+A voz é opcional e desligada ao iniciar. O usuário precisa ativá-la pelo botão do aplicativo. Quando ativa, Vosk processa áudio em memória local e espera a palavra de ativação Suprema; não há gravação ou upload do áudio. Com uma ação pendente, a voz só aceita as frases específicas confirmar ação ou cancelar ação. A síntese inicial usa eSpeak NG e tem som mais sintético que uma voz neural.
+
 ## Rede e dados
 O servidor local escuta em 127.0.0.1:12345. Histórico fica em ~/.local/share/ia-suprema. Depois do download inicial do modelo, a inferência não exige internet.
 

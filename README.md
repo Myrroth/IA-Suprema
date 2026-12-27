@@ -18,6 +18,7 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 - Ferramentas controladas para ler/listar arquivos, criar/substituir com backup, renomear/mover, enviar à lixeira, abrir aplicativos, Konsole e projetos Godot.
 - Comandos de diagnóstico em allowlist fixa; nenhum shell genérico.
 - Aprovação individual antes de cada ação.
+- Voz offline opcional: Vosk pt-BR, palavra de ativação Suprema e confirmação falada.
 - Testes unitários e GitHub Actions.
 
 ## Instalação futura no CachyOS
@@ -25,7 +26,8 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 1. Clone este repositório e entre na pasta.
 2. Execute `bash scripts/install_arch.sh`.
 3. Baixe o modelo com `python scripts/download_model.py`.
-4. Abra IA Suprema pelo menu de aplicativos.
+4. Baixe o modelo de voz com `python scripts/download_voice_model.py`.
+5. Abra IA Suprema pelo menu de aplicativos e ative o microfone pelo botão Ativar voz.
 
 O lançador exige cgroup v2 e systemd do usuário. Se não conseguir impor 4 GiB, recusa-se a iniciar sem proteção. Consulte docs/SECURITY.md e docs/ARCHITECTURE.md.
 

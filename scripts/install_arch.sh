@@ -6,7 +6,7 @@ if [[ "$EUID" -eq 0 ]]; then
   exit 1
 fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-sudo pacman -S --needed python tk llama-cpp
+sudo pacman -S --needed python tk llama-cpp python-vosk python-sounddevice portaudio espeak-ng
 
 mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications"
 printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$ROOT/scripts/launch.sh" > "$HOME/.local/bin/ia-suprema"

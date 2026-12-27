@@ -11,6 +11,7 @@ from .config import DEFAULT_DB, Settings
 from .memory import ConversationMemory
 from .runtime import LocalModelRuntime
 from .tools import ToolExecutor
+from .voice import VoiceController, VOICE_MODEL_DIR
 
 BG, PANEL, ALT = "#10151F", "#171F2D", "#202B3B"
 FG, MUTED, ACCENT, PURPLE, RED = "#E8EEF7", "#96A4B8", "#65DCCB", "#A99BFF", "#F28B82"
@@ -31,11 +32,13 @@ class SupremaApp:
         self.agent: SupremaAgent | None = None
         self.pending: dict | None = None
         self.busy = False
+        self.voice = VoiceController(VOICE_MODEL_DIR)
         self._build()
         self._append("system", "Bem-vindo à IA Suprema. Seus dados ficam neste computador.")
         self._append("system", "Adicione uma pasta aprovada para permitir que eu trabalhe nos seus arquivos.")
         root.protocol("WM_DELETE_WINDOW", self.close)
         threading.Thread(target=self._boot, daemon=True).start()
+        root.after(200, self._poll_voice)
 
     def _build(self) -> None:
         header = tk.Frame(self.root, bg=BG, padx=22, pady=16)
@@ -53,6 +56,8 @@ class SupremaApp:
         self.roots_label = tk.Label(toolbar, text=self._roots_summary(), bg=PANEL, fg=MUTED, font=("Noto Sans", 9), anchor="w")
         self.roots_label.pack(side="left", padx=12, fill="x", expand=True)
         tk.Button(toolbar, text="Limpar conversa", command=self.clear_conversation, bg=ALT, fg=FG, relief="flat", padx=10, pady=7).pack(side="right")
+        self.voice_button = tk.Button(toolbar, text="Ativar voz", command=self.toggle_voice, bg=ALT, fg=ACCENT, relief="flat", padx=10, pady=7)
+        self.voice_button.pack(side="right", padx=(0, 8))
 
         body = tk.Frame(self.root, bg=BG, padx=18, pady=14)
         body.pack(fill="both", expand=True)
@@ -130,20 +135,61 @@ class SupremaApp:
             messagebox.showerror("Não foi possível autorizar", str(exc), parent=self.root)
 
     def send(self) -> None:
-        if self.busy or self.pending:
-            return
         text = self.entry.get().strip()
         if not text:
+            return
+        self.entry.delete(0, "end")
+        self._submit_text(text)
+
+    def _submit_text(self, text: str) -> None:
+        if self.busy or self.pending:
+            self._append("system", "Termine ou autorize a ação pendente antes de enviar outra mensagem.")
             return
         if not self.agent:
             self._append("error", "O modelo ainda não está pronto. Confira a instalação e o log do llama-server.")
             return
-        self.entry.delete(0, "end")
         self._append("user", text)
         self.busy = True
         self.send_button.configure(state="disabled")
         self._status("PENSANDO")
         threading.Thread(target=self._respond_worker, args=(text,), daemon=True).start()
+
+    def toggle_voice(self) -> None:
+        if self.voice.running:
+            self.voice.stop()
+            self.voice_button.configure(text="Ativar voz", fg=ACCENT)
+            self._append("system", "Microfone desligado.")
+            self._status("LOCAL • PRONTA", ACCENT)
+            return
+        self.voice.start()
+        self.voice_button.configure(text="Desativar voz", fg=RED)
+        self._append("system", "Voz ativada. Diga 'Suprema' e depois seu pedido. O áudio é processado localmente e não é salvo.")
+        self.voice.speak("Voz ativada. Diga Suprema para começar.")
+
+    def _poll_voice(self) -> None:
+        try:
+            while True:
+                event, payload = self.voice.events.get_nowait()
+                if event == "command":
+                    self._submit_text(payload)
+                elif event == "wake":
+                    self._status("OUVINDO COMANDO", ACCENT)
+                    self.voice.speak("Pode falar.")
+                elif event == "confirm":
+                    if self.pending:
+                        self.approve_action()
+                elif event == "cancel":
+                    if self.pending:
+                        self.reject_action()
+                elif event == "error":
+                    self.voice_button.configure(text="Ativar voz", fg=ACCENT)
+                    self._append("error", "Voz indisponível: " + payload)
+                elif event == "listening":
+                    self._status("MICROFONE ATIVO • DIGA SUPREMA", ACCENT)
+        except Exception:
+            pass
+        if self.root.winfo_exists():
+            self.root.after(200, self._poll_voice)
 
     def _respond_worker(self, text: str) -> None:
         try:
@@ -167,15 +213,20 @@ class SupremaApp:
             self.reject.pack(side="left", padx=8)
             self.send_button.configure(state="disabled")
             self._status("AGUARDANDO SUA AUTORIZAÇÃO")
+            self.voice.set_confirmation_pending(True)
+            self.voice.speak("Ação pendente. Diga confirmar ação ou cancelar ação.")
         else:
             self.send_button.configure(state="normal")
-            self._append("assistant", result.get("text", ""))
+            answer = result.get("text", "")
+            self._append("assistant", answer)
             self._status("LOCAL • PRONTA", ACCENT)
+            self.voice.speak(answer)
 
     def approve_action(self) -> None:
         if not self.pending or self.busy or not self.agent:
             return
         action, self.pending = self.pending, None
+        self.voice.set_confirmation_pending(False)
         self.action_bar.pack_forget()
         self.busy = True
         self.approve.configure(state="disabled")
@@ -196,6 +247,7 @@ class SupremaApp:
         self.send_button.configure(state="normal")
         self._append("assistant", result)
         self._status("LOCAL • PRONTA", ACCENT)
+        self.voice.speak(result)
 
     def _finish_action_error(self, message: str) -> None:
         self.busy = False
@@ -203,16 +255,19 @@ class SupremaApp:
         self.send_button.configure(state="normal")
         self._append("error", "A ação não foi concluída: " + message)
         self._status("LOCAL • PRONTA", ACCENT)
+        self.voice.speak("Não consegui concluir a ação.")
 
     def _finish_error(self, message: str) -> None:
         self.busy = False
         self.send_button.configure(state="normal")
         self._append("error", message)
         self._status("ERRO", RED)
+        self.voice.speak("Ocorreu um erro.")
 
     def reject_action(self) -> None:
         if self.pending:
             self.pending = None
+            self.voice.set_confirmation_pending(False)
             self.action_bar.pack_forget()
             self.send_button.configure(state="normal")
             self._append("system", "Ação recusada. Nenhuma alteração foi feita.")
@@ -228,6 +283,7 @@ class SupremaApp:
         self._append("system", "Histórico apagado.")
 
     def close(self) -> None:
+        self.voice.stop()
         self.runtime.stop()
         self.root.destroy()
 
