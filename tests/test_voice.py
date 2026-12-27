@@ -1,4 +1,8 @@
+import tempfile
 import unittest
+import zipfile
+from pathlib import Path
+from scripts.download_voice_model import safe_extract
 from ia_suprema.voice import parse_voice_utterance, normalize_phrase
 
 class VoiceParsingTests(unittest.TestCase):
@@ -27,6 +31,17 @@ class VoiceParsingTests(unittest.TestCase):
 
     def test_punctuation_and_case(self):
         self.assertEqual(normalize_phrase(" SUPREMA!!! "), "suprema")
+
+    def test_zip_extraction_rejects_path_traversal(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "model"
+            root.mkdir()
+            archive = Path(temporary) / "unsafe.zip"
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.writestr("../outside.txt", "não extrair")
+            with self.assertRaises(RuntimeError):
+                safe_extract(archive, root)
+            self.assertFalse((Path(temporary) / "outside.txt").exists())
 
 if __name__ == "__main__":
     unittest.main()

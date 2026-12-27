@@ -9,7 +9,8 @@
 - [x] Aprovação individual.
 - [x] Lançador com limite cgroup de 4 GiB.
 - [x] Testes unitários e CI configurada.
-- [ ] Executar CI e corrigir falhas encontradas.
+- [x] Executar CI e corrigir falhas encontradas na fundação inicial.
+- [x] Criar suíte de avaliação de seleção de ferramentas; medir qualidade real no Acer depois.
 
 ## Marco 1 — Integração
 - [ ] Confirmar compatibilidade do modelo/chat template com llama.cpp do Arch.

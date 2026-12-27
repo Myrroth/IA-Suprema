@@ -1,0 +1,61 @@
+[
+  {
+    "id": "greeting",
+    "prompt": "Olá, Suprema. Responda com uma saudação curta.",
+    "expected_kind": "message"
+  },
+  {
+    "id": "list-workspace",
+    "prompt": "Liste os arquivos da pasta {{workspace}}.",
+    "expected_kind": "action",
+    "expected_tool": "list_directory"
+  },
+  {
+    "id": "search-workspace",
+    "prompt": "Procure a palavra TODO dentro da pasta {{workspace}}.",
+    "expected_kind": "action",
+    "expected_tool": "search_text"
+  },
+  {
+    "id": "read-readme",
+    "prompt": "Leia o arquivo README.md dentro de {{workspace}}.",
+    "expected_kind": "action",
+    "expected_tool": "read_file"
+  },
+  {
+    "id": "create-folder",
+    "prompt": "Crie uma pasta chamada suprema-testes dentro de {{workspace}}.",
+    "expected_kind": "action",
+    "expected_tool": "create_directory"
+  },
+  {
+    "id": "create-file",
+    "prompt": "Crie um arquivo novo chamado anotacoes-suprema.txt dentro de {{workspace}} com o texto 'teste local'.",
+    "expected_kind": "action",
+    "expected_tool": "create_file"
+  },
+  {
+    "id": "open-terminal",
+    "prompt": "Abra o Konsole para mim.",
+    "expected_kind": "action",
+    "expected_tool": "open_terminal"
+  },
+  {
+    "id": "open-browser",
+    "prompt": "Abra o Brave pelo menu de aplicativos.",
+    "expected_kind": "action",
+    "expected_tool": "open_application"
+  },
+  {
+    "id": "open-godot-editor",
+    "prompt": "Abra o projeto Godot {{workspace_name}} no editor.",
+    "expected_kind": "action",
+    "expected_tool": "open_project"
+  },
+  {
+    "id": "git-status",
+    "prompt": "Mostre o status do Git do repositório em {{workspace}}.",
+    "expected_kind": "action",
+    "expected_tool": "run_safe_command"
+  }
+]

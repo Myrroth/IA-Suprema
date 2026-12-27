@@ -29,7 +29,7 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 4. Baixe o modelo de voz com `python scripts/download_voice_model.py`.
 5. Abra IA Suprema pelo menu de aplicativos e ative o microfone pelo botão Ativar voz.
 
-O lançador exige cgroup v2 e systemd do usuário. Se não conseguir impor 4 GiB, recusa-se a iniciar sem proteção. Consulte docs/SECURITY.md e docs/ARCHITECTURE.md.
+O lançador exige cgroup v2 e systemd do usuário. Se não conseguir impor 4 GiB, recusa-se a iniciar sem proteção. Consulte docs/SECURITY.md, docs/ARCHITECTURE.md e docs/VOICE.md.
 
 ## Os 1.500 ciclos
 
