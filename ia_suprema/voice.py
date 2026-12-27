@@ -61,6 +61,10 @@ class VoiceController:
     def running(self) -> bool:
         return self._running.is_set()
 
+    @property
+    def active(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
     def set_confirmation_pending(self, pending: bool) -> None:
         self._confirmation_pending = bool(pending)
 

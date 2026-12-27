@@ -264,7 +264,7 @@ class ToolExecutor:
             raise SafetyError("Mais de uma opção: " + ", ".join(item[1] for item in scored[:5]) + ". Diga o nome exato.")
         _, name, desktop_file = scored[0]
         self._spawn_external([gio, "launch", str(desktop_file)], label="aplicativo")
-        return f"Aplicativo iniciado: {name}"
+        return f"Abertura solicitada para o aplicativo: {name}"
 
     def _tool_open_terminal(self, path: str = "") -> str:
         if path:
@@ -282,7 +282,7 @@ class ToolExecutor:
             self._spawn_external([terminal], cwd=folder, label="terminal")
         else:
             raise SafetyError("Konsole ou x-terminal-emulator não encontrado.")
-        return f"Terminal aberto em: {folder}"
+        return f"Abertura do terminal solicitada em: {folder}"
 
     def _tool_open_project(self, path: str, mode: str) -> str:
         project = self.resolve_path(path, must_exist=True)
@@ -293,7 +293,7 @@ class ToolExecutor:
             raise SafetyError("Godot não encontrado no PATH.")
         args = [godot] + (["--editor"] if mode == "editor" else []) + ["--path", str(project)]
         self._spawn_external(args, cwd=project, label="godot")
-        return f"Projeto Godot aberto ({mode}): {project}"
+        return f"Abertura do projeto Godot solicitada ({mode}): {project}"
 
     def _tool_run_safe_command(self, command: str, path: str = "") -> str:
         if command in {"git_status", "git_log", "git_diff_stat"}:

@@ -11,7 +11,7 @@ from .config import DEFAULT_DB, Settings
 from .memory import ConversationMemory
 from .runtime import LocalModelRuntime
 from .tools import ToolExecutor
-from .voice import VoiceController, VOICE_MODEL_DIR
+from .voice import VoiceController, VOICE_MODEL_DIR, normalize_phrase
 
 BG, PANEL, ALT = "#10151F", "#171F2D", "#202B3B"
 FG, MUTED, ACCENT, PURPLE, RED = "#E8EEF7", "#96A4B8", "#65DCCB", "#A99BFF", "#F28B82"
@@ -155,7 +155,7 @@ class SupremaApp:
         threading.Thread(target=self._respond_worker, args=(text,), daemon=True).start()
 
     def toggle_voice(self) -> None:
-        if self.voice.running:
+        if self.voice.active:
             self.voice.stop()
             self.voice_button.configure(text="Ativar voz", fg=ACCENT)
             self._append("system", "Microfone desligado.")
@@ -166,11 +166,18 @@ class SupremaApp:
         self._append("system", "Voz ativada. Diga 'Suprema' e depois seu pedido. O áudio é processado localmente e não é salvo.")
 
     def _poll_voice(self) -> None:
-        try:
-            while True:
+        while True:
+            try:
                 event, payload = self.voice.events.get_nowait()
                 if event == "command":
-                    self._submit_text(payload)
+                    normalized = normalize_phrase(payload)
+                    if normalized in {"desative a voz", "desligue o microfone", "desativar microfone", "desligar microfone", "pare de ouvir", "pare de me ouvir"}:
+                        self.voice.stop()
+                        self.voice_button.configure(text="Ativar voz", fg=ACCENT)
+                        self._append("system", "Microfone desligado por comando de voz.")
+                        self._status("LOCAL • PRONTA", ACCENT)
+                    else:
+                        self._submit_text(payload)
                 elif event == "wake":
                     self._status("OUVINDO COMANDO", ACCENT)
                     self.voice.speak("Pode falar.")
@@ -186,8 +193,8 @@ class SupremaApp:
                 elif event == "listening":
                     self._status("MICROFONE ATIVO • DIGA SUPREMA", ACCENT)
                     self.voice.speak("Voz ativada. Diga Suprema para começar.")
-        except Exception:
-            pass
+            except __import__("queue").Empty:
+                break
         if self.root.winfo_exists():
             self.root.after(200, self._poll_voice)
 
