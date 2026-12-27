@@ -26,6 +26,7 @@ TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "search_text", "description": "Busca texto em arquivos de uma pasta aprovada, ignorando diretórios de dependências.", "arguments": {"path": "pasta", "query": "texto para procurar"}},
     {"name": "create_file", "description": "Cria arquivo novo; não sobrescreve.", "arguments": {"path": "caminho completo", "content": "texto"}},
     {"name": "edit_text", "description": "Altera uma única ocorrência de texto num arquivo; exige SHA-256 atual e cria backup.", "arguments": {"path": "arquivo", "find_text": "trecho exato único", "replacement_text": "novo trecho", "expected_sha256": "hash atual obtido na leitura"}},
+    {"name": "apply_text_changes", "description": "Aplica alterações exatas em até 8 arquivos como uma única operação aprovada; cada arquivo exige SHA-256 e trecho antigo único; cria backups e pré-valida tudo antes de gravar.", "arguments": {"changes": "lista de {path, find_text, replacement_text, expected_sha256}"}},
     {"name": "replace_file", "description": "Substitui arquivo inteiro apenas com SHA-256 atual e cria backup.", "arguments": {"path": "caminho", "content": "novo texto", "expected_sha256": "hash lido anteriormente"}},
     {"name": "rename_path", "description": "Renomeia dentro de pasta aprovada.", "arguments": {"path": "caminho atual", "new_name": "novo nome simples"}},
     {"name": "move_path", "description": "Move sem sobrescrever destino.", "arguments": {"path": "origem", "destination": "destino completo"}},
@@ -103,6 +104,11 @@ class ToolExecutor:
             required.discard("end_line")
         if required - set(arguments) or set(arguments) - required - optional:
             raise SafetyError("Argumentos ausentes ou não permitidos.")
+        if name == "apply_text_changes":
+            if set(arguments) != {"changes"}:
+                raise SafetyError("A ferramenta de alterações múltiplas aceita apenas 'changes'.")
+            self._prepare_text_changes(arguments["changes"])
+            return
         if any(not isinstance(value, str) or len(value) > 120000 for value in arguments.values()):
             raise SafetyError("Argumento inválido ou grande demais.")
         if name == "open_project" and arguments.get("mode") not in {"editor", "run"}:
@@ -120,13 +126,13 @@ class ToolExecutor:
         return method(**arguments)
 
     @staticmethod
-    def _atomic_replace_text(target: Path, content: str) -> None:
-        """Substitui texto sem perder permissões (por exemplo, o bit executável)."""
+    def _atomic_replace_bytes(target: Path, content: bytes) -> None:
+        """Substitui bytes atomicamente e preserva as permissões existentes."""
         mode = stat.S_IMODE(target.stat().st_mode)
         fd, temporary = tempfile.mkstemp(prefix=".ia-suprema-", dir=target.parent)
         try:
             os.fchmod(fd, mode)
-            with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            with os.fdopen(fd, "wb") as handle:
                 handle.write(content)
                 handle.flush()
                 os.fsync(handle.fileno())
@@ -138,6 +144,11 @@ class ToolExecutor:
                 pass
             Path(temporary).unlink(missing_ok=True)
             raise
+
+    @staticmethod
+    def _atomic_replace_text(target: Path, content: str) -> None:
+        """Substitui texto sem perder permissões (por exemplo, o bit executável)."""
+        ToolExecutor._atomic_replace_bytes(target, content.encode("utf-8"))
 
     def _spawn_external(self, args: list[str], *, cwd: Path | None = None, label: str = "app") -> None:
         """Abre programas em um scope irmão: jogos e apps não consomem os 4 GiB da IA."""
@@ -195,6 +206,135 @@ class ToolExecutor:
             excerpt = content[:8000]
             label = f"Arquivo com {len(lines)} linhas (prévia máxima de 8.000 caracteres)"
         return f"SHA-256: {digest}\n{label}\n--- CONTEÚDO ---\n{excerpt}"
+
+    def _prepare_text_changes(self, changes: Any) -> list[dict[str, Any]]:
+        """Validate every file and construct the result without writing anything."""
+        if not isinstance(changes, list) or not 1 <= len(changes) <= 8:
+            raise SafetyError("Envie alterações para 1 a 8 arquivos por operação.")
+        prepared: list[dict[str, Any]] = []
+        seen_paths: set[Path] = set()
+        total_bytes = 0
+        expected_keys = {"path", "find_text", "replacement_text", "expected_sha256"}
+        for index, change in enumerate(changes, 1):
+            if not isinstance(change, dict) or set(change) != expected_keys:
+                raise SafetyError(f"Alteração {index}: campos ausentes ou não permitidos.")
+            path = change["path"]
+            find_text = change["find_text"]
+            replacement_text = change["replacement_text"]
+            expected_hash = change["expected_sha256"]
+            if not isinstance(path, str) or len(path) > 4096:
+                raise SafetyError(f"Alteração {index}: caminho inválido.")
+            if not isinstance(find_text, str) or not find_text or len(find_text.encode("utf-8")) > 20000:
+                raise SafetyError(f"Alteração {index}: trecho antigo vazio ou maior que 20 KiB.")
+            if not isinstance(replacement_text, str) or len(replacement_text.encode("utf-8")) > 20000:
+                raise SafetyError(f"Alteração {index}: trecho novo maior que 20 KiB.")
+            if not isinstance(expected_hash, str) or len(expected_hash) != 64:
+                raise SafetyError(f"Alteração {index}: SHA-256 inválido.")
+            if any(char not in "0123456789abcdefABCDEF" for char in expected_hash):
+                raise SafetyError(f"Alteração {index}: SHA-256 inválido.")
+            target = self.resolve_path(path, must_exist=True)
+            if target in seen_paths:
+                raise SafetyError("O mesmo arquivo foi incluído mais de uma vez.")
+            seen_paths.add(target)
+            if not target.is_file() or target.stat().st_size > 2 * 1024 * 1024:
+                raise SafetyError(f"Alteração {index}: arquivo inválido ou maior que 2 MiB.")
+            raw = target.read_bytes()
+            try:
+                original = raw.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise SafetyError(f"Alteração {index}: arquivo não é texto UTF-8.") from exc
+            actual_hash = hashlib.sha256(raw).hexdigest()
+            if actual_hash.lower() != expected_hash.lower():
+                raise SafetyError(
+                    f"Alteração {index}: {target.name} mudou desde a leitura; leia novamente."
+                )
+            occurrences = original.count(find_text)
+            if occurrences != 1:
+                reason = "não foi encontrado" if occurrences == 0 else "aparece mais de uma vez"
+                raise SafetyError(
+                    f"Alteração {index}: o trecho {reason} em {target.name}; nenhum arquivo foi alterado."
+                )
+            updated = original.replace(find_text, replacement_text, 1).encode("utf-8")
+            if len(updated) > 2 * 1024 * 1024:
+                raise SafetyError(f"Alteração {index}: resultado ultrapassaria 2 MiB.")
+            total_bytes += len(updated)
+            if total_bytes > 512 * 1024:
+                raise SafetyError("O total de conteúdo alterado por operação não pode exceder 512 KiB.")
+            prepared.append({
+                "path": target,
+                "old_bytes": raw,
+                "new_bytes": updated,
+                "expected_sha256": expected_hash.lower(),
+            })
+        return prepared
+
+    def _tool_apply_text_changes(self, changes: list[dict[str, str]]) -> str:
+        prepared = self._prepare_text_changes(changes)
+        backup_dir = APP_DATA_DIR / "backups"
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        backup_stamp = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
+        staged: list[Path] = []
+        backups: list[Path] = []
+        try:
+            for index, item in enumerate(prepared, 1):
+                target: Path = item["path"]
+                fd, temporary = tempfile.mkstemp(prefix=".ia-suprema-patch-", dir=target.parent)
+                temp_path = Path(temporary)
+                staged.append(temp_path)
+                try:
+                    os.fchmod(fd, stat.S_IMODE(target.stat().st_mode))
+                    with os.fdopen(fd, "wb") as output:
+                        output.write(item["new_bytes"])
+                        output.flush()
+                        os.fsync(output.fileno())
+                except Exception:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+                    raise
+                backup = backup_dir / f"{backup_stamp}-{index}-{target.name}.bak"
+                shutil.copy2(target, backup)
+                backups.append(backup)
+
+            # Recheck all hashes after staging/backups and immediately before replacement.
+            for item in prepared:
+                current = hashlib.sha256(item["path"].read_bytes()).hexdigest()
+                if current.lower() != item["expected_sha256"]:
+                    raise SafetyError(
+                        f"{item['path'].name} mudou durante a preparação; nenhum arquivo foi alterado."
+                    )
+
+            replaced: list[int] = []
+            try:
+                for index, (item, temporary) in enumerate(zip(prepared, staged)):
+                    os.replace(temporary, item["path"])
+                    replaced.append(index)
+            except OSError as exc:
+                rollback_errors = []
+                for index in reversed(replaced):
+                    try:
+                        self._atomic_replace_bytes(
+                            prepared[index]["path"], backups[index].read_bytes()
+                        )
+                    except OSError as rollback_exc:
+                        rollback_errors.append(str(rollback_exc))
+                detail = (
+                    " Alguns backups precisam ser restaurados manualmente: "
+                    + "; ".join(str(backups[i]) for i in replaced)
+                    if rollback_errors else " Os arquivos anteriores foram restaurados."
+                )
+                raise SafetyError(f"Falha ao aplicar o conjunto de alterações: {exc}.{detail}") from exc
+
+        finally:
+            for temporary in staged:
+                temporary.unlink(missing_ok=True)
+
+        lines = [f"Alterações aplicadas com sucesso em {len(prepared)} arquivo(s)."]
+        for item, backup in zip(prepared, backups):
+            lines.append(f"- {item['path']}")
+            lines.append(f"  Backup: {backup}")
+        return "\n".join(lines)
 
     def _tool_edit_text(
         self, path: str, find_text: str, replacement_text: str, expected_sha256: str
