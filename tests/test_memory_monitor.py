@@ -27,7 +27,7 @@ class MemoryMonitorTests(unittest.TestCase):
             group.mkdir(parents=True)
             (group / "memory.peak").write_text("987654", encoding="ascii")
             proc = root / "cgroup"
-            proc.write_text("0::/user.slice/ia-suprema.scope\\n", encoding="utf-8")
+            proc.write_text("0::/user.slice/ia-suprema.scope\n", encoding="utf-8")
             self.assertEqual(
                 read_memory_peak_bytes(proc_cgroup=proc, cgroup_root=root),
                 987654,
