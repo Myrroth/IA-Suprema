@@ -10,6 +10,7 @@ from tkinter import filedialog, messagebox, scrolledtext
 from .agent import SupremaAgent
 from .config import DEFAULT_DB, Settings
 from .memory import ConversationMemory
+from .memory_monitor import read_memory_stats
 from .runtime import LocalModelRuntime
 from .tools import ToolExecutor
 from .voice import VoiceController, VOICE_MODEL_DIR, normalize_phrase
@@ -40,6 +41,23 @@ class SupremaApp:
         root.protocol("WM_DELETE_WINDOW", self.close)
         threading.Thread(target=self._boot, daemon=True).start()
         root.after(200, self._poll_voice)
+        root.after(500, self._poll_memory)
+
+    def _poll_memory(self) -> None:
+        stats = read_memory_stats()
+        if stats is None:
+            self.memory_label.configure(text="RAM • limite não confirmado", fg=RED)
+        else:
+            used, limit = stats
+            used_gib = used / (1024 ** 3)
+            limit_gib = limit / (1024 ** 3)
+            color = RED if used >= limit * 0.9 else ACCENT
+            self.memory_label.configure(
+                text=f"RAM {used_gib:.2f} / {limit_gib:.1f} GiB",
+                fg=color,
+            )
+        if self.root.winfo_exists():
+            self.root.after(2000, self._poll_memory)
 
     def _build(self) -> None:
         header = tk.Frame(self.root, bg=BG, padx=22, pady=16)
@@ -50,6 +68,8 @@ class SupremaApp:
         tk.Label(brand, text="Assistente local • privada • sob seu controle", bg=BG, fg=MUTED, font=("Noto Sans", 9)).pack(anchor="w")
         self.status = tk.Label(header, text="INICIANDO", bg=ALT, fg=PURPLE, padx=12, pady=7, font=("Noto Sans", 9, "bold"))
         self.status.pack(side="right")
+        self.memory_label = tk.Label(header, text="RAM -- / 4 GiB", bg=BG, fg=MUTED, padx=8, font=("Noto Sans", 9))
+        self.memory_label.pack(side="right", padx=(0, 10))
 
         toolbar = tk.Frame(self.root, bg=PANEL, padx=14, pady=9)
         toolbar.pack(fill="x", padx=18)
