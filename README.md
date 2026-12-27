@@ -1,1 +1,36 @@
-# IA-Suprema
+# IA Suprema
+
+**Uma assistente local, privada e sob seu controle.**
+
+Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, CachyOS), com meta de no máximo **4 GiB para a IA inteira** — interface, motor e processos filhos.
+
+> Estado honesto: esta é a fundação de software. O repositório pode ser testado por CI, mas ainda não há medições reais no Acer. Não prometemos velocidade, estabilidade ou consumo medido antes de executar no hardware-alvo.
+
+## Fundação incluída
+
+- Interface desktop Python/Tkinter.
+- Inferência local por llama.cpp, somente em 127.0.0.1.
+- Modelo inicial Qwen3.5 2B Q4_K_M (arquivo em torno de 1,38 GB).
+- Contexto de 2.048 tokens, seis threads, uma requisição paralela.
+- Limite cgroup: MemoryMax=4G e MemorySwapMax=0.
+- Memória de conversa SQLite.
+- Pastas escolhidas explicitamente pelo usuário.
+- Ferramentas controladas para ler/listar arquivos, criar/substituir com backup, renomear/mover, enviar à lixeira, abrir aplicativos, Konsole e projetos Godot.
+- Comandos de diagnóstico em allowlist fixa; nenhum shell genérico.
+- Aprovação individual antes de cada ação.
+- Testes unitários e GitHub Actions.
+
+## Instalação futura no CachyOS
+
+1. Clone este repositório e entre na pasta.
+2. Execute `bash scripts/install_arch.sh`.
+3. Baixe o modelo com `python scripts/download_model.py`.
+4. Abra IA Suprema pelo menu de aplicativos.
+
+O lançador exige cgroup v2 e systemd do usuário. Se não conseguir impor 4 GiB, recusa-se a iniciar sem proteção. Consulte docs/SECURITY.md e docs/ARCHITECTURE.md.
+
+## Os 1.500 ciclos
+
+A meta será um processo mensurável: avaliação, registro de erros, alteração rastreável, teste de regressão e comparação com a versão anterior. Repetir o mesmo treino 1.500 vezes não garante melhoria e pode causar sobreajuste. LoRA depende de dados licenciados e validação separada. A inferência final continuará limitada a 4 GiB.
+
+O arquivo do modelo é distribuído separadamente e tem seus próprios termos de licença. Consulte a página do fornecedor antes de redistribuir os pesos.
