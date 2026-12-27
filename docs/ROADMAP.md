@@ -1,37 +1,51 @@
 # Roteiro de desenvolvimento
 
-## Marco 0 — Fundação
-- [x] Identidade e documentação.
-- [x] Aplicativo desktop.
-- [x] Motor llama.cpp por CPU.
-- [x] Memória SQLite.
-- [x] Pastas aprovadas e ferramentas controladas.
-- [x] Aprovação individual.
-- [x] Lançador com limite cgroup de 4 GiB.
-- [x] Testes unitários e CI configurada.
-- [x] Executar CI e corrigir falhas encontradas na fundação inicial.
-- [x] Criar suíte de avaliação de seleção de ferramentas; medir qualidade real no Acer depois.
+## Marco 0 — Fundação no repositório
+- [x] Identidade visual, documentação e estrutura do projeto.
+- [x] Aplicativo desktop com interface de chat.
+- [x] Inferência local por CPU via llama.cpp.
+- [x] Memória persistente SQLite.
+- [x] Aprovação de pastas e ferramentas de sistema controladas.
+- [x] Aprovação por ação e cadeia limitada a quatro etapas.
+- [x] Limite cgroup de 4 GiB para a IA.
+- [x] Suíte unitária e GitHub Actions.
+- [x] Suíte de avaliação de seleção de ferramentas.
 
-## Marco 1 — Integração
-- [ ] Confirmar compatibilidade do modelo/chat template com llama.cpp do Arch.
-- [ ] Testar operações em pasta descartável.
-- [ ] Testar abertura de aplicativos .desktop, Konsole e projeto Godot.
-- [ ] Medir pico de RAM, inicialização e tokens/s no Acer.
-- [ ] Ajustar contexto/threads/cache sem retirar MemoryMax=4G.
+## Marco 1 — Integração de software (ainda sem hardware real)
+- [x] Reconhecimento offline pt-BR com Vosk e wake word.
+- [x] Síntese offline inicial com eSpeak NG.
+- [x] Microfone desligado por padrão, indicador de escuta e frase de desligamento.
+- [x] Confirmação falada de ações por frase explícita.
+- [x] Leitura por intervalo, busca de texto, criação de pasta/arquivo.
+- [x] Edição pontual com SHA-256, backup e recusa de correspondência ambígua.
+- [x] Abrir aplicativos, Konsole e projetos Godot em scopes separados.
+- [ ] Validar todos os argumentos, versões e chat template no Arch/CachyOS.
+- [ ] Testar fluxos reais do desktop e dispositivo de áudio.
 
-## Marco 2 — Voz offline
-- [ ] Reconhecimento de fala em português brasileiro.
-- [ ] Síntese de voz offline.
-- [ ] Push-to-talk e modo mãos-livres opcional, desligado por padrão.
-- [ ] Confirmação falada para autorizar/recusar ações.
-- [ ] Indicador claro quando o microfone estiver ativo.
+## Marco 2 — Validação no Acer
+- [ ] Confirmar o modelo e o servidor compilados pelo pacote do CachyOS.
+- [ ] Medir pico de RAM do grupo da IA com voz desligada e ligada.
+- [ ] Confirmar que nenhum cenário ultrapassa MemoryMax=4G.
+- [ ] Medir inicialização e tokens por segundo no i5-12450H.
+- [ ] Ajustar contexto, threads e cache sem aumentar o teto de 4 GiB.
+- [ ] Verificar latência e precisão de reconhecimento com o microfone real.
+- [ ] Avaliar uma voz neural Piper pt-BR se houver folga de RAM.
 
-## Marco 3 — Agente de desenvolvimento
-- [ ] Navegação e busca de código em pastas autorizadas.
-- [ ] Git diff e criação de patches.
-- [ ] Preview, backup e aplicação de patch.
-- [ ] Testes de projetos em diretório temporário.
-- [ ] Mais comandos via allowlist e aprovação individual.
+## Marco 3 — Agente de programação avançado
+- [ ] Criar patches unified-diff com prévia antes de aplicar.
+- [ ] Revisar diff e aprovar mudanças de múltiplos arquivos.
+- [ ] Executar testes de projetos dentro de sandbox temporário.
+- [ ] Integrar operações Git mais amplas sem shell genérico.
+- [ ] Criar recuperação e desfazer assistido de alterações.
+- [ ] Ampliar a matriz de testes de prompt injection e caminhos simbólicos.
 
 ## Marco 4 — 1.500 ciclos mensuráveis
-Cada ciclo roda avaliações, registra falhas, propõe uma alteração rastreável, executa testes e compara resultados com a versão anterior. Não serão 1.500 repetições cegas do mesmo treino. LoRA depende de dados licenciados e validação separada. O treino não precisa ocorrer no notebook; a inferência final continuará sob 4 GiB.
+Os ciclos serão melhoria supervisionada e avaliada, não 1.500 repetições cegas do mesmo treino. Cada ciclo deverá:
+1. Rodar um conjunto de avaliação fixo e registrar a pontuação-base.
+2. Identificar falhas e criar um exemplo de regressão.
+3. Propor uma mudança rastreável (dados, prompt, ferramenta ou pesos).
+4. Rodar testes unitários e de segurança.
+5. Comparar qualidade, latência, memória e regressões.
+6. Manter ou reverter a mudança com base em critérios definidos.
+
+Treinamento LoRA depende de dados licenciados, validação separada e infraestrutura adequada. A inferência final permanece limitada a 4 GiB; o treinamento pode acontecer em ambiente de maior capacidade sem mudar esse limite.

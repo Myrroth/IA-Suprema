@@ -47,7 +47,7 @@ class ToolSecurityTests(unittest.TestCase):
 
     def test_read_file_can_return_a_line_range(self):
         target = self.root / "sample.py"
-        target.write_text("one\\ntwo\\nthree\\n", encoding="utf-8")
+        target.write_text("one\ntwo\nthree\n", encoding="utf-8")
         result = self.tools.execute("read_file", {
             "path": str(target), "start_line": "2", "end_line": "2"
         })
@@ -57,7 +57,7 @@ class ToolSecurityTests(unittest.TestCase):
 
     def test_edit_text_replaces_one_exact_occurrence_and_creates_backup(self):
         target = self.root / "source.py"
-        target.write_text("answer = 41\\n", encoding="utf-8")
+        target.write_text("answer = 41\n", encoding="utf-8")
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
         result = self.tools.execute("edit_text", {
             "path": str(target),
@@ -65,29 +65,56 @@ class ToolSecurityTests(unittest.TestCase):
             "replacement_text": "answer = 42",
             "expected_sha256": digest,
         })
-        self.assertEqual(target.read_text(encoding="utf-8"), "answer = 42\\n")
+        self.assertEqual(target.read_text(encoding="utf-8"), "answer = 42\n")
         self.assertIn("Backup:", result)
+
+    def test_edit_text_preserves_crlf_and_raw_hash(self):
+        target = self.root / "windows-style.py"
+        original = b"answer = 41\\r\\n"
+        target.write_bytes(original)
+        digest = hashlib.sha256(original).hexdigest()
+        result = self.tools.execute("edit_text", {
+            "path": str(target), "find_text": "answer = 41",
+            "replacement_text": "answer = 42", "expected_sha256": digest,
+        })
+        self.assertEqual(target.read_bytes(), b"answer = 42\\r\\n")
+        backup_path = Path(result.split("Backup: ", 1)[1])
+        self.assertEqual(backup_path.read_bytes(), original)
 
     def test_edit_text_refuses_ambiguous_replacement(self):
         target = self.root / "source.py"
-        target.write_text("x = 1\\nx = 1\\n", encoding="utf-8")
+        target.write_text("x = 1\nx = 1\n", encoding="utf-8")
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
         with self.assertRaises(SafetyError):
             self.tools.execute("edit_text", {
                 "path": str(target), "find_text": "x = 1",
                 "replacement_text": "x = 2", "expected_sha256": digest,
             })
-        self.assertEqual(target.read_text(encoding="utf-8"), "x = 1\\nx = 1\\n")
+        self.assertEqual(target.read_text(encoding="utf-8"), "x = 1\nx = 1\n")
+
+    def test_edit_text_backup_names_do_not_collide(self):
+        target = self.root / "repeat.py"
+        target.write_text("value = 1\\n", encoding="utf-8")
+        backups = []
+        for old, new in [("value = 1", "value = 2"), ("value = 2", "value = 3")]:
+            digest = hashlib.sha256(target.read_bytes()).hexdigest()
+            result = self.tools.execute("edit_text", {
+                "path": str(target), "find_text": old,
+                "replacement_text": new, "expected_sha256": digest,
+            })
+            backups.append(Path(result.split("Backup: ", 1)[1]))
+        self.assertNotEqual(backups[0], backups[1])
+        self.assertTrue(all(path.is_file() for path in backups))
 
     def test_edit_text_refuses_stale_hash(self):
         target = self.root / "source.py"
-        target.write_text("x = 1\\n", encoding="utf-8")
+        target.write_text("x = 1\n", encoding="utf-8")
         with self.assertRaises(SafetyError):
             self.tools.execute("edit_text", {
                 "path": str(target), "find_text": "x = 1",
                 "replacement_text": "x = 2", "expected_sha256": "0" * 64,
             })
-        self.assertEqual(target.read_text(encoding="utf-8"), "x = 1\\n")
+        self.assertEqual(target.read_text(encoding="utf-8"), "x = 1\n")
 
     def test_create_directory(self):
         target = self.root / "subfolder"

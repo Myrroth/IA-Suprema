@@ -144,10 +144,11 @@ class ToolExecutor:
         if not target.is_file() or target.stat().st_size > 256 * 1024:
             raise SafetyError("Arquivo inexistente, não textual ou maior que 256 KiB.")
         try:
-            content = target.read_text(encoding="utf-8")
+            raw = target.read_bytes()
+            content = raw.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise SafetyError("Arquivo não é texto UTF-8.") from exc
-        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        digest = hashlib.sha256(raw).hexdigest()
         lines = content.splitlines()
         if start_line or end_line:
             try:
@@ -175,10 +176,11 @@ class ToolExecutor:
         if len(replacement_text.encode("utf-8")) > 20000:
             raise SafetyError("O trecho novo é maior que 20 KiB.")
         try:
-            original = target.read_text(encoding="utf-8")
+            raw = target.read_bytes()
+            original = raw.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise SafetyError("Arquivo não é texto UTF-8.") from exc
-        current_hash = hashlib.sha256(original.encode("utf-8")).hexdigest()
+        current_hash = hashlib.sha256(raw).hexdigest()
         if current_hash.lower() != expected_sha256.lower():
             raise SafetyError("Arquivo mudou desde a leitura; leia novamente antes de editar.")
         occurrences = original.count(find_text)
@@ -189,7 +191,8 @@ class ToolExecutor:
         updated = original.replace(find_text, replacement_text, 1)
         backup_dir = APP_DATA_DIR / "backups"
         backup_dir.mkdir(parents=True, exist_ok=True)
-        backup = backup_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{target.name}.bak"
+        backup_stamp = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
+        backup = backup_dir / f"{backup_stamp}-{target.name}.bak"
         shutil.copy2(target, backup)
         fd, temporary = tempfile.mkstemp(prefix=".ia-suprema-", dir=target.parent)
         try:
