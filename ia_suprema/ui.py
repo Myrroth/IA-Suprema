@@ -78,6 +78,7 @@ class SupremaApp:
         toolbar.pack(fill="x", padx=18)
         tk.Button(toolbar, text="＋ Autorizar pasta", command=self.add_workspace, bg=ALT, fg=FG, relief="flat", padx=12, pady=7).pack(side="left")
         tk.Button(toolbar, text="Gerenciar acessos", command=self.manage_workspaces, bg=ALT, fg=FG, relief="flat", padx=10, pady=7).pack(side="left", padx=(8, 0))
+        tk.Button(toolbar, text="Memórias", command=self.manage_memories, bg=ALT, fg=FG, relief="flat", padx=10, pady=7).pack(side="left", padx=(8, 0))
         self.roots_label = tk.Label(toolbar, text=self._roots_summary(), bg=PANEL, fg=MUTED, font=("Noto Sans", 9), anchor="w")
         self.roots_label.pack(side="left", padx=12, fill="x", expand=True)
         tk.Button(toolbar, text="Limpar conversa", command=self.clear_conversation, bg=ALT, fg=FG, relief="flat", padx=10, pady=7).pack(side="right")
@@ -236,6 +237,109 @@ class SupremaApp:
         tk.Button(
             footer, text="Revogar acesso selecionado",
             command=revoke_selected, bg=RED, fg=BG, relief="flat",
+            padx=12, pady=8,
+        ).pack(side="left")
+        tk.Button(
+            footer, text="Fechar", command=dialog.destroy,
+            bg=ALT, fg=FG, relief="flat", padx=18, pady=8,
+        ).pack(side="right")
+
+    def manage_memories(self) -> None:
+        if self.busy or self.pending:
+            messagebox.showinfo(
+                "Ação em andamento",
+                "Conclua ou recuse a ação pendente antes de gerenciar memórias.",
+                parent=self.root,
+            )
+            return
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Memórias duradouras")
+        dialog.geometry("700x440")
+        dialog.minsize(520, 340)
+        dialog.configure(bg=BG)
+        dialog.transient(self.root)
+        dialog.grab_set()
+
+        tk.Label(
+            dialog,
+            text="Fatos salvos a seu pedido. O histórico pode ser limpo sem apagar estas memórias.",
+            bg=BG, fg=FG, anchor="w", padx=18, pady=12,
+            wraplength=650,
+        ).pack(fill="x")
+
+        body = tk.Frame(dialog, bg=BG, padx=18, pady=8)
+        body.pack(fill="both", expand=True)
+        listing = tk.Listbox(
+            body, bg=PANEL, fg=FG, selectbackground=ACCENT,
+            selectforeground=BG, relief="flat", borderwidth=0,
+            font=("Noto Sans", 10), activestyle="none", width=28,
+        )
+        listing.pack(side="left", fill="y", padx=(0, 12))
+        detail = tk.Text(
+            body, bg=PANEL, fg=FG, relief="flat", borderwidth=0,
+            wrap="word", font=("Noto Sans", 10), padx=14, pady=12,
+        )
+        detail.pack(side="left", fill="both", expand=True)
+        detail.configure(state="disabled")
+
+        entries = self.memory.facts(limit=100)
+
+        def refresh_detail(_event=None) -> None:
+            selected = listing.curselection()
+            detail.configure(state="normal")
+            detail.delete("1.0", "end")
+            if selected:
+                item = entries[selected[0]]
+                detail.insert("1.0", item["value"])
+            detail.configure(state="disabled")
+
+        for item in entries:
+            listing.insert("end", item["key"])
+        listing.bind("<<ListboxSelect>>", refresh_detail)
+        if entries:
+            listing.selection_set(0)
+            refresh_detail()
+
+        footer = tk.Frame(dialog, bg=BG, padx=18, pady=12)
+        footer.pack(fill="x")
+
+        def forget_selected() -> None:
+            selected = listing.curselection()
+            if not selected:
+                messagebox.showinfo(
+                    "Selecione uma memória", "Escolha uma memória para apagar.",
+                    parent=dialog,
+                )
+                return
+            index = selected[0]
+            key = entries[index]["key"]
+            confirmed = messagebox.askyesno(
+                "Esquecer memória",
+                f"Remover esta memória local?\\n\\n{key}",
+                parent=dialog,
+            )
+            if not confirmed:
+                return
+            if self.memory.forget(key):
+                entries.pop(index)
+                listing.delete(index)
+                detail.configure(state="normal")
+                detail.delete("1.0", "end")
+                detail.configure(state="disabled")
+                if entries:
+                    listing.selection_set(min(index, len(entries) - 1))
+                    refresh_detail()
+                self._append("system", f"Memória esquecida: {key}")
+            else:
+                messagebox.showwarning(
+                    "Memória não encontrada",
+                    "Esta memória já foi removida.",
+                    parent=dialog,
+                )
+
+        tk.Button(
+            footer, text="Esquecer selecionada",
+            command=forget_selected, bg=RED, fg=BG, relief="flat",
             padx=12, pady=8,
         ).pack(side="left")
         tk.Button(
