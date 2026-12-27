@@ -7,7 +7,7 @@ Cada chamada de ferramenta aparece na interface com motivo e argumentos. O usuá
 
 ## Arquivos
 - O acesso a arquivos começa desabilitado: o usuário seleciona as pastas autorizadas.
-- Fatos duradouros só são gravados quando o usuário pede explicitamente e aprova a ferramenta; nunca guardar senhas, tokens, chaves privadas ou códigos de autenticação.
+- Fatos duradouros só são gravados quando o usuário pede explicitamente e aprova a ferramenta. O executor também bloqueia padrões óbvios de senhas, tokens, chaves privadas e códigos de autenticação; essa filtragem é uma barreira adicional, não um detector perfeito de todo segredo.
 - O usuário pode consultar e remover fatos na tela Memórias. Limpar conversa remove somente o histórico de mensagens, não os fatos duradouros.
 - As permissões podem ser revisadas e revogadas a qualquer momento pelo botão Gerenciar acessos; a revogação é persistida e aplicada ao executor em uso.
 - Caminhos fora das pastas autorizadas são recusados após resolução de caminhos simbólicos.
