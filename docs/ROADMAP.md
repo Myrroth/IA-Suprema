@@ -10,6 +10,7 @@
 - [x] Limite cgroup de 4 GiB para a IA.
 - [x] Suíte unitária e GitHub Actions.
 - [x] Suíte de avaliação de seleção de ferramentas.
+- [x] Diagnóstico offline de pré-instalação e solução de problemas.
 
 ## Marco 1 — Integração de software (ainda sem hardware real)
 - [x] Reconhecimento offline pt-BR com Vosk e wake word.
