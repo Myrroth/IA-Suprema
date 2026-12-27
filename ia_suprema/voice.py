@@ -11,8 +11,8 @@ from pathlib import Path
 VOICE_MODEL_DIR = Path.home() / ".local/share/ia-suprema/voice/vosk-model-small-pt-0.3"
 SAMPLE_RATE = 16000
 WAKE_PHRASES = ("ei suprema", "hey suprema", "suprema")
-CONFIRM_PHRASES = {"confirmar ação", "confirmar e executar", "confirmo a ação"}
-CANCEL_PHRASES = {"cancelar ação", "cancela ação", "cancelar", "cancela"}
+CONFIRM_PHRASES = {"confirmar acao", "confirmar e executar", "confirmo a acao"}
+CANCEL_PHRASES = {"cancelar acao", "cancela acao", "cancelar", "cancela"}
 
 
 def normalize_phrase(text: str) -> str:
