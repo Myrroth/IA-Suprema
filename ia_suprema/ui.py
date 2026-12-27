@@ -213,7 +213,7 @@ class SupremaApp:
             folder = listing.get(index)
             confirmed = messagebox.askyesno(
                 "Revogar permissão",
-                f"A IA perderá o acesso a esta pasta e aos seus arquivos:\\n\\n{folder}",
+                f"A IA perderá o acesso a esta pasta e aos seus arquivos:\n\n{folder}",
                 parent=dialog,
             )
             if not confirmed:
