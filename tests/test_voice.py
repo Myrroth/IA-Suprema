@@ -32,6 +32,18 @@ class VoiceParsingTests(unittest.TestCase):
     def test_accentless_confirmation_is_accepted(self):
         self.assertEqual(parse_voice_utterance("confirmar acao", confirmation_pending=True), ("confirm", ""))
 
+    def test_accentless_cancel_is_accepted(self):
+        self.assertEqual(
+            parse_voice_utterance("cancelar acao", confirmation_pending=True),
+            ("cancel", ""),
+        )
+
+    def test_confirmation_is_case_and_punctuation_insensitive(self):
+        self.assertEqual(
+            parse_voice_utterance("CONFIRMAR AÇÃO!!!", confirmation_pending=True),
+            ("confirm", ""),
+        )
+
     def test_punctuation_and_case(self):
         self.assertEqual(normalize_phrase(" SUPREMA!!! "), "suprema")
 
