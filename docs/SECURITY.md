@@ -7,6 +7,7 @@ Cada chamada de ferramenta aparece na interface com motivo e argumentos. O usuá
 
 ## Arquivos
 - O acesso começa desabilitado: o usuário seleciona as pastas autorizadas.
+- As permissões podem ser revisadas e revogadas a qualquer momento pelo botão Gerenciar acessos; a revogação é persistida e aplicada ao executor em uso.
 - Caminhos fora das pastas autorizadas são recusados após resolução de caminhos simbólicos.
 - Leitura de texto: até 256 KiB.
 - Criação/substituição: conteúdo até 100 KiB. Edição pontual: trecho de busca e substituição até 20 KiB.
