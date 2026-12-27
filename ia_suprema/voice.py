@@ -52,7 +52,6 @@ class VoiceController:
         self._stop = threading.Event()
         self._running = threading.Event()
         self._confirmation_pending = False
-        self._frames: queue.Queue[bytes] = queue.Queue(maxsize=32)
         self._thread: threading.Thread | None = None
         self._speech_process: subprocess.Popen[bytes] | None = None
         self._speech_lock = threading.Lock()
@@ -122,13 +121,6 @@ class VoiceController:
     def _emit(self, event: str, payload: str = "") -> None:
         self.events.put((event, payload))
 
-    def _clear_frames(self) -> None:
-        while True:
-            try:
-                self._frames.get_nowait()
-            except queue.Empty:
-                return
-
     def _handle_phrase(self, phrase: str, *, waiting: bool) -> tuple[bool, float]:
         action, payload = parse_voice_utterance(
             phrase, waiting_for_command=waiting,
@@ -151,7 +143,7 @@ class VoiceController:
             self._emit("error", f"Modelo de voz não encontrado em {self.model_path}. Execute scripts/download_voice_model.py.")
             return
         try:
-            import sounddevice as sd
+            import pyaudio
             from vosk import KaldiRecognizer, Model, SetLogLevel
         except ImportError as exc:
             self._emit("error", f"Dependência de áudio ausente: {exc.name}. Reinstale as dependências opcionais de voz.")
@@ -161,32 +153,26 @@ class VoiceController:
             model = Model(str(self.model_path))
             recognizer = KaldiRecognizer(model, SAMPLE_RATE)
 
-            def audio_callback(indata, _frames, _time_info, status):
-                if status:
-                    self._emit("audio_status", str(status))
-                try:
-                    self._frames.put_nowait(bytes(indata))
-                except queue.Full:
-                    try:
-                        self._frames.get_nowait()
-                        self._frames.put_nowait(bytes(indata))
-                    except queue.Empty:
-                        pass
-
             waiting = False
             waiting_until = 0.0
-            self._running.set()
-            self._emit("listening")
-            with sd.RawInputStream(samplerate=SAMPLE_RATE, blocksize=8000,
-                                   dtype="int16", channels=1, callback=audio_callback):
+            audio = pyaudio.PyAudio()
+            stream = None
+            try:
+                stream = audio.open(
+                    format=pyaudio.paInt16,
+                    channels=1,
+                    rate=SAMPLE_RATE,
+                    input=True,
+                    frames_per_buffer=4000,
+                )
+                self._running.set()
+                self._emit("listening")
                 while not self._stop.is_set():
                     try:
-                        frame = self._frames.get(timeout=0.2)
-                    except queue.Empty:
-                        if waiting and time.monotonic() > waiting_until:
-                            waiting = False
-                            self._emit("listening")
-                        continue
+                        frame = stream.read(4000, exception_on_overflow=False)
+                    except OSError as exc:
+                        self._emit("error", f"Falha ao capturar áudio: {exc}")
+                        break
                     with self._speech_lock:
                         speech_active = self._speech_process is not None and self._speech_process.poll() is None
                     if speech_active:
@@ -201,8 +187,15 @@ class VoiceController:
                     if waiting and time.monotonic() > waiting_until:
                         waiting = False
                         self._emit("listening")
+            finally:
+                if stream is not None:
+                    try:
+                        stream.stop_stream()
+                        stream.close()
+                    except OSError:
+                        pass
+                audio.terminate()
         except Exception as exc:
             self._emit("error", str(exc))
         finally:
             self._running.clear()
-            self._clear_frames()

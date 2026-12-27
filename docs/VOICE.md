@@ -1,7 +1,7 @@
 # Voz offline
 
 ## Como usar
-1. Instale as dependências com scripts/install_arch.sh.
+1. Instale as dependências com scripts/install_arch.sh (inclui python-pyaudio e PortAudio).
 2. Baixe o modelo de linguagem com scripts/download_model.py.
 3. Baixe o reconhecimento pt-BR com scripts/download_voice_model.py.
 4. Abra IA Suprema e clique em Ativar voz.

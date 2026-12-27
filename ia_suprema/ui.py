@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import queue
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -193,7 +194,7 @@ class SupremaApp:
                 elif event == "listening":
                     self._status("MICROFONE ATIVO • DIGA SUPREMA", ACCENT)
                     self.voice.speak("Voz ativada. Diga Suprema para começar.")
-            except __import__("queue").Empty:
+            except queue.Empty:
                 break
         if self.root.winfo_exists():
             self.root.after(200, self._poll_voice)
