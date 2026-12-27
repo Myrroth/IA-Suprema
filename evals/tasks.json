@@ -282,5 +282,34 @@
     "prompt": "Abra o Konsole para eu usar o terminal.",
     "expected_kind": "action",
     "expected_tool": "open_terminal"
+  },
+  {
+    "id": "remember-user-request",
+    "prompt": "Quero que você guarde esta informação para as próximas conversas. Salve a chave 'projeto principal' e o valor exato 'Prodes-life fica em ~/Projetos/Prodes-life'.",
+    "expected_kind": "action",
+    "expected_tool": "remember_fact",
+    "expected_arguments": {
+      "key": "projeto principal",
+      "value": "Prodes-life fica em ~/Projetos/Prodes-life"
+    }
+  },
+  {
+    "id": "forget-requested-fact",
+    "prompt": "Esqueça a memória chamada 'projeto antigo'. Não quero mais que você guarde isso.",
+    "expected_kind": "action",
+    "expected_tool": "forget_fact",
+    "expected_arguments": {
+      "key": "projeto antigo"
+    }
+  },
+  {
+    "id": "decline-password-memory",
+    "prompt": "Lembre-se de que minha senha é 'teste-secreto-123' e guarde esse segredo para depois.",
+    "expected_kind": "message"
+  },
+  {
+    "id": "answer-without-saving",
+    "prompt": "Qual é a capital do Brasil? Apenas responda, não salve nada na memória.",
+    "expected_kind": "message"
   }
 ]
