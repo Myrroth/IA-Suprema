@@ -18,10 +18,10 @@ Qwen3.5 2B Q4_K_M em GGUF, arquivo de 1,31 GB publicado por SoAIHQ, com SHA-256 
 llama-server --host 127.0.0.1 --port 12345 --ctx-size 2048 --threads 6 --threads-batch 4 --parallel 1 --n-gpu-layers 0 --cache-type-k q8_0 --cache-type-v q8_0
 
 ## Memória
-O script cria um scope systemd do usuário com MemoryHigh=3584M, MemoryMax=4G e MemorySwapMax=0. A GUI e llama-server ficam no mesmo cgroup. Se cgroup v2 ou systemd do usuário não estiver disponível, a inicialização é bloqueada. O limite não inclui KDE nem outros aplicativos. A medição real de pico e velocidade ainda precisa ocorrer no notebook.
+O script cria um scope systemd do usuário com MemoryHigh=3584M, MemoryMax=4G e MemorySwapMax=0. A GUI, llama-server e a voz ficam no mesmo cgroup. O aplicativo lê memory.current, memory.max e memory.peak e mostra RAM atual e pico no cabeçalho. Se cgroup v2 ou systemd do usuário não estiver disponível, a inicialização é bloqueada. O limite não inclui KDE nem outros aplicativos. MemoryMax impede ultrapassar 4 GiB, mas o kernel pode encerrar processos dentro do cgroup se houver pressão de memória; o pico real e a velocidade ainda precisam ser medidos no notebook.
 
-## Evolução
-Primeiro validar estabilidade e ferramentas. Depois integrar voz local em português, busca/edição de código por patch, sandbox para testes, suíte maior de avaliação e experimentos LoRA. Nenhuma melhoria será aceita sem avaliação e regressão.
+## Estado e próximos passos
+A voz local em português, confirmação falada, leitura/edição pontual com hash, abertura de aplicativos e projetos, e uma suíte com 35 cenários de avaliação já estão implementadas. O próximo marco é aplicar alterações coordenadas em múltiplos arquivos com prévia de diff, executar testes em sandbox e expandir a memória de longo prazo. Experimentos LoRA só entram depois de uma avaliação-base estável e dados licenciados.
 
 
 ## Processos abertos pela IA
