@@ -47,6 +47,8 @@ class DeploymentSafetyTests(unittest.TestCase):
                 self.assertEqual(args[args.index("--n-gpu-layers") + 1], "0")
                 self.assertEqual(args[args.index("--ctx-size") + 1], "2048")
                 self.assertEqual(args[args.index("--parallel") + 1], "1")
+                self.assertEqual(args[args.index("--batch-size") + 1], "256")
+                self.assertEqual(args[args.index("--ubatch-size") + 1], "64")
                 runtime.stop()
 
 
