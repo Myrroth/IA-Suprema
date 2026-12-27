@@ -12,6 +12,7 @@ Cada chamada de ferramenta aparece na interface com motivo e argumentos. O usuá
 - Leitura de texto: até 256 KiB.
 - Criação/substituição: conteúdo até 100 KiB. Edição pontual: trecho de busca e substituição até 20 KiB.
 - Substituição exige SHA-256 retornado por leitura anterior e gera backup local. Edição pontual exige que o trecho antigo apareça exatamente uma vez; se for ambíguo, a operação é recusada.
+- Alterações coordenadas de até 8 arquivos exigem hash individual, trecho único em cada arquivo, pré-validação do conjunto e backup de todos antes da gravação. A interface mostra uma prévia antes/depois. Em falha durante a gravação, o executor tenta restaurar os arquivos já substituídos.
 - Renomeação/movimentação nunca sobrescrevem destino.
 - Exclusão é somente envio à lixeira por gio; não há exclusão permanente.
 
