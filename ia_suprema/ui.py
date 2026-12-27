@@ -31,7 +31,7 @@ class SupremaApp:
         self.settings = Settings.load()
         self.runtime = LocalModelRuntime(self.settings)
         self.memory = ConversationMemory(DEFAULT_DB)
-        self.tools = ToolExecutor(self.settings)
+        self.tools = ToolExecutor(self.settings, self.memory)
         self.agent: SupremaAgent | None = None
         self.pending: dict | None = None
         self.busy = False
@@ -220,7 +220,7 @@ class SupremaApp:
             if not confirmed:
                 return
             if self.settings.remove_root(folder):
-                self.tools = ToolExecutor(self.settings)
+                self.tools = ToolExecutor(self.settings, self.memory)
                 if self.agent:
                     self.agent.tools = self.tools
                 listing.delete(index)
