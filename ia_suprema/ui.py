@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import queue
 import threading
+from difflib import unified_diff
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext
@@ -328,10 +329,35 @@ class SupremaApp:
 
     def _show_pending_action(self, result: dict) -> None:
         self.pending = result
-        preview = (
-            result["reason"] + "\n\nFerramenta: " + result["tool"]
-            + "\n" + json.dumps(result["arguments"], ensure_ascii=False, indent=2)
-        )
+        if result.get("tool") == "apply_text_changes":
+            changes = result.get("arguments", {}).get("changes", [])
+            preview_lines = [
+                result.get("reason", "Alteração de código solicitada."),
+                "",
+                f"Ferramenta: apply_text_changes • {len(changes)} arquivo(s)",
+            ]
+            for index, change in enumerate(changes, 1):
+                preview_lines.extend(["", f"[{index}] {change.get('path', '(caminho ausente)')}"])
+                old_lines = str(change.get("find_text", "")).splitlines(keepends=True)
+                new_lines = str(change.get("replacement_text", "")).splitlines(keepends=True)
+                diff = "".join(unified_diff(
+                    old_lines,
+                    new_lines,
+                    fromfile="antes",
+                    tofile="depois",
+                ))
+                preview_lines.append(diff.rstrip() or "(sem diferenças)")
+            preview = "\n".join(preview_lines)
+        else:
+            arguments = json.dumps(result.get("arguments", {}), ensure_ascii=False, indent=2)
+            if len(arguments) > 6000:
+                arguments = arguments[:6000] + "\n... prévia reduzida; argumentos restantes omitidos."
+            preview = (
+                result.get("reason", "") + "\n\nFerramenta: " + result.get("tool", "")
+                + "\n" + arguments
+            )
+        if len(preview) > 14000:
+            preview = preview[:14000] + "\n... prévia truncada para manter a janela responsiva."
         self._append("action", preview)
         self.action_bar.pack(fill="x", before=self.root.winfo_children()[-1])
         self.approve.pack(side="left")
