@@ -254,6 +254,21 @@ class ToolSecurityTests(unittest.TestCase):
         self.assertIsNone(memory.recall("Projeto"))
         self.assertIn("Memória removida", result)
 
+    def test_remember_fact_rejects_password_values(self):
+        cases = (
+            ("senha", "Minha senha é 'teste-secreto-123'."),
+            ("api", "api_key = abcdefghijklmnopqrstuvwxyz"),
+            ("token", "Bearer abcdefghijklmnopqrstuvwxyz"),
+            ("private key", "-----BEGIN PRIVATE KEY-----"),
+        )
+        for key, value in cases:
+            with self.subTest(key=key):
+                with self.assertRaises(SafetyError):
+                    self.tools.validate(
+                        "remember_fact",
+                        {"key": key, "value": value},
+                    )
+
     def test_memory_tools_fail_closed_when_no_memory_store_is_connected(self):
         with self.assertRaises(SafetyError):
             self.tools.execute("remember_fact", {"key": "Projeto", "value": "Godot"})
