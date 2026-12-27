@@ -21,7 +21,7 @@ llama-server --host 127.0.0.1 --port 12345 --ctx-size 2048 --threads 6 --threads
 O script cria um scope systemd do usuário com MemoryHigh=3584M, MemoryMax=4G e MemorySwapMax=0. A GUI, llama-server e a voz ficam no mesmo cgroup. O aplicativo lê memory.current, memory.max e memory.peak e mostra RAM atual e pico no cabeçalho. Se cgroup v2 ou systemd do usuário não estiver disponível, a inicialização é bloqueada. O limite não inclui KDE nem outros aplicativos. MemoryMax impede ultrapassar 4 GiB, mas o kernel pode encerrar processos dentro do cgroup se houver pressão de memória; o pico real e a velocidade ainda precisam ser medidos no notebook.
 
 ## Estado e próximos passos
-A voz local em português, confirmação falada, leitura/edição pontual com hash, abertura de aplicativos e projetos, e uma suíte com 35 cenários de avaliação já estão implementadas. O próximo marco é aplicar alterações coordenadas em múltiplos arquivos com prévia de diff, executar testes em sandbox e expandir a memória de longo prazo. Experimentos LoRA só entram depois de uma avaliação-base estável e dados licenciados.
+A voz local em português, confirmação falada, leitura/edição pontual e alterações coordenadas de até 8 arquivos com hashes, backups e prévia antes/depois, abertura de aplicativos e projetos, e uma suíte com 35 cenários de avaliação já estão implementadas. O próximo marco é executar testes de projetos em sandbox e expandir a memória de longo prazo. Experimentos LoRA só entram depois de uma avaliação-base estável e dados licenciados.
 
 
 ## Processos abertos pela IA
