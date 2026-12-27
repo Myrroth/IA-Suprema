@@ -35,6 +35,7 @@ class LocalModelRuntime:
             "--threads", str(self.settings.threads),
             "--threads-batch", str(min(4, self.settings.threads)),
             "--parallel", "1", "--n-gpu-layers", "0",
+            "--batch-size", "256", "--ubatch-size", "64",
             "--cache-type-k", "q8_0", "--cache-type-v", "q8_0",
         ]
         self.process = subprocess.Popen(
