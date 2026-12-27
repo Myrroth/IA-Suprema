@@ -12,6 +12,18 @@ class VoiceParsingTests(unittest.TestCase):
     def test_wake_word_with_command(self):
         self.assertEqual(parse_voice_utterance("Suprema, abre meu jogo"), ("command", "abre meu jogo"))
 
+    def test_wake_word_command_preserves_accents(self):
+        self.assertEqual(
+            parse_voice_utterance("Suprema, crie uma pasta para minha ação"),
+            ("command", "crie uma pasta para minha ação"),
+        )
+
+    def test_two_word_wake_phrase_preserves_command_accents(self):
+        self.assertEqual(
+            parse_voice_utterance("Ei Suprema, abra o projeto de programação"),
+            ("command", "abra o projeto de programação"),
+        )
+
     def test_waiting_command(self):
         self.assertEqual(parse_voice_utterance("Abra o Godot", waiting_for_command=True),
                          ("command", "Abra o Godot"))
