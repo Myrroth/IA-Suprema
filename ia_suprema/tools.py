@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -17,6 +18,24 @@ from .config import APP_DATA_DIR, Settings
 
 class SafetyError(ValueError):
     pass
+
+
+_SENSITIVE_FACT_PATTERNS = (
+    re.compile(r"\b(?:senha|password|passphrase)\b.{0,32}(?:é|e|=|:)\s*['\"`]?\S+", re.IGNORECASE),
+    re.compile(r"\b(?:api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret)\b.{0,32}(?:é|e|=|:)\s*\S+", re.IGNORECASE),
+    re.compile(r"\bbearer\s+[A-Za-z0-9._~+/=-]{12,}", re.IGNORECASE),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----", re.IGNORECASE),
+    re.compile(r"\b(?:código|codigo|code|otp)\b.{0,24}(?:autenticação|autenticacao|verificação|verificacao|one[- ]time).{0,16}(?:é|e|=|:)\s*\S+", re.IGNORECASE),
+)
+
+
+def _reject_sensitive_memory(key: str, value: str) -> None:
+    combined = f"{key}\n{value}"
+    if any(pattern.search(combined) for pattern in _SENSITIVE_FACT_PATTERNS):
+        raise SafetyError(
+            "Esta memória parece conter uma senha, token, chave privada ou código de autenticação. "
+            "Por segurança, a IA Suprema não guarda credenciais."
+        )
 
 
 TOOL_CATALOG: list[dict[str, Any]] = [
@@ -117,6 +136,7 @@ class ToolExecutor:
         if name == "remember_fact":
             if not 1 <= len(arguments["key"].strip()) <= 80 or not 1 <= len(arguments["value"].strip()) <= 600:
                 raise SafetyError("A memória deve ter título de até 80 e conteúdo de até 600 caracteres.")
+            _reject_sensitive_memory(arguments["key"], arguments["value"])
         if name == "forget_fact" and not 1 <= len(arguments["key"].strip()) <= 80:
             raise SafetyError("Informe o título da memória a remover (até 80 caracteres).")
         if name == "open_project" and arguments.get("mode") not in {"editor", "run"}:
