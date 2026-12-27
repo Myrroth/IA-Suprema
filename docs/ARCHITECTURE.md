@@ -12,7 +12,7 @@ CachyOS/Arch x86_64, Intel Core i5-12450H, 8 GB de RAM. GPU dedicada não é req
 6. systemd cgroup: teto de 4 GiB para interface e processos filhos.
 
 ## Modelo inicial
-Qwen3.5 2B Q4_K_M em GGUF, arquivo informado pelo repositório de quantização com cerca de 1,38 GB. Contexto 2.048, uma sequência em paralelo, seis threads de CPU e cache KV Q8. O tamanho do arquivo não representa o RSS final: contexto, buffers, servidor e GUI também consomem RAM.
+Qwen3.5 2B Q4_K_M em GGUF, arquivo de 1,31 GB publicado por SoAIHQ, com SHA-256 fixado e verificado pelo instalador. Contexto 2.048, uma sequência em paralelo, seis threads de CPU e cache KV Q8. O tamanho do arquivo não representa o RSS final: contexto, buffers, servidor e GUI também consomem RAM.
 
 ## Inicialização do motor
 llama-server --host 127.0.0.1 --port 12345 --ctx-size 2048 --threads 6 --threads-batch 4 --parallel 1 --n-gpu-layers 0 --cache-type-k q8_0 --cache-type-v q8_0
