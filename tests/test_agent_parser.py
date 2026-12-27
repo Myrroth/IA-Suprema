@@ -1,7 +1,17 @@
 import unittest
-from ia_suprema.agent import parse_assistant_payload
+from ia_suprema.agent import bound_history, parse_assistant_payload
 
 class AssistantPayloadTests(unittest.TestCase):
+    def test_bound_history_keeps_newest_messages_within_budget(self):
+        history = [
+            {"role": "user", "content": "old" * 100},
+            {"role": "assistant", "content": "middle" * 100},
+            {"role": "user", "content": "latest"},
+        ]
+        result = bound_history(history, max_characters=20)
+        self.assertEqual(result[-1]["content"], "latest")
+        self.assertLessEqual(sum(len(item["content"]) for item in result), 20)
+
     def test_message_payload(self):
         self.assertEqual(parse_assistant_payload('{"kind":"message","text":"Olá!"}'), {"kind": "message", "text": "Olá!"})
 

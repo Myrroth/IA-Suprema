@@ -37,8 +37,14 @@ class Settings:
             result = cls(**allowed)
         except (OSError, ValueError, TypeError):
             result = cls()
-        result.context_size = min(4096, max(1024, int(result.context_size)))
-        result.threads = min(8, max(1, int(result.threads)))
+        try:
+            result.context_size = min(4096, max(1024, int(result.context_size)))
+        except (TypeError, ValueError):
+            result.context_size = 2048
+        try:
+            result.threads = min(8, max(1, int(result.threads)))
+        except (TypeError, ValueError):
+            result.threads = 6
         result.host, result.port, result.memory_limit = "127.0.0.1", 12345, "4G"
         result.approved_roots = result.clean_roots(result.approved_roots)
         return result

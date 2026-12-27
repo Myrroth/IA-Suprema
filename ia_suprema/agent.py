@@ -24,6 +24,23 @@ FERRAMENTAS:
 {tools}
 """
 
+def bound_history(history: list[dict[str, str]], max_characters: int = 2200) -> list[dict[str, str]]:
+    """Mantém o contexto recente dentro de um orçamento aproximado de caracteres."""
+    remaining = max(0, max_characters)
+    selected: list[dict[str, str]] = []
+    for item in reversed(history):
+        if remaining <= 0:
+            break
+        role = item.get("role", "")
+        content = item.get("content", "")
+        if role not in {"user", "assistant"} or not isinstance(content, str):
+            continue
+        clipped = content[:remaining]
+        selected.append({"role": role, "content": clipped})
+        remaining -= len(clipped)
+    return list(reversed(selected))
+
+
 def parse_assistant_payload(raw: str) -> dict[str, Any]:
     candidate = raw.strip()
     try:
@@ -57,9 +74,11 @@ class SupremaAgent:
         text = user_text.strip()
         if not text:
             return {"kind": "message", "text": "Escreva uma mensagem primeiro."}
+        if len(text) > 3000:
+            return {"kind": "message", "text": "Essa mensagem ficou longa demais. Envie até 3.000 caracteres por vez."}
         self.memory.add("user", text)
         messages = [{"role": "system", "content": self._system_message()}]
-        messages.extend(self.memory.recent(10))
+        messages.extend(bound_history(self.memory.recent(10), max_characters=2200))
         payload = parse_assistant_payload(self.runtime.chat(messages))
         if payload["kind"] == "action":
             try:

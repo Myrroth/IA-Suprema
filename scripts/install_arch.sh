@@ -12,7 +12,7 @@ mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/shar
 install -Dm644 "$ROOT/assets/ia-suprema.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/ia-suprema.svg"
 printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$ROOT/scripts/launch.sh" > "$HOME/.local/bin/ia-suprema"
 chmod +x "$HOME/.local/bin/ia-suprema"
-cat > "$HOME/.local/share/applications/ia-suprema.desktop" <<'DESKTOP'
+cat > "$HOME/.local/share/applications/ia-suprema.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=IA Suprema
