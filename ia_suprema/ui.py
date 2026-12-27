@@ -76,6 +76,7 @@ class SupremaApp:
         toolbar = tk.Frame(self.root, bg=PANEL, padx=14, pady=9)
         toolbar.pack(fill="x", padx=18)
         tk.Button(toolbar, text="＋ Autorizar pasta", command=self.add_workspace, bg=ALT, fg=FG, relief="flat", padx=12, pady=7).pack(side="left")
+        tk.Button(toolbar, text="Gerenciar acessos", command=self.manage_workspaces, bg=ALT, fg=FG, relief="flat", padx=10, pady=7).pack(side="left", padx=(8, 0))
         self.roots_label = tk.Label(toolbar, text=self._roots_summary(), bg=PANEL, fg=MUTED, font=("Noto Sans", 9), anchor="w")
         self.roots_label.pack(side="left", padx=12, fill="x", expand=True)
         tk.Button(toolbar, text="Limpar conversa", command=self.clear_conversation, bg=ALT, fg=FG, relief="flat", padx=10, pady=7).pack(side="right")
@@ -166,6 +167,80 @@ class SupremaApp:
             self._append("system", f"Pasta autorizada: {Path(selected).resolve()}")
         except (OSError, ValueError) as exc:
             messagebox.showerror("Não foi possível autorizar", str(exc), parent=self.root)
+
+    def manage_workspaces(self) -> None:
+        if self.busy or self.pending:
+            messagebox.showinfo(
+                "Ação em andamento",
+                "Conclua ou recuse a ação pendente antes de alterar permissões.",
+                parent=self.root,
+            )
+            return
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Pastas autorizadas")
+        dialog.geometry("620x360")
+        dialog.minsize(480, 260)
+        dialog.configure(bg=BG)
+        dialog.transient(self.root)
+        dialog.grab_set()
+
+        tk.Label(
+            dialog,
+            text="A IA só pode ler ou alterar arquivos dentro destas pastas.",
+            bg=BG, fg=FG, anchor="w", padx=18, pady=12,
+        ).pack(fill="x")
+        listing = tk.Listbox(
+            dialog, bg=PANEL, fg=FG, selectbackground=ACCENT,
+            selectforeground=BG, relief="flat", borderwidth=0,
+            font=("Noto Sans", 10), activestyle="none",
+        )
+        listing.pack(fill="both", expand=True, padx=18, pady=8)
+        for approved in self.settings.approved_roots:
+            listing.insert("end", approved)
+
+        footer = tk.Frame(dialog, bg=BG, padx=18, pady=12)
+        footer.pack(fill="x")
+
+        def revoke_selected() -> None:
+            selected = listing.curselection()
+            if not selected:
+                messagebox.showinfo(
+                    "Selecione uma pasta", "Escolha uma pasta para revogar.",
+                    parent=dialog,
+                )
+                return
+            index = selected[0]
+            folder = listing.get(index)
+            confirmed = messagebox.askyesno(
+                "Revogar permissão",
+                f"A IA perderá o acesso a esta pasta e aos seus arquivos:\\n\\n{folder}",
+                parent=dialog,
+            )
+            if not confirmed:
+                return
+            if self.settings.remove_root(folder):
+                self.tools = ToolExecutor(self.settings)
+                if self.agent:
+                    self.agent.tools = self.tools
+                listing.delete(index)
+                self.roots_label.configure(text=self._roots_summary())
+                self._append("system", f"Acesso revogado: {folder}")
+            else:
+                messagebox.showwarning(
+                    "Acesso não encontrado",
+                    "Essa pasta já não está na lista de permissões.",
+                    parent=dialog,
+                )
+
+        tk.Button(
+            footer, text="Revogar acesso selecionado",
+            command=revoke_selected, bg=RED, fg=BG, relief="flat",
+            padx=12, pady=8,
+        ).pack(side="left")
+        tk.Button(
+            footer, text="Fechar", command=dialog.destroy,
+            bg=ALT, fg=FG, relief="flat", padx=18, pady=8,
+        ).pack(side="right")
 
     def send(self) -> None:
         text = self.entry.get().strip()
