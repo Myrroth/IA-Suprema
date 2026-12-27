@@ -15,7 +15,7 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 - Limite cgroup: MemoryMax=4G e MemorySwapMax=0.
 - Memória de conversa SQLite.
 - Pastas escolhidas explicitamente pelo usuário.
-- Ferramentas controladas para ler/listar arquivos, criar/substituir com backup, renomear/mover, enviar à lixeira, abrir aplicativos, Konsole e projetos Godot.
+- Ferramentas controladas para buscar/ler arquivos por trecho, editar código por substituição exata com SHA-256 e backup, criar pastas/arquivos, mover, enviar à lixeira, abrir aplicativos, Konsole e projetos Godot.
 - Comandos de diagnóstico em allowlist fixa; nenhum shell genérico.
 - Até quatro etapas por tarefa, cada uma com autorização individual.
 - Voz offline opcional: Vosk pt-BR via PyAudio/PortAudio, palavra de ativação Suprema e confirmação falada.

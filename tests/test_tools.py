@@ -1,3 +1,4 @@
+import hashlib
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -43,6 +44,50 @@ class ToolSecurityTests(unittest.TestCase):
     def test_extra_arguments_blocked(self):
         with self.assertRaises(SafetyError):
             self.tools.validate("open_terminal", {"path": str(self.root), "shell": "bash"})
+
+    def test_read_file_can_return_a_line_range(self):
+        target = self.root / "sample.py"
+        target.write_text("one\\ntwo\\nthree\\n", encoding="utf-8")
+        result = self.tools.execute("read_file", {
+            "path": str(target), "start_line": "2", "end_line": "2"
+        })
+        self.assertIn("Linhas 2-2", result)
+        self.assertIn("2: two", result)
+        self.assertNotIn("1: one", result)
+
+    def test_edit_text_replaces_one_exact_occurrence_and_creates_backup(self):
+        target = self.root / "source.py"
+        target.write_text("answer = 41\\n", encoding="utf-8")
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        result = self.tools.execute("edit_text", {
+            "path": str(target),
+            "find_text": "answer = 41",
+            "replacement_text": "answer = 42",
+            "expected_sha256": digest,
+        })
+        self.assertEqual(target.read_text(encoding="utf-8"), "answer = 42\\n")
+        self.assertIn("Backup:", result)
+
+    def test_edit_text_refuses_ambiguous_replacement(self):
+        target = self.root / "source.py"
+        target.write_text("x = 1\\nx = 1\\n", encoding="utf-8")
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        with self.assertRaises(SafetyError):
+            self.tools.execute("edit_text", {
+                "path": str(target), "find_text": "x = 1",
+                "replacement_text": "x = 2", "expected_sha256": digest,
+            })
+        self.assertEqual(target.read_text(encoding="utf-8"), "x = 1\\nx = 1\\n")
+
+    def test_edit_text_refuses_stale_hash(self):
+        target = self.root / "source.py"
+        target.write_text("x = 1\\n", encoding="utf-8")
+        with self.assertRaises(SafetyError):
+            self.tools.execute("edit_text", {
+                "path": str(target), "find_text": "x = 1",
+                "replacement_text": "x = 2", "expected_sha256": "0" * 64,
+            })
+        self.assertEqual(target.read_text(encoding="utf-8"), "x = 1\\n")
 
     def test_create_directory(self):
         target = self.root / "subfolder"

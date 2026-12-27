@@ -20,11 +20,12 @@ class SafetyError(ValueError):
 
 TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "list_directory", "description": "Lista uma pasta aprovada.", "arguments": {"path": "caminho da pasta"}},
-    {"name": "read_file", "description": "Lê texto aprovado até 256 KiB e retorna SHA-256.", "arguments": {"path": "caminho do arquivo"}},
+    {"name": "read_file", "description": "Lê texto aprovado até 256 KiB e retorna SHA-256; pode ler intervalo por linha.", "arguments": {"path": "caminho", "start_line": "linha inicial opcional", "end_line": "linha final opcional"}},
     {"name": "create_directory", "description": "Cria uma pasta dentro de uma pasta aprovada.", "arguments": {"path": "caminho da nova pasta"}},
     {"name": "search_text", "description": "Busca texto em arquivos de uma pasta aprovada, ignorando diretórios de dependências.", "arguments": {"path": "pasta", "query": "texto para procurar"}},
     {"name": "create_file", "description": "Cria arquivo novo; não sobrescreve.", "arguments": {"path": "caminho completo", "content": "texto"}},
-    {"name": "replace_file", "description": "Substitui arquivo apenas com SHA-256 atual e cria backup.", "arguments": {"path": "caminho", "content": "novo texto", "expected_sha256": "hash lido anteriormente"}},
+    {"name": "edit_text", "description": "Altera uma única ocorrência de texto num arquivo; exige SHA-256 atual e cria backup.", "arguments": {"path": "arquivo", "find_text": "trecho exato único", "replacement_text": "novo trecho", "expected_sha256": "hash atual obtido na leitura"}},
+    {"name": "replace_file", "description": "Substitui arquivo inteiro apenas com SHA-256 atual e cria backup.", "arguments": {"path": "caminho", "content": "novo texto", "expected_sha256": "hash lido anteriormente"}},
     {"name": "rename_path", "description": "Renomeia dentro de pasta aprovada.", "arguments": {"path": "caminho atual", "new_name": "novo nome simples"}},
     {"name": "move_path", "description": "Move sem sobrescrever destino.", "arguments": {"path": "origem", "destination": "destino completo"}},
     {"name": "send_to_trash", "description": "Envia para a lixeira, sem apagar permanentemente.", "arguments": {"path": "caminho"}},
@@ -81,9 +82,14 @@ class ToolExecutor:
         if not spec or not isinstance(arguments, dict):
             raise SafetyError("Ferramenta não autorizada ou argumentos inválidos.")
         required = set(spec["arguments"])
-        optional = {"path"} if name in {"open_terminal", "run_safe_command"} else set()
+        optional: set[str] = set()
         if name in {"open_terminal", "run_safe_command"}:
+            optional.add("path")
             required.discard("path")
+        if name == "read_file":
+            optional.update({"start_line", "end_line"})
+            required.discard("start_line")
+            required.discard("end_line")
         if required - set(arguments) or set(arguments) - required - optional:
             raise SafetyError("Argumentos ausentes ou não permitidos.")
         if any(not isinstance(value, str) or len(value) > 120000 for value in arguments.values()):
@@ -133,7 +139,7 @@ class ToolExecutor:
             lines.append(f"... e mais {len(items) - 100} itens.")
         return "\n".join(lines) or "A pasta está vazia."
 
-    def _tool_read_file(self, path: str) -> str:
+    def _tool_read_file(self, path: str, start_line: str = "", end_line: str = "") -> str:
         target = self.resolve_path(path, must_exist=True)
         if not target.is_file() or target.stat().st_size > 256 * 1024:
             raise SafetyError("Arquivo inexistente, não textual ou maior que 256 KiB.")
@@ -142,7 +148,58 @@ class ToolExecutor:
         except UnicodeDecodeError as exc:
             raise SafetyError("Arquivo não é texto UTF-8.") from exc
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
-        return f"SHA-256: {digest}\n--- CONTEÚDO ---\n{content}"
+        lines = content.splitlines()
+        if start_line or end_line:
+            try:
+                first = int(start_line) if start_line else 1
+                last = int(end_line) if end_line else min(len(lines), first + 59)
+            except ValueError as exc:
+                raise SafetyError("Intervalo de linhas inválido.") from exc
+            if first < 1 or last < first or last - first >= 120 or last > len(lines):
+                raise SafetyError("O intervalo deve conter até 120 linhas existentes.")
+            excerpt = "\n".join(f"{number}: {lines[number - 1]}" for number in range(first, last + 1))
+            label = f"Linhas {first}-{last} de {len(lines)}"
+        else:
+            excerpt = content[:8000]
+            label = f"Arquivo com {len(lines)} linhas (prévia máxima de 8.000 caracteres)"
+        return f"SHA-256: {digest}\n{label}\n--- CONTEÚDO ---\n{excerpt}"
+
+    def _tool_edit_text(
+        self, path: str, find_text: str, replacement_text: str, expected_sha256: str
+    ) -> str:
+        target = self.resolve_path(path, must_exist=True)
+        if not target.is_file() or target.stat().st_size > 2 * 1024 * 1024:
+            raise SafetyError("Arquivo inválido ou maior que 2 MiB.")
+        if not find_text or len(find_text.encode("utf-8")) > 20000:
+            raise SafetyError("O trecho a localizar é vazio ou maior que 20 KiB.")
+        if len(replacement_text.encode("utf-8")) > 20000:
+            raise SafetyError("O trecho novo é maior que 20 KiB.")
+        try:
+            original = target.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            raise SafetyError("Arquivo não é texto UTF-8.") from exc
+        current_hash = hashlib.sha256(original.encode("utf-8")).hexdigest()
+        if current_hash.lower() != expected_sha256.lower():
+            raise SafetyError("Arquivo mudou desde a leitura; leia novamente antes de editar.")
+        occurrences = original.count(find_text)
+        if occurrences == 0:
+            raise SafetyError("O trecho exato não foi encontrado; nada foi alterado.")
+        if occurrences != 1:
+            raise SafetyError("O trecho aparece mais de uma vez. Escolha um contexto maior e único.")
+        updated = original.replace(find_text, replacement_text, 1)
+        backup_dir = APP_DATA_DIR / "backups"
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        backup = backup_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{target.name}.bak"
+        shutil.copy2(target, backup)
+        fd, temporary = tempfile.mkstemp(prefix=".ia-suprema-", dir=target.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(updated)
+            os.replace(temporary, target)
+        except Exception:
+            Path(temporary).unlink(missing_ok=True)
+            raise
+        return f"Trecho alterado em: {target}\nBackup: {backup}"
 
     def _tool_create_file(self, path: str, content: str) -> str:
         target = self.resolve_path(path)

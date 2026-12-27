@@ -9,8 +9,8 @@ Cada chamada de ferramenta aparece na interface com motivo e argumentos. O usuá
 - O acesso começa desabilitado: o usuário seleciona as pastas autorizadas.
 - Caminhos fora das pastas autorizadas são recusados após resolução de caminhos simbólicos.
 - Leitura de texto: até 256 KiB.
-- Criação/substituição: conteúdo até 100 KiB.
-- Substituição exige SHA-256 retornado por leitura anterior e gera backup local.
+- Criação/substituição: conteúdo até 100 KiB. Edição pontual: trecho de busca e substituição até 20 KiB.
+- Substituição exige SHA-256 retornado por leitura anterior e gera backup local. Edição pontual exige que o trecho antigo apareça exatamente uma vez; se for ambíguo, a operação é recusada.
 - Renomeação/movimentação nunca sobrescrevem destino.
 - Exclusão é somente envio à lixeira por gio; não há exclusão permanente.
 
