@@ -1,0 +1,32 @@
+import unittest
+from ia_suprema.voice import parse_voice_utterance, normalize_phrase
+
+class VoiceParsingTests(unittest.TestCase):
+    def test_wake_word_alone(self):
+        self.assertEqual(parse_voice_utterance("Suprema"), ("wake", ""))
+
+    def test_wake_word_with_command(self):
+        self.assertEqual(parse_voice_utterance("Suprema, abre meu jogo"), ("command", "abre meu jogo"))
+
+    def test_waiting_command(self):
+        self.assertEqual(parse_voice_utterance("Abra o Godot", waiting_for_command=True),
+                         ("command", "Abra o Godot"))
+
+    def test_confirmation_requires_explicit_phrase(self):
+        self.assertEqual(parse_voice_utterance("confirmar ação", confirmation_pending=True),
+                         ("confirm", ""))
+        self.assertEqual(parse_voice_utterance("sim", confirmation_pending=True), ("ignore", ""))
+
+    def test_cancel_phrase(self):
+        self.assertEqual(parse_voice_utterance("cancelar ação", confirmation_pending=True),
+                         ("cancel", ""))
+
+    def test_pending_action_ignores_new_commands(self):
+        self.assertEqual(parse_voice_utterance("abra o terminal", confirmation_pending=True),
+                         ("ignore", ""))
+
+    def test_punctuation_and_case(self):
+        self.assertEqual(normalize_phrase(" SUPREMA!!! "), "suprema")
+
+if __name__ == "__main__":
+    unittest.main()
