@@ -1,4 +1,5 @@
 import hashlib
+import stat
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -119,6 +120,40 @@ class ToolSecurityTests(unittest.TestCase):
         backup = Path(result.split("Backup: ", 1)[1])
         self.assertEqual(backup.read_text(encoding="utf-8"), original)
         self.assertEqual(target.read_text(encoding="utf-8"), "hello = 2\\n")
+
+    def test_edit_text_preserves_executable_permissions(self):
+        target = self.root / "script.sh"
+        target.write_text("#!/bin/sh\\necho original\\n", encoding="utf-8")
+        target.chmod(0o750)
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        self.tools.execute("edit_text", {
+            "path": str(target), "find_text": "original",
+            "replacement_text": "updated", "expected_sha256": digest,
+        })
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o750)
+
+    def test_replace_file_preserves_executable_permissions(self):
+        target = self.root / "launch.sh"
+        target.write_text("#!/bin/sh\\necho old\\n", encoding="utf-8")
+        target.chmod(0o755)
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        self.tools.execute("replace_file", {
+            "path": str(target), "content": "#!/bin/sh\\necho new\\n",
+            "expected_sha256": digest,
+        })
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o755)
+
+    def test_move_directory_into_itself_is_blocked(self):
+        parent = self.root / "parent"
+        child = parent / "child"
+        child.mkdir(parents=True)
+        target = child / "moved"
+        with self.assertRaises(SafetyError):
+            self.tools.execute("move_path", {
+                "path": str(parent), "destination": str(target),
+            })
+        self.assertTrue(parent.is_dir())
+        self.assertFalse(target.exists())
 
     def test_edit_text_refuses_stale_hash(self):
         target = self.root / "source.py"
