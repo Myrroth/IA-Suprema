@@ -2,8 +2,13 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
+import re
 import shutil
+import socket
 import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -17,6 +22,8 @@ SHA256 = "a8b50de00b780c0f3c16f07cb041a1ecd678b6e22fd8cde91e57fe4b5031523b"
 MINIMUM_BYTES = 1_200_000_000
 REQUIRED_FREE_BYTES = 2_000_000_000
 CHUNK_BYTES = 1024 * 1024
+READ_TIMEOUT_SECONDS = 120
+MAX_RETRIES = 8
 
 
 def sha256_file(path: Path) -> str:
@@ -34,6 +41,91 @@ def is_valid_model(path: Path) -> bool:
     return sha256_file(path).lower() == SHA256
 
 
+def download_resumable(partial: Path) -> None:
+    """Baixa o modelo e retoma do último byte gravado após falhas de rede."""
+    for attempt in range(MAX_RETRIES + 1):
+        offset = partial.stat().st_size if partial.exists() else 0
+        headers = {"User-Agent": "IA-Suprema/0.3"}
+        if offset:
+            headers["Range"] = f"bytes={offset}-"
+
+        request = urllib.request.Request(URL, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=READ_TIMEOUT_SECONDS) as response:
+                status = getattr(response, "status", 200)
+                content_range = response.headers.get("Content-Range", "")
+                total = 0
+
+                if status == 206:
+                    match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+|\*)", content_range)
+                    if not match or int(match.group(1)) != offset:
+                        raise RuntimeError(
+                            "O servidor respondeu com um intervalo de bytes inesperado."
+                        )
+                    total = 0 if match.group(3) == "*" else int(match.group(3))
+                    mode = "ab"
+                elif status == 200:
+                    # Alguns servidores ignoram Range; nesse caso, reinicia o arquivo
+                    # com a resposta completa para não misturar bytes duplicados.
+                    if offset:
+                        print("\nO servidor não aceitou retomar; reiniciando o arquivo.")
+                    offset = 0
+                    mode = "wb"
+                    total = int(response.headers.get("Content-Length", "0") or "0")
+                else:
+                    raise RuntimeError(f"Resposta HTTP inesperada: {status}")
+
+                if total and total < MINIMUM_BYTES:
+                    raise RuntimeError(
+                        "O servidor informou um arquivo menor que o modelo esperado."
+                    )
+
+                downloaded = offset
+                with partial.open(mode) as output:
+                    while True:
+                        chunk = response.read(CHUNK_BYTES)
+                        if not chunk:
+                            break
+                        output.write(chunk)
+                        downloaded += len(chunk)
+                        if total:
+                            percentage = min(100, int(downloaded * 100 / total))
+                            print(
+                                f"\r{downloaded / 1e9:.2f} / {total / 1e9:.2f} GB "
+                                f"({percentage}%)",
+                                end="",
+                                flush=True,
+                            )
+
+            print()
+            actual_size = partial.stat().st_size
+            if total and actual_size < total:
+                raise ConnectionError(
+                    f"Conexão terminou antes do fim ({actual_size} de {total} bytes)."
+                )
+            if actual_size < MINIMUM_BYTES:
+                raise ConnectionError(
+                    f"Download incompleto ({actual_size} bytes recebidos)."
+                )
+            return
+
+        except (urllib.error.URLError, TimeoutError, socket.timeout,
+                OSError, http.client.HTTPException) as exc:
+            if attempt >= MAX_RETRIES:
+                raise RuntimeError(
+                    f"Falha após {MAX_RETRIES + 1} tentativas: {exc}"
+                ) from exc
+
+            saved = partial.stat().st_size if partial.exists() else 0
+            delay = min(2 ** attempt, 30)
+            print(
+                f"\nConexão interrompida: {exc}. "
+                f"{saved / 1e9:.2f} GB preservados; "
+                f"nova tentativa em {delay}s ({attempt + 1}/{MAX_RETRIES})."
+            )
+            time.sleep(delay)
+
+
 def main() -> int:
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     target = MODEL_DIR / FILENAME
@@ -46,49 +138,46 @@ def main() -> int:
         print("Modelo existente incompleto ou com checksum diferente; será substituído.")
         target.unlink()
 
-    partial.unlink(missing_ok=True)
-    if shutil.disk_usage(MODEL_DIR).free < REQUIRED_FREE_BYTES:
-        print("São necessários pelo menos 2 GB livres para baixar e validar o modelo.", file=sys.stderr)
+    if partial.exists() and partial.stat().st_size >= MINIMUM_BYTES:
+        if is_valid_model(partial):
+            partial.replace(target)
+            print(f"Modelo recuperado e validado: {target}")
+            return 0
+        print("Arquivo parcial completo, mas inválido; será baixado novamente.")
+        partial.unlink()
+
+    partial_size = partial.stat().st_size if partial.exists() else 0
+    available = shutil.disk_usage(MODEL_DIR).free + partial_size
+    if available < REQUIRED_FREE_BYTES:
+        print(
+            "São necessários pelo menos 2 GB disponíveis no total "
+            "(espaço livre + download parcial).",
+            file=sys.stderr,
+        )
         return 2
 
-    request = urllib.request.Request(URL, headers={"User-Agent": "IA-Suprema/0.2"})
     print("Baixando Qwen3.5 2B Q4_K_M por HTTPS (aprox. 1,31 GB).")
-    digest = hashlib.sha256()
+    if partial_size:
+        print(f"Continuando do ponto salvo: {partial_size / 1e9:.2f} GB já recebidos.")
+
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            total = int(response.headers.get("Content-Length", "0") or "0")
-            if total and total < MINIMUM_BYTES:
-                raise RuntimeError("O servidor informou um arquivo menor que o modelo esperado.")
-            downloaded = 0
-            with partial.open("wb") as output:
-                while True:
-                    chunk = response.read(CHUNK_BYTES)
-                    if not chunk:
-                        break
-                    output.write(chunk)
-                    digest.update(chunk)
-                    downloaded += len(chunk)
-                    if total:
-                        percentage = min(100, int(downloaded * 100 / total))
-                        print(
-                            f"\r{downloaded / 1e9:.2f} / {total / 1e9:.2f} GB "
-                            f"({percentage}%)",
-                            end="",
-                            flush=True,
-                        )
-        print()
-        if downloaded < MINIMUM_BYTES:
-            raise RuntimeError("Download terminou com tamanho inesperado.")
-        actual_sha256 = digest.hexdigest()
+        download_resumable(partial)
+        actual_sha256 = sha256_file(partial)
         if actual_sha256.lower() != SHA256:
+            partial.unlink(missing_ok=True)
             raise RuntimeError(
                 "SHA-256 não corresponde ao modelo publicado. "
-                f"Esperado: {SHA256}; recebido: {actual_sha256}"
+                f"Esperado: {SHA256}; recebido: {actual_sha256}. "
+                "O arquivo parcial inválido foi removido."
             )
         partial.replace(target)
     except Exception as exc:
-        partial.unlink(missing_ok=True)
         print(f"Falha no download: {exc}", file=sys.stderr)
+        if partial.exists():
+            print(
+                f"Os {partial.stat().st_size / 1e9:.2f} GB recebidos foram preservados. "
+                "Execute o mesmo comando novamente para continuar."
+            )
         return 1
 
     print(f"Modelo pronto e verificado: {target}")
