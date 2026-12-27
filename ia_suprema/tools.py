@@ -1,0 +1,306 @@
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+from difflib import SequenceMatcher
+from pathlib import Path
+from typing import Any
+
+from .config import APP_DATA_DIR, Settings
+
+
+class SafetyError(ValueError):
+    pass
+
+
+TOOL_CATALOG: list[dict[str, Any]] = [
+    {"name": "list_directory", "description": "Lista uma pasta aprovada.", "arguments": {"path": "caminho da pasta"}},
+    {"name": "read_file", "description": "Lê texto aprovado até 256 KiB e retorna SHA-256.", "arguments": {"path": "caminho do arquivo"}},
+    {"name": "create_file", "description": "Cria arquivo novo; não sobrescreve.", "arguments": {"path": "caminho completo", "content": "texto"}},
+    {"name": "replace_file", "description": "Substitui arquivo apenas com SHA-256 atual e cria backup.", "arguments": {"path": "caminho", "content": "novo texto", "expected_sha256": "hash lido anteriormente"}},
+    {"name": "rename_path", "description": "Renomeia dentro de pasta aprovada.", "arguments": {"path": "caminho atual", "new_name": "novo nome simples"}},
+    {"name": "move_path", "description": "Move sem sobrescrever destino.", "arguments": {"path": "origem", "destination": "destino completo"}},
+    {"name": "send_to_trash", "description": "Envia para a lixeira, sem apagar permanentemente.", "arguments": {"path": "caminho"}},
+    {"name": "open_path", "description": "Abre arquivo ou pasta com aplicativo padrão.", "arguments": {"path": "caminho"}},
+    {"name": "open_application", "description": "Abre aplicativo/jogo instalado pelo nome do menu.", "arguments": {"query": "nome do aplicativo"}},
+    {"name": "open_terminal", "description": "Abre Konsole/terminal em pasta aprovada.", "arguments": {"path": "pasta (opcional)"}},
+    {"name": "open_project", "description": "Abre ou executa projeto Godot aprovado.", "arguments": {"path": "pasta com project.godot", "mode": "editor ou run"}},
+    {"name": "run_safe_command", "description": "Executa apenas diagnóstico fixo: git_status, git_log, git_diff_stat, python_version, godot_version ou system_info.", "arguments": {"command": "id do comando", "path": "pasta Git aprovada quando aplicável"}},
+]
+
+
+class ToolExecutor:
+    """Allowlist de operações. A interface deve obter autorização antes de execute()."""
+
+    def __init__(self, settings: Settings):
+        self.settings = settings
+
+    def _roots(self) -> list[Path]:
+        roots = []
+        for item in self.settings.approved_roots:
+            try:
+                candidate = Path(item).resolve(strict=True)
+                if candidate.is_dir():
+                    roots.append(candidate)
+            except (OSError, RuntimeError):
+                continue
+        return roots
+
+    def resolve_path(self, raw_path: str, *, must_exist: bool = False) -> Path:
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            raise SafetyError("Caminho vazio ou inválido.")
+        raw = Path(os.path.expanduser(raw_path.strip()))
+        roots = self._roots()
+        if not roots:
+            raise SafetyError("Nenhuma pasta aprovada. Adicione uma pasta no aplicativo.")
+        if not raw.is_absolute():
+            if len(roots) != 1:
+                raise SafetyError("Use caminho absoluto quando houver mais de uma pasta aprovada.")
+            raw = roots[0] / raw
+        try:
+            resolved = raw.resolve(strict=must_exist)
+        except (OSError, RuntimeError) as exc:
+            raise SafetyError(f"Não foi possível resolver o caminho: {exc}") from exc
+        for root in roots:
+            try:
+                resolved.relative_to(root)
+                return resolved
+            except ValueError:
+                continue
+        raise SafetyError("Acesso negado: caminho fora das pastas aprovadas.")
+
+    def validate(self, name: str, arguments: dict[str, Any]) -> None:
+        spec = next((item for item in TOOL_CATALOG if item["name"] == name), None)
+        if not spec or not isinstance(arguments, dict):
+            raise SafetyError("Ferramenta não autorizada ou argumentos inválidos.")
+        required = set(spec["arguments"])
+        optional = {"path"} if name in {"open_terminal", "run_safe_command"} else set()
+        if name in {"open_terminal", "run_safe_command"}:
+            required.discard("path")
+        if required - set(arguments) or set(arguments) - required - optional:
+            raise SafetyError("Argumentos ausentes ou não permitidos.")
+        if any(not isinstance(value, str) or len(value) > 120000 for value in arguments.values()):
+            raise SafetyError("Argumento inválido ou grande demais.")
+        if name == "open_project" and arguments.get("mode") not in {"editor", "run"}:
+            raise SafetyError("Modo deve ser editor ou run.")
+        if name == "run_safe_command" and arguments.get("command") not in {
+            "git_status", "git_log", "git_diff_stat", "python_version", "godot_version", "system_info"
+        }:
+            raise SafetyError("Comando fora da lista permitida.")
+
+    def execute(self, name: str, arguments: dict[str, Any]) -> str:
+        self.validate(name, arguments)
+        method = getattr(self, f"_tool_{name}", None)
+        if method is None:
+            raise SafetyError("Ferramenta indisponível.")
+        return method(**arguments)
+
+    def _tool_list_directory(self, path: str) -> str:
+        folder = self.resolve_path(path, must_exist=True)
+        if not folder.is_dir():
+            raise SafetyError("O caminho não é uma pasta.")
+        items = sorted(folder.iterdir(), key=lambda p: (not p.is_dir(), p.name.casefold()))
+        lines = [f"{'[PASTA]' if item.is_dir() else '[ARQUIVO]'} {item.name}" for item in items[:100]]
+        if len(items) > 100:
+            lines.append(f"... e mais {len(items) - 100} itens.")
+        return "\n".join(lines) or "A pasta está vazia."
+
+    def _tool_read_file(self, path: str) -> str:
+        target = self.resolve_path(path, must_exist=True)
+        if not target.is_file() or target.stat().st_size > 256 * 1024:
+            raise SafetyError("Arquivo inexistente, não textual ou maior que 256 KiB.")
+        try:
+            content = target.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            raise SafetyError("Arquivo não é texto UTF-8.") from exc
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        return f"SHA-256: {digest}\n--- CONTEÚDO ---\n{content}"
+
+    def _tool_create_file(self, path: str, content: str) -> str:
+        target = self.resolve_path(path)
+        if len(content.encode("utf-8")) > 100 * 1024 or not target.parent.is_dir():
+            raise SafetyError("Conteúdo acima de 100 KiB ou pasta de destino inexistente.")
+        try:
+            with target.open("x", encoding="utf-8") as handle:
+                handle.write(content)
+        except FileExistsError as exc:
+            raise SafetyError("Arquivo já existe; leia antes de propor alteração.") from exc
+        return f"Arquivo criado: {target}"
+
+    def _tool_replace_file(self, path: str, content: str, expected_sha256: str) -> str:
+        target = self.resolve_path(path, must_exist=True)
+        if not target.is_file() or target.stat().st_size > 2 * 1024 * 1024:
+            raise SafetyError("Arquivo inválido ou maior que o limite de backup (2 MiB).")
+        current = hashlib.sha256(target.read_bytes()).hexdigest()
+        if current.lower() != expected_sha256.lower():
+            raise SafetyError("Arquivo mudou desde a leitura; leia novamente.")
+        if len(content.encode("utf-8")) > 100 * 1024:
+            raise SafetyError("Conteúdo novo acima de 100 KiB.")
+        backup_dir = APP_DATA_DIR / "backups"
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        backup = backup_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{target.name}.bak"
+        shutil.copy2(target, backup)
+        fd, temporary = tempfile.mkstemp(prefix=".ia-suprema-", dir=target.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(content)
+            os.replace(temporary, target)
+        except Exception:
+            Path(temporary).unlink(missing_ok=True)
+            raise
+        return f"Arquivo atualizado: {target}\nBackup: {backup}"
+
+    def _tool_rename_path(self, path: str, new_name: str) -> str:
+        source = self.resolve_path(path, must_exist=True)
+        if not new_name or new_name in {".", ".."} or "/" in new_name or "\\" in new_name:
+            raise SafetyError("Novo nome deve ser simples, sem barras.")
+        destination = source.with_name(new_name)
+        self.resolve_path(str(destination))
+        if destination.exists():
+            raise SafetyError("Destino já existe.")
+        source.rename(destination)
+        return f"Renomeado: {destination}"
+
+    def _tool_move_path(self, path: str, destination: str) -> str:
+        source = self.resolve_path(path, must_exist=True)
+        target = self.resolve_path(destination)
+        if target.exists() or not target.parent.is_dir():
+            raise SafetyError("Destino já existe ou a pasta de destino não existe.")
+        shutil.move(str(source), str(target))
+        return f"Movido para: {target}"
+
+    def _tool_send_to_trash(self, path: str) -> str:
+        target = self.resolve_path(path, must_exist=True)
+        gio = shutil.which("gio")
+        if not gio:
+            raise SafetyError("gio indisponível; nada foi apagado.")
+        result = subprocess.run([gio, "trash", "--", str(target)], capture_output=True, text=True, timeout=20)
+        if result.returncode:
+            raise SafetyError(result.stderr.strip() or "Falha ao enviar à lixeira.")
+        return f"Enviado para a lixeira: {target}"
+
+    def _tool_open_path(self, path: str) -> str:
+        target = self.resolve_path(path, must_exist=True)
+        opener = shutil.which("xdg-open")
+        if not opener:
+            raise SafetyError("xdg-open não instalado.")
+        subprocess.Popen([opener, str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return f"Abertura solicitada: {target}"
+
+    def _desktop_entries(self) -> list[tuple[str, str, Path]]:
+        folders = [
+            Path.home() / ".local/share/applications",
+            Path("/usr/local/share/applications"),
+            Path("/usr/share/applications"),
+        ]
+        found, seen = [], set()
+        for folder in folders:
+            if not folder.is_dir():
+                continue
+            for entry in folder.rglob("*.desktop"):
+                if entry.name in seen:
+                    continue
+                seen.add(entry.name)
+                try:
+                    lines = entry.read_text(encoding="utf-8", errors="ignore").splitlines()
+                except OSError:
+                    continue
+                fields = {}
+                for line in lines:
+                    if "=" in line and not line.startswith("#"):
+                        key, value = line.split("=", 1)
+                        if key in {"Name", "Keywords", "NoDisplay", "Hidden", "Type"}:
+                            fields[key] = value
+                if fields.get("Type", "Application") == "Application" and fields.get("NoDisplay") != "true" and fields.get("Hidden") != "true" and fields.get("Name"):
+                    found.append((fields["Name"], fields.get("Keywords", "").replace(";", " "), entry))
+        return found
+
+    def _tool_open_application(self, query: str) -> str:
+        gio = shutil.which("gio")
+        if not gio:
+            raise SafetyError("gio indisponível para abrir aplicativos do menu.")
+        needle = query.casefold().strip()
+        scored = []
+        for name, keywords, entry in self._desktop_entries():
+            label = f"{name} {keywords}".casefold()
+            score = 1.0 if needle == name.casefold() else 0.0
+            if needle and needle in label:
+                score = max(score, 0.88)
+            score = max(score, SequenceMatcher(None, needle, name.casefold()).ratio())
+            if score >= 0.42:
+                scored.append((score, name, entry))
+        scored.sort(reverse=True, key=lambda item: item[0])
+        if not scored:
+            raise SafetyError(f"Não encontrei '{query}' no menu de aplicativos.")
+        if len(scored) > 1 and scored[0][0] < 1.0 and scored[0][0] - scored[1][0] < 0.08:
+            raise SafetyError("Mais de uma opção: " + ", ".join(item[1] for item in scored[:5]) + ". Diga o nome exato.")
+        _, name, desktop_file = scored[0]
+        subprocess.Popen([gio, "launch", str(desktop_file)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return f"Aplicativo iniciado: {name}"
+
+    def _tool_open_terminal(self, path: str = "") -> str:
+        if path:
+            folder = self.resolve_path(path, must_exist=True)
+        elif self.settings.approved_roots:
+            folder = Path(self.settings.approved_roots[0]).resolve()
+        else:
+            raise SafetyError("Autorize uma pasta antes de abrir o terminal nela.")
+        if not folder.is_dir():
+            raise SafetyError("O terminal precisa abrir em uma pasta.")
+        konsole, terminal = shutil.which("konsole"), shutil.which("x-terminal-emulator")
+        if konsole:
+            subprocess.Popen([konsole, "--workdir", str(folder)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif terminal:
+            subprocess.Popen([terminal], cwd=folder, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            raise SafetyError("Konsole ou x-terminal-emulator não encontrado.")
+        return f"Terminal aberto em: {folder}"
+
+    def _tool_open_project(self, path: str, mode: str) -> str:
+        project = self.resolve_path(path, must_exist=True)
+        if not project.is_dir() or not (project / "project.godot").is_file():
+            raise SafetyError("A pasta não contém project.godot.")
+        godot = shutil.which("godot") or shutil.which("godot4")
+        if not godot:
+            raise SafetyError("Godot não encontrado no PATH.")
+        args = [godot] + (["--editor"] if mode == "editor" else []) + ["--path", str(project)]
+        subprocess.Popen(args, cwd=project, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return f"Projeto Godot aberto ({mode}): {project}"
+
+    def _tool_run_safe_command(self, command: str, path: str = "") -> str:
+        if command in {"git_status", "git_log", "git_diff_stat"}:
+            folder = self.resolve_path(path, must_exist=True)
+            if not folder.is_dir() or not (folder / ".git").exists():
+                raise SafetyError("É necessário um repositório Git dentro de uma pasta aprovada.")
+            tails = {
+                "git_status": ["status", "--short", "--branch"],
+                "git_log": ["log", "-5", "--oneline"],
+                "git_diff_stat": ["diff", "--stat"],
+            }
+            executable = shutil.which("git")
+            if not executable:
+                raise SafetyError("Git não instalado.")
+            args = [executable, "-C", str(folder), *tails[command]]
+        elif command == "python_version":
+            executable = shutil.which("python") or shutil.which("python3")
+            if not executable:
+                raise SafetyError("Python não encontrado.")
+            args, folder = [executable, "--version"], None
+        elif command == "godot_version":
+            executable = shutil.which("godot") or shutil.which("godot4")
+            if not executable:
+                raise SafetyError("Godot não encontrado.")
+            args, folder = [executable, "--version"], None
+        elif command == "system_info":
+            executable = shutil.which("uname")
+            if not executable:
+                raise SafetyError("uname não encontrado.")
+            args, folder = [executable, "-a"], None
+        else:
+            raise SafetyError("Comando fora da allowlist.")
+        result = subprocess.run(args, cwd=folder, capture_output=True, text=True, timeout=15, check=False)
+        return (result.stdout + result.stderr).strip()[:5000] or f"Código de saída: {result.returncode}"
