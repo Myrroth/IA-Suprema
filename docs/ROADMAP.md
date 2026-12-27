@@ -4,7 +4,7 @@
 - [x] Identidade visual, documentação e estrutura do projeto.
 - [x] Aplicativo desktop com interface de chat.
 - [x] Inferência local por CPU via llama.cpp.
-- [x] Memória persistente SQLite.
+- [x] Histórico SQLite e memória duradoura separada, opt-in, com tela para consultar/remover e limite de contexto.
 - [x] Aprovação de pastas e ferramentas de sistema controladas.
 - [x] Aprovação por ação e cadeia limitada a quatro etapas.
 - [x] Limite cgroup de 4 GiB para a IA.
