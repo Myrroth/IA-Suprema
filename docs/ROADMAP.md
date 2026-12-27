@@ -50,3 +50,5 @@ Os ciclos serão melhoria supervisionada e avaliada, não 1.500 repetições ceg
 6. Manter ou reverter a mudança com base em critérios definidos.
 
 Treinamento LoRA depende de dados licenciados, validação separada e infraestrutura adequada. A inferência final permanece limitada a 4 GiB; o treinamento pode acontecer em ambiente de maior capacidade sem mudar esse limite.
+
+O protocolo dos ciclos e a separação entre benchmark e fine-tuning estão descritos em [docs/TRAINING.md](TRAINING.md).
