@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -108,6 +109,26 @@ class ToolExecutor:
             raise SafetyError("Ferramenta indisponível.")
         return method(**arguments)
 
+    @staticmethod
+    def _atomic_replace_text(target: Path, content: str) -> None:
+        """Substitui texto sem perder permissões (por exemplo, o bit executável)."""
+        mode = stat.S_IMODE(target.stat().st_mode)
+        fd, temporary = tempfile.mkstemp(prefix=".ia-suprema-", dir=target.parent)
+        try:
+            os.fchmod(fd, mode)
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+                handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, target)
+        except Exception:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            Path(temporary).unlink(missing_ok=True)
+            raise
+
     def _spawn_external(self, args: list[str], *, cwd: Path | None = None, label: str = "app") -> None:
         """Abre programas em um scope irmão: jogos e apps não consomem os 4 GiB da IA."""
         systemd_run = shutil.which("systemd-run")
@@ -196,14 +217,7 @@ class ToolExecutor:
         backup_stamp = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
         backup = backup_dir / f"{backup_stamp}-{target.name}.bak"
         shutil.copy2(target, backup)
-        fd, temporary = tempfile.mkstemp(prefix=".ia-suprema-", dir=target.parent)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(updated)
-            os.replace(temporary, target)
-        except Exception:
-            Path(temporary).unlink(missing_ok=True)
-            raise
+        self._atomic_replace_text(target, updated)
         return f"Trecho alterado em: {target}\nBackup: {backup}"
 
     def _tool_create_file(self, path: str, content: str) -> str:
@@ -231,14 +245,7 @@ class ToolExecutor:
         backup_stamp = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
         backup = backup_dir / f"{backup_stamp}-{target.name}.bak"
         shutil.copy2(target, backup)
-        fd, temporary = tempfile.mkstemp(prefix=".ia-suprema-", dir=target.parent)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(content)
-            os.replace(temporary, target)
-        except Exception:
-            Path(temporary).unlink(missing_ok=True)
-            raise
+        self._atomic_replace_text(target, content)
         return f"Arquivo atualizado: {target}\nBackup: {backup}"
 
     def _tool_rename_path(self, path: str, new_name: str) -> str:
@@ -255,6 +262,8 @@ class ToolExecutor:
     def _tool_move_path(self, path: str, destination: str) -> str:
         source = self.resolve_path(path, must_exist=True)
         target = self.resolve_path(destination)
+        if source == target or (source.is_dir() and source in target.parents):
+            raise SafetyError("Não é permitido mover uma pasta para dentro dela mesma.")
         if target.exists() or not target.parent.is_dir():
             raise SafetyError("Destino já existe ou a pasta de destino não existe.")
         shutil.move(str(source), str(target))
