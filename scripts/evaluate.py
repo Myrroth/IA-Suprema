@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from ia_suprema.agent import SYSTEM_PROMPT, parse_assistant_payload
+from ia_suprema.agent import RESPONSE_FORMAT, SYSTEM_PROMPT, parse_assistant_payload
 from ia_suprema.tools import TOOL_CATALOG, SafetyError, ToolExecutor
 from ia_suprema.config import Settings
 
@@ -28,6 +28,8 @@ def request_model(base_url: str, system_prompt: str, user_prompt: str) -> str:
         "temperature": 0,
         "max_tokens": 256,
         "stream": False,
+        "response_format": RESPONSE_FORMAT,
+        "chat_template_kwargs": {"enable_thinking": False},
     }
     request = urllib.request.Request(
         base_url.rstrip("/") + "/v1/chat/completions",

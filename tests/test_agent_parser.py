@@ -1,5 +1,5 @@
 import unittest
-from ia_suprema.agent import bound_history, parse_assistant_payload
+from ia_suprema.agent import RESPONSE_FORMAT, bound_history, parse_assistant_payload
 
 class AssistantPayloadTests(unittest.TestCase):
     def test_bound_history_keeps_newest_messages_within_budget(self):
@@ -11,6 +11,18 @@ class AssistantPayloadTests(unittest.TestCase):
         result = bound_history(history, max_characters=20)
         self.assertEqual(result[-1]["content"], "latest")
         self.assertLessEqual(sum(len(item["content"]) for item in result), 20)
+
+    def test_response_schema_restricts_tool_names(self):
+        allowed = RESPONSE_FORMAT["schema"]["properties"]["tool"]["enum"]
+        self.assertIn("open_project", allowed)
+        self.assertNotIn("run_shell", allowed)
+
+    def test_response_schema_requires_all_protocol_fields(self):
+        self.assertEqual(
+            RESPONSE_FORMAT["schema"]["required"],
+            ["kind", "text", "tool", "arguments", "reason"],
+        )
+        self.assertFalse(RESPONSE_FORMAT["schema"]["additionalProperties"])
 
     def test_message_payload(self):
         self.assertEqual(parse_assistant_payload('{"kind":"message","text":"Olá!"}'), {"kind": "message", "text": "Olá!"})

@@ -59,8 +59,17 @@ class LocalModelRuntime:
         except (OSError, urllib.error.URLError):
             return False
 
-    def chat(self, messages: list[dict[str, str]]) -> str:
-        payload = {"model": "local", "messages": messages, "temperature": 0.2, "max_tokens": 512, "stream": False}
+    def chat(self, messages: list[dict[str, str]], response_format: dict[str, Any] | None = None) -> str:
+        payload = {
+            "model": "local",
+            "messages": messages,
+            "temperature": 0.2,
+            "max_tokens": 512,
+            "stream": False,
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
+        if response_format is not None:
+            payload["response_format"] = response_format
         request = urllib.request.Request(
             f"{self.base_url}/v1/chat/completions",
             data=json.dumps(payload).encode("utf-8"),
