@@ -38,6 +38,16 @@ TOOL_CATALOG: list[dict[str, Any]] = [
 ]
 
 
+APPLICATION_DIRS = (
+    Path.home() / ".local/share/applications",
+    Path.home() / ".local/share/flatpak/exports/share/applications",
+    Path("/var/lib/flatpak/exports/share/applications"),
+    Path("/usr/local/share/applications"),
+    Path("/usr/share/applications"),
+    Path("/var/lib/snapd/desktop/applications"),
+)
+
+
 class ToolExecutor:
     """Allowlist de operações. A interface deve obter autorização antes de execute()."""
 
@@ -288,11 +298,7 @@ class ToolExecutor:
         return f"Abertura solicitada: {target}"
 
     def _desktop_entries(self) -> list[tuple[str, str, Path]]:
-        folders = [
-            Path.home() / ".local/share/applications",
-            Path("/usr/local/share/applications"),
-            Path("/usr/share/applications"),
-        ]
+        folders = APPLICATION_DIRS
         found, seen = [], set()
         for folder in folders:
             if not folder.is_dir():
