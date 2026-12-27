@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 from ia_suprema.config import Settings
+import ia_suprema.tools as tools_module
 from ia_suprema.tools import SafetyError, ToolExecutor
 
 class ToolSecurityTests(unittest.TestCase):
@@ -191,6 +192,40 @@ class ToolSecurityTests(unittest.TestCase):
         with patch("ia_suprema.tools.shutil.which", return_value=None):
             with self.assertRaises(SafetyError):
                 self.tools._spawn_external(["/usr/bin/godot"], label="godot")
+
+    def test_flatpak_desktop_apps_are_discovered(self):
+        flatpak_apps = self.root / "flatpak-apps"
+        flatpak_apps.mkdir()
+        (flatpak_apps / "org.example.Game.desktop").write_text(
+            "[Desktop Entry]\nType=Application\nName=Example Game\nExec=example-game\n",
+            encoding="utf-8",
+        )
+        with patch.object(tools_module, "APPLICATION_DIRS", (flatpak_apps,)):
+            entries = self.tools._desktop_entries()
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0][0], "Example Game")
+        self.assertEqual(entries[0][2].name, "org.example.Game.desktop")
+
+    def test_open_application_uses_discovered_desktop_entry(self):
+        applications = self.root / "applications"
+        applications.mkdir()
+        desktop_file = applications / "com.brave.Browser.desktop"
+        desktop_file.write_text(
+            "[Desktop Entry]\nType=Application\nName=Brave Browser\nExec=brave\n",
+            encoding="utf-8",
+        )
+        with patch.object(tools_module, "APPLICATION_DIRS", (applications,)):
+            with patch("ia_suprema.tools.shutil.which", return_value="/usr/bin/gio"):
+                with patch.object(self.tools, "_spawn_external") as spawn:
+                    result = self.tools.execute(
+                        "open_application", {"query": "Brave"}
+                    )
+        self.assertIn("Brave Browser", result)
+        spawn.assert_called_once()
+        self.assertEqual(
+            spawn.call_args.args[0],
+            ["/usr/bin/gio", "launch", str(desktop_file)],
+        )
 
     def test_relative_path_requires_single_root(self):
         other = tempfile.TemporaryDirectory()
