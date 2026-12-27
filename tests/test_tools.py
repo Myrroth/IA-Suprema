@@ -70,14 +70,14 @@ class ToolSecurityTests(unittest.TestCase):
 
     def test_edit_text_preserves_crlf_and_raw_hash(self):
         target = self.root / "windows-style.py"
-        original = b"answer = 41\\r\\n"
+        original = b"answer = 41\r\n"
         target.write_bytes(original)
         digest = hashlib.sha256(original).hexdigest()
         result = self.tools.execute("edit_text", {
             "path": str(target), "find_text": "answer = 41",
             "replacement_text": "answer = 42", "expected_sha256": digest,
         })
-        self.assertEqual(target.read_bytes(), b"answer = 42\\r\\n")
+        self.assertEqual(target.read_bytes(), b"answer = 42\r\n")
         backup_path = Path(result.split("Backup: ", 1)[1])
         self.assertEqual(backup_path.read_bytes(), original)
 
@@ -94,7 +94,7 @@ class ToolSecurityTests(unittest.TestCase):
 
     def test_edit_text_backup_names_do_not_collide(self):
         target = self.root / "repeat.py"
-        target.write_text("value = 1\\n", encoding="utf-8")
+        target.write_text("value = 1\n", encoding="utf-8")
         backups = []
         for old, new in [("value = 1", "value = 2"), ("value = 2", "value = 3")]:
             digest = hashlib.sha256(target.read_bytes()).hexdigest()
@@ -105,6 +105,20 @@ class ToolSecurityTests(unittest.TestCase):
             backups.append(Path(result.split("Backup: ", 1)[1]))
         self.assertNotEqual(backups[0], backups[1])
         self.assertTrue(all(path.is_file() for path in backups))
+
+    def test_replace_file_creates_backup_with_original_contents(self):
+        target = self.root / "replace.py"
+        original = "hello = 1\\n"
+        target.write_text(original, encoding="utf-8")
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        result = self.tools.execute("replace_file", {
+            "path": str(target),
+            "content": "hello = 2\\n",
+            "expected_sha256": digest,
+        })
+        backup = Path(result.split("Backup: ", 1)[1])
+        self.assertEqual(backup.read_text(encoding="utf-8"), original)
+        self.assertEqual(target.read_text(encoding="utf-8"), "hello = 2\\n")
 
     def test_edit_text_refuses_stale_hash(self):
         target = self.root / "source.py"

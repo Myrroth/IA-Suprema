@@ -189,6 +189,8 @@ class ToolExecutor:
         if occurrences != 1:
             raise SafetyError("O trecho aparece mais de uma vez. Escolha um contexto maior e único.")
         updated = original.replace(find_text, replacement_text, 1)
+        if len(updated.encode("utf-8")) > 2 * 1024 * 1024:
+            raise SafetyError("O arquivo resultante ultrapassaria 2 MiB.")
         backup_dir = APP_DATA_DIR / "backups"
         backup_dir.mkdir(parents=True, exist_ok=True)
         backup_stamp = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
@@ -226,7 +228,8 @@ class ToolExecutor:
             raise SafetyError("Conteúdo novo acima de 100 KiB.")
         backup_dir = APP_DATA_DIR / "backups"
         backup_dir.mkdir(parents=True, exist_ok=True)
-        backup = backup_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{target.name}.bak"
+        backup_stamp = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
+        backup = backup_dir / f"{backup_stamp}-{target.name}.bak"
         shutil.copy2(target, backup)
         fd, temporary = tempfile.mkstemp(prefix=".ia-suprema-", dir=target.parent)
         try:
