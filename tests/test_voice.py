@@ -29,6 +29,9 @@ class VoiceParsingTests(unittest.TestCase):
         self.assertEqual(parse_voice_utterance("abra o terminal", confirmation_pending=True),
                          ("ignore", ""))
 
+    def test_accentless_confirmation_is_accepted(self):
+        self.assertEqual(parse_voice_utterance("confirmar acao", confirmation_pending=True), ("confirm", ""))
+
     def test_punctuation_and_case(self):
         self.assertEqual(normalize_phrase(" SUPREMA!!! "), "suprema")
 

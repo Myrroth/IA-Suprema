@@ -16,7 +16,8 @@ CANCEL_PHRASES = {"cancelar ação", "cancela ação", "cancelar", "cancela"}
 
 
 def normalize_phrase(text: str) -> str:
-    value = unicodedata.normalize("NFKC", text).casefold().strip()
+    value = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", text).casefold().strip())
+    value = "".join(char for char in value if not unicodedata.combining(char))
     value = "".join(char for char in value if char.isalnum() or char.isspace())
     return " ".join(value.split())
 
