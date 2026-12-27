@@ -18,7 +18,7 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 - Ferramentas controladas para buscar/ler arquivos por trecho, editar código por substituição exata com SHA-256 e backup, criar pastas/arquivos, mover, enviar à lixeira, abrir aplicativos, Konsole e projetos Godot.
 - Comandos de diagnóstico em allowlist fixa; nenhum shell genérico.
 - Até quatro etapas por tarefa, cada uma com autorização individual.
-- Voz offline opcional: Vosk pt-BR via PyAudio/PortAudio, palavra de ativação Suprema e confirmação falada.
+- Voz offline opcional: Vosk pt-BR via PyAudio/PortAudio, palavra de ativação Suprema, confirmação falada e preferência opt-in “Ouvir ao iniciar”.
 - Testes unitários e GitHub Actions.
 
 ## Instalação futura no CachyOS
