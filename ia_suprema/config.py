@@ -20,6 +20,7 @@ class Settings:
     threads: int = 6
     memory_limit: str = "4G"
     approved_roots: list[str] = field(default_factory=list)
+    voice_autostart: bool = False
 
     @classmethod
     def load(cls) -> "Settings":
@@ -46,6 +47,8 @@ class Settings:
         except (TypeError, ValueError):
             result.threads = 6
         result.host, result.port, result.memory_limit = "127.0.0.1", 12345, "4G"
+        if not isinstance(result.voice_autostart, bool):
+            result.voice_autostart = False
         result.approved_roots = result.clean_roots(result.approved_roots)
         return result
 
