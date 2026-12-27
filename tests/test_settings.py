@@ -27,6 +27,28 @@ class SettingsTests(unittest.TestCase):
                 loaded = Settings.load()
                 self.assertTrue(loaded.voice_autostart)
 
+    def test_remove_root_revokes_and_persists_access(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            home = root / "home"
+            projects = home / "projects"
+            home.mkdir()
+            projects.mkdir()
+            config_dir = root / "config"
+            data_dir = root / "data"
+            model_dir = data_dir / "models"
+            with (
+                patch("ia_suprema.config.APP_CONFIG_DIR", config_dir),
+                patch("ia_suprema.config.APP_DATA_DIR", data_dir),
+                patch("ia_suprema.config.MODEL_DIR", model_dir),
+            ):
+                settings = Settings(approved_roots=[str(home), str(projects)])
+                settings.save()
+                self.assertTrue(settings.remove_root(str(projects)))
+                self.assertEqual(settings.approved_roots, [str(home)])
+                self.assertEqual(Settings.load().approved_roots, [str(home)])
+                self.assertFalse(settings.remove_root(str(projects)))
+
     def test_invalid_voice_autostart_value_falls_back_to_off(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
