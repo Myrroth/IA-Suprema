@@ -1,0 +1,27 @@
+# Segurança e permissões
+
+Regra central: o modelo sugere; o aplicativo valida; o usuário autoriza; o executor fixo realiza.
+
+## Aprovação individual
+Cada chamada de ferramenta aparece na interface com motivo e argumentos. O usuário pode autorizar ou recusar. O modelo não pode executar operações em cadeia sem nova autorização, nem afirmar que concluiu uma ação antes do resultado do executor.
+
+## Arquivos
+- O acesso começa desabilitado: o usuário seleciona as pastas autorizadas.
+- Caminhos fora das pastas autorizadas são recusados após resolução de caminhos simbólicos.
+- Leitura de texto: até 256 KiB.
+- Criação/substituição: conteúdo até 100 KiB.
+- Substituição exige SHA-256 retornado por leitura anterior e gera backup local.
+- Renomeação/movimentação nunca sobrescrevem destino.
+- Exclusão é somente envio à lixeira por gio; não há exclusão permanente.
+
+## Aplicativos e comandos
+Não há shell genérico nem shell=True. A allowlist de diagnósticos contém Git status/log/diff, versões do Python e Godot e uname. Abrir aplicativos usa arquivos .desktop. Abrir projetos Godot exige project.godot numa pasta aprovada. Não há sudo, instalação de pacotes, alteração de permissões ou execução de scripts gerados pelo modelo.
+
+## Rede e dados
+O servidor local escuta em 127.0.0.1:12345. Histórico fica em ~/.local/share/ia-suprema. Depois do download inicial do modelo, a inferência não exige internet.
+
+## Limite de memória
+O lançador exige cgroup v2 e systemd do usuário, aplicando MemoryHigh=3584M, MemoryMax=4G e MemorySwapMax=0 ao mesmo cgroup da interface e do subprocesso llama-server. Se não conseguir aplicar o limite, falha fechado. O valor é um limite configurado no kernel, não uma medição de consumo real no Acer.
+
+## Limites da primeira versão
+As ações são aprovadas pela interface e os comandos são uma allowlist curta. Voz offline, confirmação falada, automação em múltiplas etapas e edição de projeto por patch ficam para etapas posteriores, com as mesmas regras de autorização.

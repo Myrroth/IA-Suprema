@@ -1,0 +1,24 @@
+# Arquitetura
+
+## Hardware-alvo
+CachyOS/Arch x86_64, Intel Core i5-12450H, 8 GB de RAM. GPU dedicada não é requisito; llama.cpp é iniciado com --n-gpu-layers 0.
+
+## Componentes
+1. Tkinter: interface desktop e aprovação de ações.
+2. SupremaAgent: contexto, parser de JSON e validação da ferramenta.
+3. ToolExecutor: ferramentas fixas, sem shell genérico.
+4. ConversationMemory: histórico SQLite local.
+5. LocalModelRuntime: llama-server via API compatível com OpenAI no loopback.
+6. systemd cgroup: teto de 4 GiB para interface e processos filhos.
+
+## Modelo inicial
+Qwen3.5 2B Q4_K_M em GGUF, arquivo informado pelo repositório de quantização com cerca de 1,38 GB. Contexto 2.048, uma sequência em paralelo, seis threads de CPU e cache KV Q8. O tamanho do arquivo não representa o RSS final: contexto, buffers, servidor e GUI também consomem RAM.
+
+## Inicialização do motor
+llama-server --host 127.0.0.1 --port 12345 --ctx-size 2048 --threads 6 --threads-batch 4 --parallel 1 --n-gpu-layers 0 --cache-type-k q8_0 --cache-type-v q8_0
+
+## Memória
+O script cria um scope systemd do usuário com MemoryHigh=3584M, MemoryMax=4G e MemorySwapMax=0. A GUI e llama-server ficam no mesmo cgroup. Se cgroup v2 ou systemd do usuário não estiver disponível, a inicialização é bloqueada. O limite não inclui KDE nem outros aplicativos. A medição real de pico e velocidade ainda precisa ocorrer no notebook.
+
+## Evolução
+Primeiro validar estabilidade e ferramentas. Depois integrar voz local em português, busca/edição de código por patch, sandbox para testes, suíte maior de avaliação e experimentos LoRA. Nenhuma melhoria será aceita sem avaliação e regressão.
