@@ -1,0 +1,113 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from ia_suprema.agent import SupremaAgent
+from ia_suprema.memory import ConversationMemory
+from ia_suprema.config import Settings
+from ia_suprema.tools import SafetyError, ToolExecutor
+
+
+def action(tool, path, reason="Executar etapa"):
+    return json.dumps({
+        "kind": "action",
+        "text": "",
+        "tool": tool,
+        "arguments": {"path": str(path)},
+        "reason": reason,
+    })
+
+
+def message(text):
+    return json.dumps({
+        "kind": "message",
+        "text": text,
+        "tool": "",
+        "arguments": {},
+        "reason": "",
+    })
+
+
+class FakeRuntime:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = 0
+
+    def chat(self, messages, response_format=None):
+        self.calls += 1
+        return self.responses.pop(0)
+
+
+class AgentFlowTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name).resolve()
+        self.memory = ConversationMemory(self.root / "memory.sqlite3")
+        self.tools = ToolExecutor(Settings(approved_roots=[str(self.root)]))
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def make_agent(self, responses, max_actions=4):
+        runtime = FakeRuntime(responses)
+        return SupremaAgent(runtime, self.memory, self.tools, max_actions_per_task=max_actions), runtime
+
+    def test_each_step_requires_separate_approval(self):
+        first = self.root / "first"
+        second = self.root / "second"
+        agent, runtime = self.make_agent([
+            action("create_directory", first, "Criar primeira pasta"),
+            action("create_directory", second, "Criar segunda pasta"),
+            message("As duas pastas foram criadas."),
+        ])
+
+        pending = agent.respond("Crie duas pastas.")
+        self.assertEqual(pending["kind"], "action")
+        with self.assertRaises(SafetyError):
+            agent.execute_approved({"kind": "action", "tool": "create_directory", "arguments": {"path": str(second)}, "reason": "não aprovada"})
+        self.assertFalse(first.exists())
+
+        outcome = agent.execute_approved(pending)
+        self.assertTrue(first.is_dir())
+        self.assertFalse(second.exists())
+        self.assertEqual(outcome["next"]["kind"], "action")
+
+        outcome = agent.execute_approved(outcome["next"])
+        self.assertTrue(second.is_dir())
+        self.assertEqual(outcome["next"]["kind"], "message")
+        self.assertEqual(runtime.calls, 3)
+
+    def test_pending_action_blocks_new_user_message(self):
+        target = self.root / "created"
+        agent, _ = self.make_agent([action("create_directory", target)])
+        pending = agent.respond("Crie a pasta.")
+        response = agent.respond("Agora faça outra coisa.")
+        self.assertEqual(response["kind"], "message")
+        self.assertIn("aguardando", response["text"].lower())
+        self.assertFalse(target.exists())
+        agent.cancel_chain()
+        with self.assertRaises(SafetyError):
+            agent.execute_approved(pending)
+
+    def test_chain_stops_at_four_actions(self):
+        paths = [self.root / f"folder-{i}" for i in range(5)]
+        replies = [action("create_directory", path) for path in paths]
+        replies.append(message("Fim."))
+        agent, runtime = self.make_agent(replies, max_actions=4)
+
+        pending = agent.respond("Crie cinco pastas.")
+        executed = 0
+        while pending["kind"] == "action":
+            outcome = agent.execute_approved(pending)
+            executed += 1
+            pending = outcome["next"]
+        self.assertEqual(executed, 4)
+        self.assertEqual(runtime.calls, 5)
+        self.assertTrue(all(paths[i].is_dir() for i in range(4)))
+        self.assertFalse(paths[4].exists())
+        self.assertIn("limite de 4 ações", pending["text"].lower())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -8,7 +8,7 @@ CachyOS/Arch x86_64, Intel Core i5-12450H, 8 GB de RAM. GPU dedicada não é req
 2. SupremaAgent: contexto, parser de JSON e validação da ferramenta.
 3. ToolExecutor: ferramentas fixas, sem shell genérico.
 4. ConversationMemory: histórico SQLite local.
-5. LocalModelRuntime: llama-server via API compatível com OpenAI no loopback.
+5. LocalModelRuntime: llama-server via API compatível com OpenAI no loopback, com saída JSON guiada por esquema.
 6. systemd cgroup: teto de 4 GiB para interface e processos filhos.
 
 ## Modelo inicial

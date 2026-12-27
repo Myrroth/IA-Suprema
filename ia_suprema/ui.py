@@ -207,23 +207,28 @@ class SupremaApp:
             message = str(exc)
             self.root.after(0, lambda: self._finish_error(message))
 
+    def _show_pending_action(self, result: dict) -> None:
+        self.pending = result
+        preview = (
+            result["reason"] + "\n\nFerramenta: " + result["tool"]
+            + "\n" + json.dumps(result["arguments"], ensure_ascii=False, indent=2)
+        )
+        self._append("action", preview)
+        self.action_bar.pack(fill="x", before=self.root.winfo_children()[-1])
+        self.approve.pack(side="left")
+        self.reject.pack(side="left", padx=8)
+        self.send_button.configure(state="disabled")
+        self._status("AGUARDANDO SUA AUTORIZAÇÃO")
+        self.voice.set_confirmation_pending(True)
+        self.voice.speak("Ação pendente. Diga confirmar ação ou cancelar ação.")
+
     def _show(self, result: dict) -> None:
         self.busy = False
         if result.get("kind") == "action":
-            self.pending = result
-            preview = (
-                result["reason"] + "\n\nFerramenta: " + result["tool"]
-                + "\n" + json.dumps(result["arguments"], ensure_ascii=False, indent=2)
-            )
-            self._append("action", preview)
-            self.action_bar.pack(fill="x", before=self.root.winfo_children()[-1])
-            self.approve.pack(side="left")
-            self.reject.pack(side="left", padx=8)
-            self.send_button.configure(state="disabled")
-            self._status("AGUARDANDO SUA AUTORIZAÇÃO")
-            self.voice.set_confirmation_pending(True)
-            self.voice.speak("Ação pendente. Diga confirmar ação ou cancelar ação.")
+            self._show_pending_action(result)
         else:
+            self.pending = None
+            self.voice.set_confirmation_pending(False)
             self.send_button.configure(state="normal")
             answer = result.get("text", "")
             self._append("assistant", answer)
@@ -243,24 +248,41 @@ class SupremaApp:
 
     def _execute_worker(self, action: dict) -> None:
         try:
-            result = self.agent.execute_approved(action) if self.agent else "Agente indisponível."
-            self.root.after(0, lambda: self._finish_action(result))
+            outcome = self.agent.execute_approved(action) if self.agent else {
+                "result": "Agente indisponível.",
+                "next": {"kind": "message", "text": "Agente indisponível."},
+            }
+            self.root.after(0, lambda: self._finish_action(outcome))
         except Exception as exc:
             message = str(exc)
             self.root.after(0, lambda: self._finish_action_error(message))
 
-    def _finish_action(self, result: str) -> None:
+    def _finish_action(self, outcome: dict) -> None:
         self.busy = False
         self.approve.configure(state="normal")
-        self.send_button.configure(state="normal")
+        result = outcome.get("result", "Ação processada.")
         self._append("assistant", result)
+        next_step = outcome.get("next", {"kind": "message", "text": ""})
+        if next_step.get("kind") == "action":
+            self._show_pending_action(next_step)
+            return
+        self.pending = None
+        self.voice.set_confirmation_pending(False)
+        self.send_button.configure(state="normal")
+        answer = next_step.get("text", "")
+        if answer:
+            self._append("assistant", answer)
+            self.voice.speak(answer)
         self._status("LOCAL • PRONTA", ACCENT)
-        self.voice.speak(result)
 
     def _finish_action_error(self, message: str) -> None:
         self.busy = False
         self.approve.configure(state="normal")
         self.send_button.configure(state="normal")
+        self.pending = None
+        self.voice.set_confirmation_pending(False)
+        if self.agent:
+            self.agent.cancel_chain()
         self._append("error", "A ação não foi concluída: " + message)
         self._status("LOCAL • PRONTA", ACCENT)
         self.voice.speak("Não consegui concluir a ação.")
@@ -276,6 +298,8 @@ class SupremaApp:
         if self.pending:
             self.pending = None
             self.voice.set_confirmation_pending(False)
+            if self.agent:
+                self.agent.cancel_chain()
             self.action_bar.pack_forget()
             self.send_button.configure(state="normal")
             self._append("system", "Ação recusada. Nenhuma alteração foi feita.")

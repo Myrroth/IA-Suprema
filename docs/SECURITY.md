@@ -3,7 +3,7 @@
 Regra central: o modelo sugere; o aplicativo valida; o usuário autoriza; o executor fixo realiza.
 
 ## Aprovação individual
-Cada chamada de ferramenta aparece na interface com motivo e argumentos. O usuário pode autorizar ou recusar. O modelo não pode executar operações em cadeia sem nova autorização, nem afirmar que concluiu uma ação antes do resultado do executor.
+Cada chamada de ferramenta aparece na interface com motivo e argumentos. O usuário pode autorizar ou recusar. Uma tarefa pode ter até quatro etapas; cada ação precisa de nova autorização. A IA não executa operações em cadeia sem nova autorização e não afirma que concluiu algo antes do resultado do executor.
 
 ## Arquivos
 - O acesso começa desabilitado: o usuário seleciona as pastas autorizadas.
