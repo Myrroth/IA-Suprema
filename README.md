@@ -35,6 +35,6 @@ O lançador exige cgroup v2 e systemd do usuário. Se não conseguir impor 4 GiB
 
 ## Os 1.500 ciclos
 
-A meta será um processo mensurável: avaliação, registro de erros, alteração rastreável, teste de regressão e comparação com a versão anterior. Repetir o mesmo treino 1.500 vezes não garante melhoria e pode causar sobreajuste. LoRA depende de dados licenciados e validação separada. A inferência final continuará limitada a 4 GiB.
+A meta é melhoria supervisionada e mensurável, não repetir o benchmark cegamente. O avaliador atual executa a matriz de casos e mede comportamento; ele não treina os pesos. O protocolo, os comandos e a distinção entre avaliação e fine-tuning estão em [docs/TRAINING.md](docs/TRAINING.md). A inferência final continuará limitada a 4 GiB.
 
 O arquivo do modelo é distribuído separadamente e tem seus próprios termos de licença. Consulte a página do fornecedor antes de redistribuir os pesos.
