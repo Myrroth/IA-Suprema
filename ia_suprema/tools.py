@@ -27,6 +27,8 @@ TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "create_file", "description": "Cria arquivo novo; não sobrescreve.", "arguments": {"path": "caminho completo", "content": "texto"}},
     {"name": "edit_text", "description": "Altera uma única ocorrência de texto num arquivo; exige SHA-256 atual e cria backup.", "arguments": {"path": "arquivo", "find_text": "trecho exato único", "replacement_text": "novo trecho", "expected_sha256": "hash atual obtido na leitura"}},
     {"name": "apply_text_changes", "description": "Aplica alterações exatas em até 8 arquivos como uma única operação aprovada; cada arquivo exige SHA-256 e trecho antigo único; cria backups e pré-valida tudo antes de gravar.", "arguments": {"changes": "lista de {path, find_text, replacement_text, expected_sha256}"}},
+    {"name": "remember_fact", "description": "Salva uma informação duradoura somente após pedido explícito e autorização do usuário; nunca salve senhas, tokens ou chaves.", "arguments": {"key": "título curto da memória", "value": "informação a guardar"}},
+    {"name": "forget_fact", "description": "Remove uma memória duradoura específica após autorização.", "arguments": {"key": "título da memória a esquecer"}},
     {"name": "replace_file", "description": "Substitui arquivo inteiro apenas com SHA-256 atual e cria backup.", "arguments": {"path": "caminho", "content": "novo texto", "expected_sha256": "hash lido anteriormente"}},
     {"name": "rename_path", "description": "Renomeia dentro de pasta aprovada.", "arguments": {"path": "caminho atual", "new_name": "novo nome simples"}},
     {"name": "move_path", "description": "Move sem sobrescrever destino.", "arguments": {"path": "origem", "destination": "destino completo"}},
@@ -52,8 +54,9 @@ APPLICATION_DIRS = (
 class ToolExecutor:
     """Allowlist de operações. A interface deve obter autorização antes de execute()."""
 
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, memory: Any | None = None):
         self.settings = settings
+        self.memory = memory
 
     def _roots(self) -> list[Path]:
         roots = []
@@ -111,6 +114,11 @@ class ToolExecutor:
             return
         if any(not isinstance(value, str) or len(value) > 120000 for value in arguments.values()):
             raise SafetyError("Argumento inválido ou grande demais.")
+        if name == "remember_fact":
+            if not 1 <= len(arguments["key"].strip()) <= 80 or not 1 <= len(arguments["value"].strip()) <= 600:
+                raise SafetyError("A memória deve ter título de até 80 e conteúdo de até 600 caracteres.")
+        if name == "forget_fact" and not 1 <= len(arguments["key"].strip()) <= 80:
+            raise SafetyError("Informe o título da memória a remover (até 80 caracteres).")
         if name == "open_project" and arguments.get("mode") not in {"editor", "run"}:
             raise SafetyError("Modo deve ser editor ou run.")
         if name == "run_safe_command" and arguments.get("command") not in {
@@ -547,6 +555,26 @@ class ToolExecutor:
         result = subprocess.run(args, cwd=folder, capture_output=True, text=True, timeout=15, check=False)
         return (result.stdout + result.stderr).strip()[:5000] or f"Código de saída: {result.returncode}"
 
+
+    def _tool_remember_fact(self, key: str, value: str) -> str:
+        if self.memory is None:
+            raise SafetyError("Memória persistente indisponível nesta sessão.")
+        try:
+            self.memory.remember(key, value)
+        except ValueError as exc:
+            raise SafetyError(str(exc)) from exc
+        return f"Memória salva localmente: {key.strip()}"
+
+    def _tool_forget_fact(self, key: str) -> str:
+        if self.memory is None:
+            raise SafetyError("Memória persistente indisponível nesta sessão.")
+        try:
+            removed = self.memory.forget(key)
+        except ValueError as exc:
+            raise SafetyError(str(exc)) from exc
+        if not removed:
+            raise SafetyError("Não encontrei uma memória com esse título.")
+        return f"Memória removida: {key.strip()}"
 
     def _tool_create_directory(self, path: str) -> str:
         target = self.resolve_path(path)
