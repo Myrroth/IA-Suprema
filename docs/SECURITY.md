@@ -31,4 +31,4 @@ O servidor local escuta em 127.0.0.1:12345. Histórico fica em ~/.local/share/ia
 O lançador exige cgroup v2 e systemd do usuário, aplicando MemoryHigh=3584M, MemoryMax=4G e MemorySwapMax=0 ao mesmo cgroup da interface e do subprocesso llama-server. Se não conseguir aplicar o limite, falha fechado. O valor é um limite configurado no kernel, não uma medição de consumo real no Acer. Se um pedido de memória ultrapassar o limite, o kernel pode encerrar o modelo ou a aplicação dentro do cgroup em vez de permitir que a IA ultrapasse 4 GiB.
 
 ## Limites da primeira versão
-As ações são aprovadas pela interface e os comandos são uma allowlist curta. Voz offline, confirmação falada e automação limitada a quatro etapas estão implementadas; patch unificado de múltiplos arquivos e execução de testes de projetos permanecem no roteiro.
+As ações são aprovadas pela interface e os comandos são uma allowlist curta. Voz offline, confirmação falada, alterações coordenadas de até oito arquivos com prévia e automação limitada a quatro etapas estão implementadas; importar patches externos e executar testes de projetos em sandbox permanecem no roteiro.
