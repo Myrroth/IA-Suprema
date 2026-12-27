@@ -7,7 +7,7 @@ CachyOS/Arch x86_64, Intel Core i5-12450H, 8 GB de RAM. GPU dedicada não é req
 1. Tkinter: interface desktop e aprovação de ações.
 2. SupremaAgent: contexto, parser de JSON e validação da ferramenta.
 3. ToolExecutor: ferramentas fixas, sem shell genérico.
-4. ConversationMemory: histórico SQLite local.
+4. ConversationMemory: histórico SQLite local e fatos duradouros explícitos, injetados no contexto com orçamento de 1.200 caracteres.
 5. LocalModelRuntime: llama-server via API compatível com OpenAI no loopback, com saída JSON guiada por esquema.
 6. systemd cgroup: teto de 4 GiB para interface e processos filhos.
 
