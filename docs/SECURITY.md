@@ -15,7 +15,7 @@ Cada chamada de ferramenta aparece na interface com motivo e argumentos. O usuá
 - Exclusão é somente envio à lixeira por gio; não há exclusão permanente.
 
 ## Aplicativos e comandos
-Não há shell genérico nem shell=True. A allowlist de diagnósticos contém Git status/log/diff, versões do Python e Godot e uname. Abrir aplicativos usa arquivos .desktop. Abrir projetos Godot exige project.godot numa pasta aprovada. Não há sudo, instalação de pacotes, alteração de permissões ou execução de scripts gerados pelo modelo.
+Não há shell genérico nem shell=True. Aplicativos externos, jogos, Godot e terminais são iniciados em scopes irmãos do systemd, separados do cgroup de 4 GiB da IA; se a separação não for possível, a inicialização do aplicativo é recusada. A allowlist de diagnósticos contém Git status/log/diff, versões do Python e Godot e uname. Abrir aplicativos usa arquivos .desktop. Abrir projetos Godot exige project.godot numa pasta aprovada. Não há sudo, instalação de pacotes, alteração de permissões ou execução de scripts gerados pelo modelo.
 
 ## Voz e microfone
 A voz é opcional e desligada ao iniciar. O usuário precisa ativá-la pelo botão do aplicativo. Quando ativa, Vosk processa áudio em memória local e espera a palavra de ativação Suprema; não há gravação ou upload do áudio. Com uma ação pendente, a voz só aceita as frases específicas confirmar ação ou cancelar ação. A síntese inicial usa eSpeak NG e tem som mais sintético que uma voz neural.

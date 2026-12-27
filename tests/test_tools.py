@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from ia_suprema.config import Settings
 from ia_suprema.tools import SafetyError, ToolExecutor
@@ -54,6 +55,21 @@ class ToolSecurityTests(unittest.TestCase):
         target.write_text("answer = 42\n", encoding="utf-8")
         result = self.tools.execute("search_text", {"path": str(self.root), "query": "answer"})
         self.assertIn("source.py:1", result)
+
+    def test_external_apps_use_a_separate_systemd_scope(self):
+        with patch("ia_suprema.tools.shutil.which", return_value="/usr/bin/systemd-run"):
+            with patch("ia_suprema.tools.subprocess.Popen") as popen:
+                self.tools._spawn_external(["/usr/bin/konsole"], cwd=self.root, label="konsole")
+        command = popen.call_args.args[0]
+        self.assertEqual(command[0], "/usr/bin/systemd-run")
+        self.assertIn("--slice=app.slice", command)
+        self.assertIn("--scope", command)
+        self.assertIn("/usr/bin/konsole", command)
+
+    def test_external_app_launch_fails_closed_without_systemd(self):
+        with patch("ia_suprema.tools.shutil.which", return_value=None):
+            with self.assertRaises(SafetyError):
+                self.tools._spawn_external(["/usr/bin/godot"], label="godot")
 
     def test_relative_path_requires_single_root(self):
         other = tempfile.TemporaryDirectory()

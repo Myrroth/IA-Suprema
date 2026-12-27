@@ -22,3 +22,7 @@ O script cria um scope systemd do usuário com MemoryHigh=3584M, MemoryMax=4G e 
 
 ## Evolução
 Primeiro validar estabilidade e ferramentas. Depois integrar voz local em português, busca/edição de código por patch, sandbox para testes, suíte maior de avaliação e experimentos LoRA. Nenhuma melhoria será aceita sem avaliação e regressão.
+
+
+## Processos abertos pela IA
+Aplicativos externos, Konsole, arquivos e jogos Godot são iniciados por systemd-run em scopes irmãos dentro de app.slice. Assim, não herdam o MemoryMax=4G do processo da IA. Se não for possível criar o scope separado, a ferramenta recusa abrir o aplicativo em vez de colocá-lo dentro do limite da IA.

@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+
+# Modelos grandes são baixados separadamente; não versionar pesos nem resultados locais
+*.gguf
+*.onnx
+*.onnx.json
+*.zip
+evals/results/

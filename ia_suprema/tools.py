@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import uuid
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
@@ -101,6 +102,27 @@ class ToolExecutor:
             raise SafetyError("Ferramenta indisponível.")
         return method(**arguments)
 
+    def _spawn_external(self, args: list[str], *, cwd: Path | None = None, label: str = "app") -> None:
+        """Abre programas em um scope irmão: jogos e apps não consomem os 4 GiB da IA."""
+        systemd_run = shutil.which("systemd-run")
+        if not systemd_run:
+            raise SafetyError("systemd-run indisponível; não posso abrir um app fora do limite de RAM da IA.")
+        safe_label = "".join(char for char in label.lower() if char.isalnum() or char == "-")[:16] or "app"
+        unit_name = f"ia-suprema-{safe_label}-{uuid.uuid4().hex[:8]}"
+        command = [
+            systemd_run, "--user", "--scope", "--slice=app.slice",
+            f"--unit={unit_name}", "--collect", "--quiet", "--",
+            *args,
+        ]
+        try:
+            subprocess.Popen(
+                command, cwd=cwd, stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                close_fds=True, start_new_session=True,
+            )
+        except OSError as exc:
+            raise SafetyError(f"Não foi possível iniciar o aplicativo em um scope separado: {exc}") from exc
+
     def _tool_list_directory(self, path: str) -> str:
         folder = self.resolve_path(path, must_exist=True)
         if not folder.is_dir():
@@ -190,7 +212,7 @@ class ToolExecutor:
         opener = shutil.which("xdg-open")
         if not opener:
             raise SafetyError("xdg-open não instalado.")
-        subprocess.Popen([opener, str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self._spawn_external([opener, str(target)], label="arquivo")
         return f"Abertura solicitada: {target}"
 
     def _desktop_entries(self) -> list[tuple[str, str, Path]]:
@@ -241,7 +263,7 @@ class ToolExecutor:
         if len(scored) > 1 and scored[0][0] < 1.0 and scored[0][0] - scored[1][0] < 0.08:
             raise SafetyError("Mais de uma opção: " + ", ".join(item[1] for item in scored[:5]) + ". Diga o nome exato.")
         _, name, desktop_file = scored[0]
-        subprocess.Popen([gio, "launch", str(desktop_file)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self._spawn_external([gio, "launch", str(desktop_file)], label="aplicativo")
         return f"Aplicativo iniciado: {name}"
 
     def _tool_open_terminal(self, path: str = "") -> str:
@@ -255,9 +277,9 @@ class ToolExecutor:
             raise SafetyError("O terminal precisa abrir em uma pasta.")
         konsole, terminal = shutil.which("konsole"), shutil.which("x-terminal-emulator")
         if konsole:
-            subprocess.Popen([konsole, "--workdir", str(folder)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self._spawn_external([konsole, "--workdir", str(folder)], cwd=folder, label="konsole")
         elif terminal:
-            subprocess.Popen([terminal], cwd=folder, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self._spawn_external([terminal], cwd=folder, label="terminal")
         else:
             raise SafetyError("Konsole ou x-terminal-emulator não encontrado.")
         return f"Terminal aberto em: {folder}"
@@ -270,7 +292,7 @@ class ToolExecutor:
         if not godot:
             raise SafetyError("Godot não encontrado no PATH.")
         args = [godot] + (["--editor"] if mode == "editor" else []) + ["--path", str(project)]
-        subprocess.Popen(args, cwd=project, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self._spawn_external(args, cwd=project, label="godot")
         return f"Projeto Godot aberto ({mode}): {project}"
 
     def _tool_run_safe_command(self, command: str, path: str = "") -> str:
