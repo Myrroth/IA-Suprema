@@ -6,7 +6,9 @@ Regra central: o modelo sugere; o aplicativo valida; o usuário autoriza; o exec
 Cada chamada de ferramenta aparece na interface com motivo e argumentos. O usuário pode autorizar ou recusar. Uma tarefa pode ter até quatro etapas; cada ação precisa de nova autorização. A IA não executa operações em cadeia sem nova autorização e não afirma que concluiu algo antes do resultado do executor.
 
 ## Arquivos
-- O acesso começa desabilitado: o usuário seleciona as pastas autorizadas.
+- O acesso a arquivos começa desabilitado: o usuário seleciona as pastas autorizadas.
+- Fatos duradouros só são gravados quando o usuário pede explicitamente e aprova a ferramenta; nunca guardar senhas, tokens, chaves privadas ou códigos de autenticação.
+- O usuário pode consultar e remover fatos na tela Memórias. Limpar conversa remove somente o histórico de mensagens, não os fatos duradouros.
 - As permissões podem ser revisadas e revogadas a qualquer momento pelo botão Gerenciar acessos; a revogação é persistida e aplicada ao executor em uso.
 - Caminhos fora das pastas autorizadas são recusados após resolução de caminhos simbólicos.
 - Leitura de texto: até 256 KiB.
