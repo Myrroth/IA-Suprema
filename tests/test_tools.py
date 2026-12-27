@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 from ia_suprema.config import Settings
+from ia_suprema.memory import ConversationMemory
 import ia_suprema.tools as tools_module
 from ia_suprema.tools import SafetyError, ToolExecutor
 
@@ -235,6 +236,27 @@ class ToolSecurityTests(unittest.TestCase):
                 tools.resolve_path("note.txt")
         finally:
             other.cleanup()
+
+    def test_remember_fact_tool_saves_only_through_executor(self):
+        memory = ConversationMemory(self.root / "memory.sqlite3")
+        tools = ToolExecutor(Settings(approved_roots=[str(self.root)]), memory)
+        result = tools.execute("remember_fact", {
+            "key": "Projeto principal", "value": "Godot em ~/Prodes-life",
+        })
+        self.assertEqual(memory.recall("projeto principal"), "Godot em ~/Prodes-life")
+        self.assertIn("Memória salva", result)
+
+    def test_forget_fact_tool_removes_requested_fact(self):
+        memory = ConversationMemory(self.root / "memory.sqlite3")
+        memory.remember("Projeto", "Godot")
+        tools = ToolExecutor(Settings(approved_roots=[str(self.root)]), memory)
+        result = tools.execute("forget_fact", {"key": "Projeto"})
+        self.assertIsNone(memory.recall("Projeto"))
+        self.assertIn("Memória removida", result)
+
+    def test_memory_tools_fail_closed_when_no_memory_store_is_connected(self):
+        with self.assertRaises(SafetyError):
+            self.tools.execute("remember_fact", {"key": "Projeto", "value": "Godot"})
 
     def test_apply_text_changes_updates_multiple_files_and_creates_backups(self):
         first = self.root / "one.py"
