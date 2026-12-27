@@ -79,6 +79,14 @@ class SupremaApp:
         tk.Button(toolbar, text="Limpar conversa", command=self.clear_conversation, bg=ALT, fg=FG, relief="flat", padx=10, pady=7).pack(side="right")
         self.voice_button = tk.Button(toolbar, text="Ativar voz", command=self.toggle_voice, bg=ALT, fg=ACCENT, relief="flat", padx=10, pady=7)
         self.voice_button.pack(side="right", padx=(0, 8))
+        self.voice_autostart_var = tk.BooleanVar(value=self.settings.voice_autostart)
+        self.voice_autostart_check = tk.Checkbutton(
+            toolbar, text="Ouvir ao iniciar", variable=self.voice_autostart_var,
+            command=self.set_voice_autostart, bg=PANEL, fg=MUTED,
+            selectcolor=ALT, activebackground=PANEL, activeforeground=FG,
+            font=("Noto Sans", 9), relief="flat",
+        )
+        self.voice_autostart_check.pack(side="right", padx=(0, 8))
 
         body = tk.Frame(self.root, bg=BG, padx=18, pady=14)
         body.pack(fill="both", expand=True)
@@ -136,6 +144,8 @@ class SupremaApp:
             self.agent = SupremaAgent(self.runtime, self.memory, self.tools)
             self.root.after(0, lambda: self._status("LOCAL • PRONTA", ACCENT))
             self.root.after(0, lambda: self._append("system", "Modelo local carregado."))
+            if self.settings.voice_autostart:
+                self.root.after(0, self._activate_voice_on_startup)
         except Exception as exc:
             message = str(exc)
             self.root.after(0, lambda: self._status("CONFIGURAÇÃO PENDENTE", RED))
@@ -174,6 +184,18 @@ class SupremaApp:
         self.send_button.configure(state="disabled")
         self._status("PENSANDO")
         threading.Thread(target=self._respond_worker, args=(text,), daemon=True).start()
+
+    def set_voice_autostart(self) -> None:
+        self.settings.voice_autostart = bool(self.voice_autostart_var.get())
+        self.settings.save()
+        if self.settings.voice_autostart:
+            self._append("system", "A voz será ativada automaticamente quando a IA Suprema estiver pronta nas próximas aberturas.")
+        else:
+            self._append("system", "A ativação automática foi desligada. O microfone continuará sob controle do botão Ativar voz.")
+
+    def _activate_voice_on_startup(self) -> None:
+        if self.settings.voice_autostart and not self.voice.active:
+            self.toggle_voice()
 
     def toggle_voice(self) -> None:
         if self.voice.active:
