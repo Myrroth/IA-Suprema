@@ -45,6 +45,8 @@ class Settings:
 
     @staticmethod
     def clean_roots(roots: list[str]) -> list[str]:
+        if not isinstance(roots, list):
+            return []
         cleaned = []
         for item in roots:
             try:

@@ -20,6 +20,8 @@ class SafetyError(ValueError):
 TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "list_directory", "description": "Lista uma pasta aprovada.", "arguments": {"path": "caminho da pasta"}},
     {"name": "read_file", "description": "Lê texto aprovado até 256 KiB e retorna SHA-256.", "arguments": {"path": "caminho do arquivo"}},
+    {"name": "create_directory", "description": "Cria uma pasta dentro de uma pasta aprovada.", "arguments": {"path": "caminho da nova pasta"}},
+    {"name": "search_text", "description": "Busca texto em arquivos de uma pasta aprovada, ignorando diretórios de dependências.", "arguments": {"path": "pasta", "query": "texto para procurar"}},
     {"name": "create_file", "description": "Cria arquivo novo; não sobrescreve.", "arguments": {"path": "caminho completo", "content": "texto"}},
     {"name": "replace_file", "description": "Substitui arquivo apenas com SHA-256 atual e cria backup.", "arguments": {"path": "caminho", "content": "novo texto", "expected_sha256": "hash lido anteriormente"}},
     {"name": "rename_path", "description": "Renomeia dentro de pasta aprovada.", "arguments": {"path": "caminho atual", "new_name": "novo nome simples"}},
@@ -248,7 +250,7 @@ class ToolExecutor:
         elif self.settings.approved_roots:
             folder = Path(self.settings.approved_roots[0]).resolve()
         else:
-            raise SafetyError("Autorize uma pasta antes de abrir o terminal nela.")
+            folder = Path.home()
         if not folder.is_dir():
             raise SafetyError("O terminal precisa abrir em uma pasta.")
         konsole, terminal = shutil.which("konsole"), shutil.which("x-terminal-emulator")
@@ -304,3 +306,39 @@ class ToolExecutor:
             raise SafetyError("Comando fora da allowlist.")
         result = subprocess.run(args, cwd=folder, capture_output=True, text=True, timeout=15, check=False)
         return (result.stdout + result.stderr).strip()[:5000] or f"Código de saída: {result.returncode}"
+
+
+    def _tool_create_directory(self, path: str) -> str:
+        target = self.resolve_path(path)
+        if target.exists():
+            raise SafetyError("A pasta ou arquivo já existe.")
+        if not target.parent.is_dir():
+            raise SafetyError("A pasta pai não existe.")
+        target.mkdir()
+        return f"Pasta criada: {target}"
+
+    def _tool_search_text(self, path: str, query: str) -> str:
+        folder = self.resolve_path(path, must_exist=True)
+        if not folder.is_dir():
+            raise SafetyError("O caminho de busca não é uma pasta.")
+        if not query.strip() or len(query) > 500:
+            raise SafetyError("Texto de busca vazio ou longo demais.")
+        ignored = {".git", "node_modules", ".venv", "venv", "__pycache__", ".cache", "build", "dist"}
+        matches = []
+        for current, directories, filenames in os.walk(folder, followlinks=False):
+            directories[:] = [name for name in directories if name not in ignored]
+            for filename in filenames:
+                file_path = Path(current) / filename
+                try:
+                    safe_file = self.resolve_path(str(file_path), must_exist=True)
+                    if safe_file.stat().st_size > 256 * 1024:
+                        continue
+                    content = safe_file.read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError, SafetyError):
+                    continue
+                for line_number, line in enumerate(content.splitlines(), 1):
+                    if query.casefold() in line.casefold():
+                        matches.append(f"{safe_file}:{line_number}: {line.strip()[:240]}")
+                        if len(matches) >= 80:
+                            return "\n".join(matches)
+        return "\n".join(matches) if matches else "Nenhuma ocorrência encontrada."

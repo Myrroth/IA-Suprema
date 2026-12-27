@@ -51,7 +51,7 @@ class SupremaAgent:
     def _system_message(self) -> str:
         roots = self.tools.settings.approved_roots or ["(nenhuma pasta aprovada)"]
         catalog = json.dumps(TOOL_CATALOG, ensure_ascii=False, indent=2)
-        return SYSTEM_PROMPT.format(tools=catalog) + "\nPASTAS APROVADAS:\n" + "\n".join(f"- {root}" for root in roots)
+        return SYSTEM_PROMPT.replace("{tools}", catalog) + "\nPASTAS APROVADAS:\n" + "\n".join(f"- {root}" for root in roots)
 
     def respond(self, user_text: str) -> dict[str, Any]:
         text = user_text.strip()
