@@ -315,7 +315,7 @@ class SupremaApp:
             key = entries[index]["key"]
             confirmed = messagebox.askyesno(
                 "Esquecer memória",
-                f"Remover esta memória local?\\n\\n{key}",
+                f"Remover esta memória local?\n\n{key}",
                 parent=dialog,
             )
             if not confirmed:
