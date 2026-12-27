@@ -26,3 +26,6 @@ A voz local em português, confirmação falada, leitura/edição pontual com ha
 
 ## Processos abertos pela IA
 Aplicativos externos, Konsole, arquivos e jogos Godot são iniciados por systemd-run em scopes irmãos dentro de app.slice. Assim, não herdam o MemoryMax=4G do processo da IA. Se não for possível criar o scope separado, a ferramenta recusa abrir o aplicativo em vez de colocá-lo dentro do limite da IA.
+
+## Diagnóstico offline
+`python scripts/diagnose.py` verifica Python/Tkinter, llama-server, cgroup v2, systemd do usuário, hash do GGUF, dependências de voz, integração do desktop, porta local e telemetria disponível. Pode salvar relatório JSON; não faz chamadas de rede nem inclui caminhos pessoais no relatório.
