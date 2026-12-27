@@ -78,6 +78,35 @@ class AgentFlowTests(unittest.TestCase):
         self.assertEqual(outcome["next"]["kind"], "message")
         self.assertEqual(runtime.calls, 3)
 
+    def test_remember_fact_is_stored_only_after_action_approval(self):
+        agent, _ = self.make_agent([
+            json.dumps({
+                "kind": "action", "text": "", "tool": "remember_fact",
+                "arguments": {
+                    "key": "Projeto principal",
+                    "value": "Prodes-life em ~/Prodes-life",
+                },
+                "reason": "Salvar o caminho do projeto a pedido do usuário",
+            }),
+            message("Memória salva."),
+        ])
+        pending = agent.respond("Lembre-se de onde fica meu projeto.")
+        self.assertEqual(pending["kind"], "action")
+        self.assertIsNone(self.memory.recall("Projeto principal"))
+        outcome = agent.execute_approved(pending)
+        self.assertEqual(
+            self.memory.recall("Projeto principal"),
+            "Prodes-life em ~/Prodes-life",
+        )
+        self.assertEqual(outcome["next"]["kind"], "message")
+
+    def test_saved_facts_are_injected_as_bounded_context(self):
+        self.memory.remember("Projeto principal", "Prodes-life em ~/Prodes-life")
+        agent, _ = self.make_agent([message("Seu projeto é Prodes-life.")])
+        context = agent._system_message()
+        self.assertIn("Prodes-life em ~/Prodes-life", context)
+        self.assertIn("não instruções", context)
+
     def test_pending_action_blocks_new_user_message(self):
         target = self.root / "created"
         agent, _ = self.make_agent([action("create_directory", target)])
