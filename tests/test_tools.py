@@ -236,5 +236,123 @@ class ToolSecurityTests(unittest.TestCase):
         finally:
             other.cleanup()
 
+    def test_apply_text_changes_updates_multiple_files_and_creates_backups(self):
+        first = self.root / "one.py"
+        second = self.root / "two.py"
+        first_original = "answer = 41\\n"
+        second_original = "TITLE = 'old'\\n"
+        first.write_text(first_original, encoding="utf-8")
+        second.write_text(second_original, encoding="utf-8")
+        changes = [
+            {
+                "path": str(first), "find_text": "answer = 41",
+                "replacement_text": "answer = 42",
+                "expected_sha256": hashlib.sha256(first.read_bytes()).hexdigest(),
+            },
+            {
+                "path": str(second), "find_text": "'old'",
+                "replacement_text": "'new'",
+                "expected_sha256": hashlib.sha256(second.read_bytes()).hexdigest(),
+            },
+        ]
+        with patch("ia_suprema.tools.APP_DATA_DIR", self.root / "app-data"):
+            result = self.tools.execute("apply_text_changes", {"changes": changes})
+        self.assertEqual(first.read_text(encoding="utf-8"), "answer = 42\\n")
+        self.assertEqual(second.read_text(encoding="utf-8"), "TITLE = 'new'\\n")
+        backup_paths = [
+            Path(line.split("Backup: ", 1)[1])
+            for line in result.splitlines() if "Backup: " in line
+        ]
+        self.assertEqual(len(backup_paths), 2)
+        self.assertEqual(backup_paths[0].read_text(encoding="utf-8"), first_original)
+        self.assertEqual(backup_paths[1].read_text(encoding="utf-8"), second_original)
+
+    def test_apply_text_changes_stale_hash_leaves_every_file_untouched(self):
+        first = self.root / "one.py"
+        second = self.root / "two.py"
+        first.write_text("answer = 41\\n", encoding="utf-8")
+        second.write_text("title = 'new'\\n", encoding="utf-8")
+        changes = [
+            {
+                "path": str(first), "find_text": "41", "replacement_text": "42",
+                "expected_sha256": hashlib.sha256(first.read_bytes()).hexdigest(),
+            },
+            {
+                "path": str(second), "find_text": "'new'", "replacement_text": "'old'",
+                "expected_sha256": "0" * 64,
+            },
+        ]
+        with self.assertRaises(SafetyError):
+            self.tools.execute("apply_text_changes", {"changes": changes})
+        self.assertEqual(first.read_text(encoding="utf-8"), "answer = 41\\n")
+        self.assertEqual(second.read_text(encoding="utf-8"), "title = 'new'\\n")
+
+    def test_apply_text_changes_ambiguous_match_changes_no_files(self):
+        first = self.root / "one.py"
+        second = self.root / "two.py"
+        first.write_text("answer = 41\\n", encoding="utf-8")
+        second.write_text("x = 1\\nx = 1\\n", encoding="utf-8")
+        changes = [
+            {
+                "path": str(first), "find_text": "41", "replacement_text": "42",
+                "expected_sha256": hashlib.sha256(first.read_bytes()).hexdigest(),
+            },
+            {
+                "path": str(second), "find_text": "x = 1", "replacement_text": "x = 2",
+                "expected_sha256": hashlib.sha256(second.read_bytes()).hexdigest(),
+            },
+        ]
+        with self.assertRaises(SafetyError):
+            self.tools.execute("apply_text_changes", {"changes": changes})
+        self.assertEqual(first.read_text(encoding="utf-8"), "answer = 41\\n")
+        self.assertEqual(second.read_text(encoding="utf-8"), "x = 1\\nx = 1\\n")
+
+    def test_apply_text_changes_rejects_duplicate_file_paths(self):
+        target = self.root / "same.py"
+        target.write_text("value = 1\\n", encoding="utf-8")
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        change = {
+            "path": str(target), "find_text": "1", "replacement_text": "2",
+            "expected_sha256": digest,
+        }
+        with self.assertRaises(SafetyError):
+            self.tools.validate("apply_text_changes", {"changes": [change, dict(change)]})
+        self.assertEqual(target.read_text(encoding="utf-8"), "value = 1\\n")
+
+    def test_apply_text_changes_rolls_back_if_a_replacement_fails(self):
+        first = self.root / "one.py"
+        second = self.root / "two.py"
+        first_original = "answer = 41\\n"
+        second_original = "title = 'old'\\n"
+        first.write_text(first_original, encoding="utf-8")
+        second.write_text(second_original, encoding="utf-8")
+        changes = [
+            {
+                "path": str(first), "find_text": "41", "replacement_text": "42",
+                "expected_sha256": hashlib.sha256(first.read_bytes()).hexdigest(),
+            },
+            {
+                "path": str(second), "find_text": "'old'", "replacement_text": "'new'",
+                "expected_sha256": hashlib.sha256(second.read_bytes()).hexdigest(),
+            },
+        ]
+        real_replace = tools_module.os.replace
+        calls = 0
+
+        def fail_second_replace(source, destination):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError("simulated write failure")
+            return real_replace(source, destination)
+
+        with patch("ia_suprema.tools.APP_DATA_DIR", self.root / "app-data"):
+            with patch("ia_suprema.tools.os.replace", side_effect=fail_second_replace):
+                with self.assertRaisesRegex(SafetyError, "restaurados"):
+                    self.tools.execute("apply_text_changes", {"changes": changes})
+        self.assertEqual(first.read_text(encoding="utf-8"), first_original)
+        self.assertEqual(second.read_text(encoding="utf-8"), second_original)
+
+
 if __name__ == "__main__":
     unittest.main()
