@@ -12,10 +12,10 @@ CachyOS/Arch x86_64, Intel Core i5-12450H, 8 GB de RAM. GPU dedicada não é req
 6. systemd cgroup: teto de 4 GiB para interface e processos filhos.
 
 ## Modelo inicial
-Qwen3.5 2B Q4_K_M em GGUF, arquivo de 1,31 GB publicado por SoAIHQ, com SHA-256 fixado e verificado pelo instalador. Contexto 2.048, uma sequência em paralelo, seis threads de CPU e cache KV Q8. O tamanho do arquivo não representa o RSS final: contexto, buffers, servidor e GUI também consomem RAM.
+Qwen3.5 2B Q4_K_M em GGUF, arquivo de 1,31 GB publicado por SoAIHQ, com SHA-256 fixado e verificado pelo instalador. Contexto 2.048, uma sequência em paralelo, seis threads de CPU, lote 256, micro-lote 64 e cache KV Q8 para reduzir buffers temporários. O tamanho do arquivo não representa o RSS final: contexto, buffers, servidor e GUI também consomem RAM.
 
 ## Inicialização do motor
-llama-server --host 127.0.0.1 --port 12345 --ctx-size 2048 --threads 6 --threads-batch 4 --parallel 1 --n-gpu-layers 0 --cache-type-k q8_0 --cache-type-v q8_0
+llama-server --host 127.0.0.1 --port 12345 --ctx-size 2048 --threads 6 --threads-batch 4 --parallel 1 --batch-size 256 --ubatch-size 64 --n-gpu-layers 0 --cache-type-k q8_0 --cache-type-v q8_0
 
 ## Memória
 O script cria um scope systemd do usuário com MemoryHigh=3584M, MemoryMax=4G e MemorySwapMax=0. A GUI, llama-server e a voz ficam no mesmo cgroup. O aplicativo lê memory.current, memory.max e memory.peak e mostra RAM atual e pico no cabeçalho. Se cgroup v2 ou systemd do usuário não estiver disponível, a inicialização é bloqueada. O limite não inclui KDE nem outros aplicativos. MemoryMax impede ultrapassar 4 GiB, mas o kernel pode encerrar processos dentro do cgroup se houver pressão de memória; o pico real e a velocidade ainda precisam ser medidos no notebook.
