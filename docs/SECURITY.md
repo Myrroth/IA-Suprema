@@ -20,6 +20,9 @@ Não há shell genérico nem shell=True. A allowlist de diagnósticos contém Gi
 ## Voz e microfone
 A voz é opcional e desligada ao iniciar. O usuário precisa ativá-la pelo botão do aplicativo. Quando ativa, Vosk processa áudio em memória local e espera a palavra de ativação Suprema; não há gravação ou upload do áudio. Com uma ação pendente, a voz só aceita as frases específicas confirmar ação ou cancelar ação. A síntese inicial usa eSpeak NG e tem som mais sintético que uma voz neural.
 
+## Voz e microfone
+A voz é opcional e desligada ao iniciar. O usuário precisa ativá-la pelo botão do aplicativo. Quando ativa, Vosk processa áudio em memória local e espera a palavra de ativação Suprema; não há gravação ou upload do áudio. Com uma ação pendente, a voz só aceita as frases específicas confirmar ação ou cancelar ação. A síntese inicial usa eSpeak NG e tem som mais sintético que uma voz neural.
+
 ## Rede e dados
 O servidor local escuta em 127.0.0.1:12345. Histórico fica em ~/.local/share/ia-suprema. Depois do download inicial do modelo, a inferência não exige internet.
 

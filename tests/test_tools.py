@@ -43,6 +43,18 @@ class ToolSecurityTests(unittest.TestCase):
         with self.assertRaises(SafetyError):
             self.tools.validate("open_terminal", {"path": str(self.root), "shell": "bash"})
 
+    def test_create_directory(self):
+        target = self.root / "subfolder"
+        result = self.tools.execute("create_directory", {"path": str(target)})
+        self.assertTrue(target.is_dir())
+        self.assertIn("Pasta criada", result)
+
+    def test_search_text_finds_text_inside_approved_folder(self):
+        target = self.root / "source.py"
+        target.write_text("answer = 42\n", encoding="utf-8")
+        result = self.tools.execute("search_text", {"path": str(self.root), "query": "answer"})
+        self.assertIn("source.py:1", result)
+
     def test_relative_path_requires_single_root(self):
         other = tempfile.TemporaryDirectory()
         try:

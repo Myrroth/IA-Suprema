@@ -164,7 +164,6 @@ class SupremaApp:
         self.voice.start()
         self.voice_button.configure(text="Desativar voz", fg=RED)
         self._append("system", "Voz ativada. Diga 'Suprema' e depois seu pedido. O áudio é processado localmente e não é salvo.")
-        self.voice.speak("Voz ativada. Diga Suprema para começar.")
 
     def _poll_voice(self) -> None:
         try:
@@ -186,6 +185,7 @@ class SupremaApp:
                     self._append("error", "Voz indisponível: " + payload)
                 elif event == "listening":
                     self._status("MICROFONE ATIVO • DIGA SUPREMA", ACCENT)
+                    self.voice.speak("Voz ativada. Diga Suprema para começar.")
         except Exception:
             pass
         if self.root.winfo_exists():

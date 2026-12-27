@@ -12,5 +12,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Compile Python sources
+        run: python -m compileall -q ia_suprema scripts tests
+      - name: Validate shell scripts
+        run: for script in scripts/*.sh; do bash -n "$script"; done
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
