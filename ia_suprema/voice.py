@@ -39,7 +39,11 @@ def parse_voice_utterance(text: str, *, waiting_for_command: bool = False,
         if phrase == wake:
             return "wake", ""
         if phrase.startswith(wake + " "):
-            remainder = phrase[len(wake):].strip()
+            # Use normalized text only to recognize the wake phrase; keep the
+            # original words so accents and natural punctuation reach the model.
+            original_words = text.strip().split()
+            wake_word_count = len(wake.split())
+            remainder = " ".join(original_words[wake_word_count:]).strip()
             return ("command", remainder) if remainder else ("wake", "")
     return "ignore", ""
 
