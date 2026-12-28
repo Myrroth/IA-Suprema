@@ -1053,6 +1053,7 @@ class SupremaApp:
                 elif event == "wake":
                     # The overlay is independent from the main chat window.
                     self._show_hud(
+                        question="",
                         answer="Estou ouvindo você…",
                         status="OUVINDO",
                     )
