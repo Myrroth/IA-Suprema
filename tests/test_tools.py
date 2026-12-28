@@ -67,8 +67,8 @@ class ToolSecurityTests(unittest.TestCase):
 
     def test_local_time_tool_returns_computer_date_and_time(self):
         result = self.tools.execute("get_local_time", {})
-        self.assertRegex(result, r"^Agora são \\d{2}h\\d{2}\\. Hoje é ")
-        self.assertRegex(result, r"\\bde \\d{4}\\.$")
+        self.assertRegex(result, r"^Agora são \d{2}h\d{2}\. Hoje é ")
+        self.assertRegex(result, r"\bde \d{4}\.$")
 
     def test_local_time_tool_rejects_arguments(self):
         with self.assertRaises(SafetyError):
