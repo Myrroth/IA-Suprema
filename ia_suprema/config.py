@@ -16,7 +16,7 @@ class Settings:
     server_binary: str = "llama-server"
     host: str = "127.0.0.1"
     port: int = 12345
-    context_size: int = 2048
+    context_size: int = 8192
     threads: int = 6
     memory_limit: str = "4G"
     approved_roots: list[str] = field(default_factory=list)
@@ -39,9 +39,14 @@ class Settings:
         except (OSError, ValueError, TypeError):
             result = cls()
         try:
-            result.context_size = min(4096, max(1024, int(result.context_size)))
+            configured_context = int(result.context_size)
+            # The original 2K value was the application's initial default,
+            # not an intentional user tuning option. Migrate it once to 8K.
+            if configured_context == 2048:
+                configured_context = 8192
+            result.context_size = min(16384, max(2048, configured_context))
         except (TypeError, ValueError):
-            result.context_size = 2048
+            result.context_size = 8192
         try:
             result.threads = min(8, max(1, int(result.threads)))
         except (TypeError, ValueError):
@@ -50,6 +55,9 @@ class Settings:
         if not isinstance(result.voice_autostart, bool):
             result.voice_autostart = False
         result.approved_roots = result.clean_roots(result.approved_roots)
+        # Persist safe migrations so every launch uses the same context setting.
+        if result.context_size != data.get("context_size", 2048) if isinstance(data, dict) else True:
+            result.save()
         return result
 
     @staticmethod
