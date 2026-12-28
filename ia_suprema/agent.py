@@ -8,8 +8,8 @@ from .memory import ConversationMemory
 from .runtime import LocalModelRuntime
 from .tools import TOOL_CATALOG, SafetyError, ToolExecutor
 
-PROMPT_HISTORY_BUDGET = 4800
-SAVED_FACTS_BUDGET = 900
+PROMPT_HISTORY_BUDGET = 8500
+SAVED_FACTS_BUDGET = 1500
 
 SYSTEM_PROMPT = """Você é a IA Suprema, assistente local em português brasileiro, natural e direta.
 Você roda no computador do usuário, mas NÃO possui acesso livre ao sistema.
@@ -139,7 +139,7 @@ class SupremaAgent:
 
     def _ask_model(self) -> dict[str, Any]:
         messages = [{"role": "system", "content": self._system_message()}]
-        messages.extend(bound_history(self.memory.recent(8), max_characters=PROMPT_HISTORY_BUDGET))
+        messages.extend(bound_history(self.memory.recent(16), max_characters=PROMPT_HISTORY_BUDGET))
         payload = parse_assistant_payload(
             self.runtime.chat(messages, response_format=RESPONSE_FORMAT)
         )
