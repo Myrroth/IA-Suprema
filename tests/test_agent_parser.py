@@ -1,5 +1,5 @@
 import unittest
-from ia_suprema.agent import RESPONSE_FORMAT, bound_history, parse_assistant_payload
+from ia_suprema.agent import PROMPT_HISTORY_BUDGET, RESPONSE_FORMAT, bound_history, parse_assistant_payload
 
 class AssistantPayloadTests(unittest.TestCase):
     def test_bound_history_keeps_newest_messages_within_budget(self):
@@ -11,6 +11,19 @@ class AssistantPayloadTests(unittest.TestCase):
         result = bound_history(history, max_characters=20)
         self.assertEqual(result[-1]["content"], "latest")
         self.assertLessEqual(sum(len(item["content"]) for item in result), 20)
+
+    def test_prompt_history_budget_stays_below_context_capacity(self):
+        history = [
+            {"role": "user", "content": "older context " * 100},
+            {"role": "assistant", "content": "recent answer " * 100},
+            {"role": "user", "content": "latest"},
+        ]
+        result = bound_history(history, max_characters=PROMPT_HISTORY_BUDGET)
+        self.assertLessEqual(
+            sum(len(item["content"]) for item in result),
+            PROMPT_HISTORY_BUDGET,
+        )
+        self.assertEqual(result[-1]["content"], "latest")
 
     def test_response_schema_restricts_tool_names(self):
         allowed = RESPONSE_FORMAT["schema"]["properties"]["tool"]["enum"]
