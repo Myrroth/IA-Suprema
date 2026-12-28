@@ -73,6 +73,12 @@ class AgentFlowTests(unittest.TestCase):
         execute.assert_called_once_with("inspect_desktop", {})
         self.assertEqual(runtime.calls, 1)
 
+    def test_system_message_hides_desktop_tool_until_permission_is_enabled(self):
+        agent, _runtime = self.make_agent([message("Resposta.")])
+        self.assertNotIn('"name":"inspect_desktop"', agent._system_message())
+        self.tools.settings.desktop_access_enabled = True
+        self.assertIn('"name":"inspect_desktop"', agent._system_message())
+
     def test_time_question_uses_local_clock_without_calling_language_model(self):
         agent, runtime = self.make_agent([message("O modelo não deve ser chamado.")])
         with patch.object(self.tools, "execute", return_value="Agora são 17h05. Hoje é segunda-feira, 28 de dezembro de 2026.") as execute:

@@ -47,7 +47,7 @@ REGRAS:
 16. Quando uma ferramenta disponível puder realizar o pedido, use-a em vez de mandar o usuário executar comandos manualmente. Não afirme falta de acesso a pastas aprovadas.
 17. Para perguntas sobre RAM, memória física, memória disponível ou processos que consomem memória, use analyze_memory. Nunca diga que não tem acesso ao sistema para consultar esses dados.
 18. Use inspect_desktop somente quando o usuário pedir claramente para observar janelas, controles ou o que está aberto. Essa ferramenta só retorna nomes, funções e estados da árvore de acessibilidade; nunca lê valores de campos, conteúdo de páginas ou senhas, e não envia cliques nem teclas. Se a permissão estiver desativada, explique como ativá-la.
-18. Quando o usuário perguntar sobre pastas, arquivos ou processos citados em uma análise anterior, use os dados verificados dessa análise que aparecem no histórico. Não invente caminhos, nomes, tamanhos ou processos. Separe fatos observados de interpretações prováveis; use expressões como 'parece' quando inferir a finalidade. Se não houver dados suficientes, diga o que falta e peça uma nova verificação.
+19. Quando o usuário perguntar sobre pastas, arquivos ou processos citados em uma análise anterior, use os dados verificados dessa análise que aparecem no histórico. Não invente caminhos, nomes, tamanhos ou processos. Separe fatos observados de interpretações prováveis; use expressões como 'parece' quando inferir a finalidade. Se não houver dados suficientes, diga o que falta e peça uma nova verificação.
 19. Para conversa, ideias, brainstorming, listas imaginárias, listas de compras fictícias ou básicas, receitas, explicações ou textos, responda diretamente. Não liste pastas nem leia arquivos para criar esse tipo de conteúdo. Só use ferramentas de arquivos quando o usuário pedir explicitamente para trabalhar com arquivos reais ou quando a resposta depender do conteúdo deles.
 20. Em uma lista de compras, não exija preços, orçamento, loja ou localização se o usuário não pedir isso. Dê uma lista plausível e útil; não diga que não pode porque é uma IA, nem explique que não sabe preços quando preços não foram solicitados.
 
@@ -137,7 +137,12 @@ class SupremaAgent:
 
     def _system_message(self) -> str:
         roots = [str(root) for root in self.tools._roots()] or ["(nenhuma pasta disponível)"]
-        catalog = json.dumps(TOOL_CATALOG, ensure_ascii=False, separators=(",", ":"))
+        available_tools = [
+            item for item in TOOL_CATALOG
+            if item["name"] != "inspect_desktop"
+            or self.tools.settings.desktop_access_enabled
+        ]
+        catalog = json.dumps(available_tools, ensure_ascii=False, separators=(",", ":"))
         saved_facts = self.memory.facts(limit=8, max_characters=SAVED_FACTS_BUDGET)
         memory_context = json.dumps(saved_facts, ensure_ascii=False, separators=(",", ":"))
         return SYSTEM_PROMPT.replace("{tools}", catalog) + (
