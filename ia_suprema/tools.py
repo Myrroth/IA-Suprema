@@ -297,14 +297,14 @@ class ToolExecutor:
             lines.append(f"Itens ignorados por permissão, erro ou outro volume: {skipped}.")
         directories = sorted(first_level_sizes.items(), key=lambda item: item[1], reverse=True)[:12]
         if directories:
-            lines.append("\\nPastas/agrupamentos que mais ocupam espaço:")
+            lines.append("\nPastas/agrupamentos que mais ocupam espaço:")
             lines.extend(f"- {name}: {human_size(size)}" for name, size in directories)
         files = sorted(largest_files, reverse=True)
         if files:
-            lines.append("\\nMaiores arquivos encontrados:")
+            lines.append("\nMaiores arquivos encontrados:")
             lines.extend(f"- {human_size(size)} — {file_path}" for size, file_path in files)
-        lines.append("\\nObservação: o cálculo usa blocos alocados reportados pelo sistema, deduplica hard links e não segue links simbólicos nem atravessa para outro volume. Em Btrfs, snapshots e dados compartilhados podem fazer o total do volume diferir da soma desta pasta.")
-        return "\\n".join(lines)[:9000]
+        lines.append("\nObservação: o cálculo usa blocos alocados reportados pelo sistema, deduplica hard links e não segue links simbólicos nem atravessa para outro volume. Em Btrfs, snapshots e dados compartilhados podem fazer o total do volume diferir da soma desta pasta.")
+        return "\n".join(lines)[:9000]
 
     def _tool_list_directory(self, path: str) -> str:
         folder = self.resolve_path(path, must_exist=True)
