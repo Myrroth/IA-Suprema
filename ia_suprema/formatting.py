@@ -18,9 +18,13 @@ def _boundary(char: str) -> bool:
     return not (char.isalnum() or char == "_")
 
 
-def _is_opening(text: str, index: int, marker: str) -> bool:
+def _is_opening(
+    text: str, index: int, marker: str, *, allow_empty: bool = False
+) -> bool:
     after = index + len(marker)
-    if after >= len(text) or text[after].isspace():
+    if after >= len(text):
+        return allow_empty
+    if text[after].isspace():
         return False
     before_char = text[index - 1] if index else ""
     return not before_char or _boundary(before_char)
@@ -53,7 +57,7 @@ def _inline_segments(text: str, *, streaming: bool = False,
         opening = None
         for index in range(cursor, len(text)):
             for marker, tags in _INLINE_MARKERS:
-                if text.startswith(marker, index) and _is_opening(text, index, marker):
+                if text.startswith(marker, index) and _is_opening(text, index, marker, allow_empty=streaming):
                     opening = (index, marker, tags)
                     break
             if opening:
@@ -167,6 +171,7 @@ def speech_text(markdown: str) -> str:
     text = re.sub(r"(?m)^\s*[-_|]{3,}\s*$", "", text)
     text = text.replace("|", ", ")
     text = re.sub(r"\s+([,.;:!?])", r"\1", text)
-    text = re.sub(r"\n+", ". ", text)
+    text = re.sub(r"(?<=[.!?])\n+", " ", text)
+    text = re.sub(r"(?<![.!?])\n+", ". ", text)
     text = re.sub(r"\s+", " ", text)
     return text.strip()
