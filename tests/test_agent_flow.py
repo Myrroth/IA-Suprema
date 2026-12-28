@@ -63,7 +63,7 @@ class AgentFlowTests(unittest.TestCase):
         self.assertEqual(pending["arguments"], {"path": str(self.root)})
         self.assertIn("somente leitura", pending["reason"])
         self.assertEqual(runtime.calls, 0)
-        self.assertFalse(agent.tools._pending_action is None)
+        self.assertEqual(agent._pending_action, pending)
 
     def test_storage_question_without_approved_folder_asks_for_permission(self):
         tools = ToolExecutor(Settings(approved_roots=[]))
