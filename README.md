@@ -27,9 +27,10 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 
 1. Clone este repositório e entre na pasta.
 2. Execute `bash scripts/install_arch.sh`.
-3. Baixe o modelo com `python scripts/download_model.py`.
-4. Baixe o modelo de voz com `python scripts/download_voice_model.py`.
-5. Execute `python scripts/diagnose.py` para um diagnóstico offline, depois abra IA Suprema pelo menu de aplicativos; ative a voz pelo botão **Ativar voz** ou marque **Ouvir ao iniciar** para ativação automática nas próximas sessões.
+3. Baixe o modelo de linguagem com `python scripts/download_model.py`.
+4. Baixe os três modelos de voz: `python scripts/download_voice_model.py`, `python scripts/download_asr_model.py` e `python scripts/download_tts_model.py`.
+5. Execute `python scripts/diagnose.py` para um diagnóstico offline.
+6. Abra IA Suprema pelo menu de aplicativos; ative a voz pelo botão **Ativar voz** ou marque **Ouvir ao iniciar** para ativação automática nas próximas sessões.
 
 O lançador exige cgroup v2 e systemd do usuário. Se não conseguir impor 4 GiB, recusa-se a iniciar sem proteção. Jogos, Godot e outros aplicativos abertos pela IA usam scopes separados e não entram no limite de memória da IA. Consulte docs/SECURITY.md, docs/ARCHITECTURE.md e docs/VOICE.md.
 
