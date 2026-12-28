@@ -236,9 +236,8 @@ class VoiceController:
             return False
         if TTS_MODEL_PATH.is_file():
             self._start_neural_speech(message, on_progress)
-        else:
-            self._speak_espeak(message, on_progress)
-        return True
+            return True
+        return self._speak_espeak(message, on_progress)
 
     def _start_neural_speech(
         self, message: str, on_progress: Callable[[float], None] | None = None
@@ -340,14 +339,16 @@ class VoiceController:
         # Start the fallback only after neural playback has released its
         # stream; this keeps interruption and microphone state consistent.
         if fallback_needed and not self._stop.is_set():
-            self._speak_espeak(message, on_progress)
+            started = self._speak_espeak(message, on_progress)
+            if not started and on_progress is not None:
+                on_progress(1.0)
 
     def _speak_espeak(
         self, message: str, on_progress: Callable[[float], None] | None = None
-    ) -> None:
+    ) -> bool:
         executable = shutil.which("espeak-ng")
         if not executable or not self.running or self._stop.is_set():
-            return
+            return False
         with self._speech_lock:
             if self._speech_process and self._speech_process.poll() is None:
                 self._speech_process.terminate()
@@ -357,7 +358,7 @@ class VoiceController:
                     stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 )
             except OSError:
-                return
+                return False
             self._speech_process = process
             self._speaking.set()
         threading.Thread(
@@ -366,6 +367,7 @@ class VoiceController:
             name="suprema-speech",
             daemon=True,
         ).start()
+        return True
 
     def _feed_speech(
         self, process: subprocess.Popen[bytes], message: str,
