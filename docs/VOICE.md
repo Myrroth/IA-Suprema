@@ -17,6 +17,22 @@ A Suprema remove da transcrição variantes comuns em que o Whisper pode escreve
 
 O Whisper base é maior que o modelo tiny anterior e pode reconhecer melhor nomes e frases em português, mas exige mais memória e CPU durante a transcrição. Para respeitar o limite de 4 GiB da Suprema, a transcrição é pulada quando restam menos de 1 GiB livres no cgroup; nesse caso, o Vosk é usado como alternativa. A execução de reconhecimento ocorre localmente, com o idioma fixado em português e sem envio de áudio pela rede. O WAV temporário existe somente em `/dev/shm` (memória RAM) durante a transcrição e é removido logo após.
 
+## Calibração e resultados reais
+
+A configuração ativa do Whisper usa busca por feixe de tamanho 5 e permite tentativas de recuperação quando a primeira decodificação fica incerta. O perfil rápido anterior (1/1 sem fallback) fica disponível no teste para medir a diferença de precisão e tempo. Ambos usam o mesmo modelo Whisper base, idioma pt e o mesmo vocabulário contextual; assim a comparação isola os parâmetros de decodificação.
+
+Para comparar o reconhecimento com a sua voz e o seu fone, execute:
+
+```bash
+python scripts/voice_benchmark.py all
+```
+
+O teste grava 12 comandos e três chamadas de ativação com o microfone padrão, compara WER (erro por palavra), CER (erro por caractere), correspondência exata, tempo de transcrição e taxa de detecção da palavra de ativação pelo Vosk. Também gera três amostras WAV da voz feminina com parâmetros diferentes. Os arquivos e relatórios ficam em `~/.local/share/ia-suprema/voice-benchmark/`.
+
+Para repetir só as gravações, use `python scripts/voice_benchmark.py record`. Para repetir somente a avaliação, use `python scripts/voice_benchmark.py evaluate`. Para recriar as amostras de fala, use `python scripts/voice_benchmark.py tts`.
+
+WER e CER são taxas de erro, não taxas de acerto. A comparação só mede o microfone, o ambiente, as frases e o modelo do seu computador; não representa uma taxa universal. A qualidade natural da voz de saída precisa ser comparada ouvindo os três WAVs, porque duração e volume não medem naturalidade.
+
 ## Fala de saída
 A voz neural tiny-voca pt-BR oferece uma voz feminina e uma masculina em um modelo ONNX de aproximadamente 21,4 MB. A Suprema usa a voz feminina por padrão. ONNX Runtime executa em CPU, sem PyTorch ou GPU. eSpeak NG continua disponível como alternativa quando o modelo neural ou suas dependências não estão disponíveis.
 
