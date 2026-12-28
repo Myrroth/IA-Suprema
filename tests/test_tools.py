@@ -36,6 +36,14 @@ class ToolSecurityTests(unittest.TestCase):
             self.tools.execute("create_file", {"path": str(target), "content": "new"})
         self.assertEqual(target.read_text(encoding="utf-8"), "original")
 
+    def test_analyze_memory_is_read_only_and_needs_no_approved_folder(self):
+        tools = ToolExecutor(Settings(approved_roots=[]))
+        with patch("ia_suprema.tools.analyze_memory_usage", return_value="DIAGNÓSTICO DE MEMÓRIA"):
+            result = tools.execute("analyze_memory", {})
+        self.assertEqual(result, "DIAGNÓSTICO DE MEMÓRIA")
+        with self.assertRaises(SafetyError):
+            tools.validate("analyze_memory", {"path": "/home"})
+
     def test_unlisted_tool_blocked(self):
         with self.assertRaises(SafetyError):
             self.tools.execute("run_shell", {"command": "echo nope"})
