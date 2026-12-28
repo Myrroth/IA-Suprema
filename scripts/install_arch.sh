@@ -6,7 +6,7 @@ if [[ "$EUID" -eq 0 ]]; then
   exit 1
 fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-sudo pacman -S --needed python tk llama-cpp python-vosk python-pyaudio portaudio espeak-ng
+sudo pacman -S --needed python tk llama-cpp python-vosk python-pyaudio portaudio espeak-ng python-numpy python-onnxruntime-cpu whisper-cpp
 
 mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/scalable/apps"
 install -Dm644 "$ROOT/assets/ia-suprema.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/ia-suprema.svg"
