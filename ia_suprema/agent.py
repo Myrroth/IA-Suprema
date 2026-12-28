@@ -8,8 +8,8 @@ from .memory import ConversationMemory
 from .runtime import LocalModelRuntime
 from .tools import TOOL_CATALOG, SafetyError, ToolExecutor
 
-PROMPT_HISTORY_BUDGET = 900
-SAVED_FACTS_BUDGET = 500
+PROMPT_HISTORY_BUDGET = 4800
+SAVED_FACTS_BUDGET = 900
 
 SYSTEM_PROMPT = """Você é a IA Suprema, assistente local em português brasileiro, natural e direta.
 Você roda no computador do usuário, mas NÃO possui acesso livre ao sistema.
@@ -204,9 +204,9 @@ class SupremaAgent:
             "uso de memoria", "quanto de memoria", "memoria",
         )
         action_terms = (
-            "consum", "ocup", "us", "anal", "verific", "identific",
-            "mostr", "descobr", "list", "process", "quanto", "total",
-            "dispon", "livr", "gast",
+            "consum", "ocup", "dispon", "livr", "anal", "verific",
+            "identific", "process", "quanto", "total", "gast", "mostr",
+            "list", "recurso",
         )
         return (
             any(term in normalized for term in memory_terms)
@@ -318,6 +318,14 @@ class SupremaAgent:
         result = self.tools.execute(action["tool"], action["arguments"])
 
         if action["tool"] in {"analyze_storage", "analyze_memory"}:
+            # Keep the verified result available for follow-up questions. The
+            # prompt budget is large enough to retain this compact snapshot.
+            self.memory.add(
+                "user",
+                f"[DADOS VERIFICADOS DA FERRAMENTA: {action['tool']}]\\n"
+                f"{result[:7000]}\\n"
+                "Use somente estes dados para perguntas de acompanhamento.",
+            )
             if action["tool"] == "analyze_storage":
                 partial = "AVISO: análise parcial" in result
                 completion = (
