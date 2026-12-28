@@ -19,7 +19,7 @@ TTS_SAMPLE_RATE = 24000
 WAKE_PHRASES = ("ei suprema", "hey suprema", "suprema")
 CONFIRM_PHRASES = {"confirmar acao", "confirmar e executar", "confirmo a acao"}
 CANCEL_PHRASES = {"cancelar acao", "cancela acao", "cancelar", "cancela"}
-MAX_UTTERANCE_FRAMES = 240  # 60 seconds at 250 ms per frame.
+MAX_UTTERANCE_FRAMES = 600  # 60 seconds at 100 ms per frame.
 
 # Whisper decoding profiles. "quality" favors fewer omissions on short commands;
 # the benchmark script also runs "fast" so the trade-off is measurable locally.
@@ -329,7 +329,7 @@ class VoiceController:
                 self._speech_process.terminate()
             try:
                 process = subprocess.Popen(
-                    [executable, "-v", "pt-br", "-s", "155", "--stdin"],
+                    [executable, "-v", "pt-br", "-s", "145", "--stdin"],
                     stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 )
             except OSError:
@@ -469,13 +469,13 @@ class VoiceController:
                     channels=1,
                     rate=SAMPLE_RATE,
                     input=True,
-                    frames_per_buffer=4000,
+                    frames_per_buffer=1600,
                 )
                 self._running.set()
                 self._emit("listening")
                 while not self._stop.is_set():
                     try:
-                        frame = stream.read(4000, exception_on_overflow=False)
+                        frame = stream.read(1600, exception_on_overflow=False)
                     except OSError as exc:
                         self._emit("error", f"Falha ao capturar áudio: {exc}")
                         break
