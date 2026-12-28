@@ -54,6 +54,7 @@ COMMAND_CASES = [
     ("command_16", "Faça uma lista de compras básicas."),
     ("command_17", "Pare de falar e escute meu próximo comando."),
     ("command_18", "Crie uma pasta chamada Estudos em Documentos."),
+    ("command_19", "Que horas são?"),
 ]
 WAKE_CASES = [
     ("wake_luma_01", "Luma"),
@@ -62,8 +63,6 @@ WAKE_CASES = [
     ("wake_luma_04", "Luma, abra o Brave."),
     ("wake_luma_05", "Ei Luma, procure informações sobre Python."),
     ("wake_luma_06", "Luma, crie uma pasta chamada estudos."),
-    ("wake_legacy_01", "Suprema"),
-    ("wake_legacy_02", "Ei Suprema"),
 ]
 NEGATIVE_WAKE_CASES = [
     ("negative_wake_01", "Minha prima está chegando."),
@@ -71,6 +70,7 @@ NEGATIVE_WAKE_CASES = [
     ("negative_wake_03", "Abra o navegador e procure a previsão do tempo."),
     ("negative_wake_04", "A lua está bonita esta noite."),
     ("negative_wake_05", "Uma pergunta rápida sobre o computador."),
+    ("negative_wake_06", "Suprema, que horas são?"),
 ]
 TTS_TEXT = (
     "Oi! Eu sou a Luma. Posso conversar com você, abrir programas e ajudar "
