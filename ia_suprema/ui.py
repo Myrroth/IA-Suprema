@@ -240,7 +240,7 @@ class SupremaApp:
         end_mark = f"assistant_stream_end_{serial}"
 
         self.chat.configure(state="normal")
-        self.chat.insert("end", "SUPREMA\n", "assistant")
+        self.chat.insert("end", "LUMA\n", "assistant")
         body_start = self.chat.index("end-1c")
         self.chat.mark_set(start_mark, body_start)
         self.chat.mark_gravity(start_mark, "left")
