@@ -106,7 +106,7 @@ class SupremaApp:
             padx=18, pady=16, font=("Noto Sans", 10),
         )
         self.chat.pack(fill="both", expand=True)
-        for tag, color in (("user", ACCENT), ("assistant", FG), ("system", MUTED), ("action", PURPLE), ("error", RED)):
+        for tag, color in (("user", ACCENT), ("assistant", FG), ("system", MUTED), ("result", MUTED), ("action", PURPLE), ("error", RED)):
             self.chat.tag_config(tag, foreground=color)
 
         self.action_bar = tk.Frame(self.root, bg=BG, padx=18, pady=4)
@@ -140,7 +140,7 @@ class SupremaApp:
         return roots[0] if len(roots) == 1 else f"{len(roots)} pastas autorizadas"
 
     def _append(self, role: str, text: str) -> None:
-        labels = {"user": "VOCÊ", "assistant": "SUPREMA", "system": "SISTEMA", "action": "AÇÃO PENDENTE", "error": "ERRO"}
+        labels = {"user": "VOCÊ", "assistant": "SUPREMA", "system": "SISTEMA", "result": "RESULTADO", "action": "CONFIRMAÇÃO NECESSÁRIA", "error": "ERRO"}
         self.chat.configure(state="normal")
         self.chat.insert("end", labels.get(role, "SUPREMA") + "\n", role)
         self.chat.insert("end", text + "\n\n", role)
@@ -440,12 +440,23 @@ class SupremaApp:
 
     def _show_pending_action(self, result: dict) -> None:
         self.pending = result
-        if result.get("tool") == "apply_text_changes":
-            changes = result.get("arguments", {}).get("changes", [])
+        tool = result.get("tool", "")
+        arguments = result.get("arguments", {})
+
+        if tool == "analyze_storage":
+            folder = arguments.get("path", "pasta autorizada")
+            preview = (
+                "Vou verificar o que está ocupando espaço.\n\n"
+                f"Pasta: {folder}\n\n"
+                "A análise é somente leitura. Vou listar os diretórios e arquivos "
+                "maiores; nada será apagado ou modificado."
+            )
+        elif tool == "apply_text_changes":
+            changes = arguments.get("changes", [])
             preview_lines = [
                 result.get("reason", "Alteração de código solicitada."),
                 "",
-                f"Ferramenta: apply_text_changes • {len(changes)} arquivo(s)",
+                f"Operação: editar vários arquivos ({len(changes)} arquivos)",
             ]
             for index, change in enumerate(changes, 1):
                 preview_lines.extend(["", f"[{index}] {change.get('path', '(caminho ausente)')}"])
@@ -460,15 +471,58 @@ class SupremaApp:
                 preview_lines.append(diff.rstrip() or "(sem diferenças)")
             preview = "\n".join(preview_lines)
         else:
-            arguments = json.dumps(result.get("arguments", {}), ensure_ascii=False, indent=2)
-            if len(arguments) > 6000:
-                arguments = arguments[:6000] + "\n... prévia reduzida; argumentos restantes omitidos."
-            preview = (
-                result.get("reason", "") + "\n\nFerramenta: " + result.get("tool", "")
-                + "\n" + arguments
-            )
+            labels = {
+                "list_directory": "Listar pasta",
+                "read_file": "Ler arquivo",
+                "create_directory": "Criar pasta",
+                "search_text": "Pesquisar nos arquivos",
+                "create_file": "Criar arquivo",
+                "edit_text": "Editar trecho de arquivo",
+                "replace_file": "Substituir arquivo",
+                "rename_path": "Renomear item",
+                "move_path": "Mover item",
+                "send_to_trash": "Enviar para a lixeira",
+                "open_path": "Abrir arquivo ou pasta",
+                "open_application": "Abrir aplicativo",
+                "open_terminal": "Abrir terminal",
+                "open_project": "Abrir projeto Godot",
+                "run_safe_command": "Executar diagnóstico permitido",
+                "remember_fact": "Salvar memória",
+                "forget_fact": "Remover memória",
+            }
+            detail_labels = {
+                "path": "Local",
+                "destination": "Destino",
+                "new_name": "Novo nome",
+                "query": "Pesquisa",
+                "mode": "Modo",
+                "command": "Diagnóstico",
+                "start_line": "Linha inicial",
+                "end_line": "Linha final",
+                "key": "Memória",
+            }
+            preview_lines = [
+                result.get("reason", "A Suprema precisa da sua autorização."),
+                "",
+                f"Operação: {labels.get(tool, 'Ação solicitada')}",
+            ]
+            for key, value in arguments.items():
+                if key in {"expected_sha256", "find_text", "replacement_text", "changes"}:
+                    continue
+                if key == "content":
+                    preview_lines.append(f"Conteúdo proposto: {len(str(value))} caracteres")
+                    continue
+                label = detail_labels.get(key)
+                if label:
+                    preview_lines.append(f"{label}: {value}")
+            if tool in {"edit_text", "replace_file"}:
+                preview_lines.append(
+                    "O conteúdo só será alterado após sua autorização; um backup será criado."
+                )
+            preview = "\n".join(preview_lines)
+
         if len(preview) > 14000:
-            preview = preview[:14000] + "\n... prévia truncada para manter a janela responsiva."
+            preview = preview[:14000] + "\n... prévia reduzida para manter a janela responsiva."
         self._append("action", preview)
         self.action_bar.pack(fill="x", before=self.root.winfo_children()[-1])
         self.approve.pack(side="left")
@@ -517,7 +571,7 @@ class SupremaApp:
         self.busy = False
         self.approve.configure(state="normal")
         result = outcome.get("result", "Ação processada.")
-        self._append("assistant", result)
+        self._append("result", result)
         next_step = outcome.get("next", {"kind": "message", "text": ""})
         if next_step.get("kind") == "action":
             self._show_pending_action(next_step)
