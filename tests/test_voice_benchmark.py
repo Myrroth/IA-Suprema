@@ -4,17 +4,20 @@ from scripts.voice_benchmark import (edit_distance, normalize_for_score, score_t
 
 
 class VoiceBenchmarkMetricTests(unittest.TestCase):
-    def test_benchmark_uses_luma_and_keeps_suprema_as_legacy_alias(self):
+    def test_benchmark_uses_only_luma_as_a_positive_wake_word(self):
         phrases = [phrase.casefold() for _, phrase in WAKE_CASES]
         self.assertIn("luma", phrases)
         self.assertIn("ei luma", phrases)
-        self.assertIn("suprema", phrases)
+        self.assertFalse(any("suprema" in phrase for phrase in phrases))
+        negatives = [phrase.casefold() for _, phrase in NEGATIVE_WAKE_CASES]
+        self.assertTrue(any("suprema" in phrase for phrase in negatives))
         self.assertIn("luma", TTS_TEXT.casefold())
 
     def test_benchmark_includes_luma_false_positive_controls(self):
         phrases = [phrase.casefold() for _, phrase in NEGATIVE_WAKE_CASES]
         self.assertTrue(any("a lua" in phrase for phrase in phrases))
         self.assertTrue(any("uma pergunta" in phrase for phrase in phrases))
+        self.assertTrue(any("suprema" in phrase for phrase in phrases))
 
     def test_edit_distance(self):
         self.assertEqual(edit_distance(["abra", "o", "godot"], ["abra", "godot"]), 1)
