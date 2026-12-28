@@ -390,31 +390,33 @@ class VoiceController:
                     if recognizer.AcceptWaveform(frame):
                         result = json.loads(recognizer.Result())
                         phrase = result.get("text", "").strip()
-                        if phrase:
-                            if self._confirmation_pending:
+                        if self._confirmation_pending:
+                            if phrase:
                                 waiting, waiting_until = self._handle_phrase(phrase, waiting=waiting)
-                            elif waiting:
+                        elif waiting:
+                            # Run Whisper even when Vosk returned no words: the
+                            # wake detector should not block the stronger recognizer.
+                            transcript = self._transcribe_with_whisper(utterance_frames) or phrase
+                            if transcript.strip():
+                                self._emit("command", transcript.strip())
+                            waiting, waiting_until = False, 0.0
+                            self._emit("listening")
+                        elif phrase:
+                            action, payload = parse_voice_utterance(phrase)
+                            if action == "wake":
+                                self._emit("wake")
+                                waiting, waiting_until = True, time.monotonic() + 30
+                            elif action == "command":
                                 transcript = self._transcribe_with_whisper(utterance_frames) or phrase
-                                if transcript.strip():
+                                recognized_action, recognized_payload = parse_voice_utterance(transcript)
+                                if recognized_action == "command":
+                                    self._emit("command", recognized_payload)
+                                elif recognized_action == "ignore" and transcript.strip():
+                                    # The wake phrase was already recognized by Vosk;
+                                    # Whisper may omit it and return only the command.
                                     self._emit("command", transcript.strip())
-                                waiting, waiting_until = False, 0.0
-                                self._emit("listening")
-                            else:
-                                action, payload = parse_voice_utterance(phrase)
-                                if action == "wake":
-                                    self._emit("wake")
-                                    waiting, waiting_until = True, time.monotonic() + 20
-                                elif action == "command":
-                                    transcript = self._transcribe_with_whisper(utterance_frames) or phrase
-                                    recognized_action, recognized_payload = parse_voice_utterance(transcript)
-                                    if recognized_action == "command":
-                                        self._emit("command", recognized_payload)
-                                    elif recognized_action == "ignore" and transcript.strip():
-                                        # The wake phrase was already recognized by Vosk;
-                                        # Whisper may omit it and return only the command.
-                                        self._emit("command", transcript.strip())
-                                    else:
-                                        self._emit("command", payload)
+                                else:
+                                    self._emit("command", payload)
                         recognizer.Reset()
                         utterance_frames.clear()
 
