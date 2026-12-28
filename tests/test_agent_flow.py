@@ -55,6 +55,15 @@ class AgentFlowTests(unittest.TestCase):
         runtime = FakeRuntime(responses)
         return SupremaAgent(runtime, self.memory, self.tools, max_actions_per_task=max_actions), runtime
 
+    def test_imaginary_shopping_list_is_normal_conversation(self):
+        agent, runtime = self.make_agent([message("Aqui está uma lista de compras fictícia.")])
+        response = agent.respond("Faça uma lista de compras imaginária.")
+        self.assertEqual(response["kind"], "message")
+        self.assertEqual(runtime.calls, 1)
+        system_prompt = runtime.message_batches[0][0]["content"]
+        self.assertIn("listas imaginárias", system_prompt)
+        self.assertIn("Não liste pastas nem leia arquivos", system_prompt)
+
     def test_storage_question_routes_directly_to_approved_read_only_tool(self):
         agent, runtime = self.make_agent([message("A análise terminou.")])
         pending = agent.respond(
