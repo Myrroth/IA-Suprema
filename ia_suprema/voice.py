@@ -20,7 +20,7 @@ TTS_MODEL_PATH = Path.home() / ".local/share/ia-suprema/voice/tiny-voca-ptbr.onn
 ASR_MODEL_PATH = Path.home() / ".local/share/ia-suprema/voice/ggml-base.bin"
 SAMPLE_RATE = 16000
 TTS_SAMPLE_RATE = 24000
-WAKE_PHRASES = ("ei luma", "hey luma", "luma", "ei luna", "hey luna", "luna", "ei lu ma", "hey lu ma", "lu ma", "ei suprema", "hey suprema", "suprema")
+WAKE_PHRASES = ("ei luma", "hey luma", "luma", "ei luna", "hey luna", "luna", "ei lu ma", "hey lu ma", "lu ma")
 CONFIRM_PHRASES = {"confirmar acao", "confirmar e executar", "confirmo a acao"}
 CANCEL_PHRASES = {"cancelar acao", "cancela acao", "cancelar", "cancela"}
 MAX_UTTERANCE_FRAMES = 600  # 60 seconds at 100 ms per frame.
@@ -33,9 +33,10 @@ VOSK_ENDPOINT_MAX = 25.0
 # Prefer terms that the microphone benchmark showed Whisper confusing.
 WHISPER_PROMPT = (
     "CachyOS, Cachy OS, Cachy Linux, Arch Linux, Linux, KDE Plasma, Wayland, "
-    "Acer Aspire, Godot, ComfyUI, Ollama, Qwen, Python, Luma, Luna, IA Suprema, "
+    "Acer Aspire, Godot, ComfyUI, Ollama, Qwen, Python, Luma, "
     "Brave, Brave Browser, navegador Brave, SSD, armazenamento, ocupando, "
-    "compras, Documentos, pare de falar, sem fazer, mostre, português brasileiro."
+    "compras, Documentos, horas, que horas são, que hora é agora, horário atual, relógio, "
+    "pare de falar, sem fazer, mostre, português brasileiro."
 )
 LIVE_WHISPER_PROFILE = "quality"
 WHISPER_PROFILES = {
@@ -96,23 +97,25 @@ def normalize_known_software_terms(text: str) -> str:
     return text
 
 
-def strip_asr_wake_prefix(text: str) -> str:
-    """Remove the wake name when Whisper writes 'Suprema' as 'sua prima'.
+def normalize_common_asr_mishearing(text: str) -> str:
+    """Correct high-confidence time-question errors without rewriting prayer references."""
+    if re.search(r"\\bque\\s+ora[cç][aã]o\\s+s[aã]o\\b", text, flags=re.IGNORECASE):
+        return re.sub(r"\\bora[cç][aã]o\\b", "horas", text, count=1, flags=re.IGNORECASE)
+    if re.search(r"\\bque\\s+ora[cç][aã]o\\s+(?:é|e)\\s+agora\\b", text, flags=re.IGNORECASE):
+        return re.sub(r"\\bora[cç][aã]o\\b", "hora", text, count=1, flags=re.IGNORECASE)
+    return text
 
-    Call this only after Vosk has independently detected the wake phrase;
-    ordinary spoken commands containing those words must remain unchanged.
+
+def strip_asr_wake_prefix(text: str) -> str:
+    """Remove only Luma's phonetic wake prefix from Whisper's transcript.
+
+    Call this only after Vosk has independently detected the Luma wake phrase.
     """
     raw = text.strip()
     normalized = normalize_phrase(raw)
     prefixes = (
-        "ei luma", "hey luma", "luma", "ei luna", "hey luna", "luna", "ei lu ma", "hey lu ma", "lu ma",
-        "ei suprema", "hey suprema", "suprema",
-        "ei sua prima", "hey sua prima", "sua prima",
-        "ei supe uma", "hey supe uma", "supe uma",
-        "ei super uma", "hey super uma", "super uma",
-        "tu prena", "ei tu prena", "hey tu prena",
-        "su pre ma", "ei su pre ma", "hey su pre ma",
-        "suprena", "ei suprena", "hey suprena",
+        "ei luma", "hey luma", "luma", "ei luna", "hey luna", "luna",
+        "ei lu ma", "hey lu ma", "lu ma",
     )
     for prefix in prefixes:
         if normalized == prefix:
@@ -120,18 +123,16 @@ def strip_asr_wake_prefix(text: str) -> str:
         if normalized.startswith(prefix + " "):
             words = raw.split()
             remainder = " ".join(words[len(prefix.split()):])
-            return remainder.lstrip(" \t,.;:!?-—–")
+            return remainder.lstrip(" \\t,.;:!?-—–")
     return raw
 
 
 def is_wake_trigger(text: str) -> bool:
-    """Detect the activation phrase in partial Vosk results."""
+    """Detect Luma's activation phrase in partial Vosk results."""
     phrase = normalize_phrase(text)
     variants = (
-        "ei luma", "hey luma", "luma", "ei luna", "hey luna", "luna", "ei lu ma", "hey lu ma", "lu ma",
-        "ei suprema", "hey suprema", "suprema",
-        "ei sua prima", "hey sua prima", "sua prima",
-        "supe uma", "super uma", "tu prena", "su pre ma", "suprena",
+        "ei luma", "hey luma", "luma", "ei luna", "hey luna", "luna",
+        "ei lu ma", "hey lu ma", "lu ma",
     )
     return any(phrase == item or phrase.startswith(item + " ") for item in variants)
 
@@ -641,7 +642,7 @@ class VoiceController:
                                     continue
                                 if not waiting:
                                     # Keep the recognizer and audio buffer running:
-                                    # if the user said "Suprema, ..." in one breath,
+                                    # if the user said "Luma, ..." in one breath,
                                     # Whisper can transcribe the full phrase at the
                                     # normal endpoint and strip the wake prefix.
                                     waiting = True
@@ -665,10 +666,10 @@ class VoiceController:
                                 waiting, waiting_until = self._handle_phrase(phrase, waiting=waiting)
                         elif waiting:
                             # Vosk has already detected the wake phrase. Whisper's
-                            # output may include a phonetic mishearing of "Suprema";
+                            # output may include a phonetic mishearing of "Luma";
                             # remove that prefix before the request reaches the agent.
                             transcript = self._transcribe_with_whisper(utterance_frames) or phrase
-                            cleaned = normalize_known_software_terms(strip_asr_wake_prefix(transcript))
+                            cleaned = normalize_common_asr_mishearing(normalize_known_software_terms(strip_asr_wake_prefix(transcript)))
                             if cleaned:
                                 self._emit("command", cleaned)
                                 waiting, waiting_until = False, 0.0
@@ -685,14 +686,14 @@ class VoiceController:
                                 waiting, waiting_until = True, time.monotonic() + 30
                             elif action == "command":
                                 transcript = self._transcribe_with_whisper(utterance_frames) or phrase
-                                cleaned = normalize_known_software_terms(strip_asr_wake_prefix(transcript))
+                                cleaned = normalize_common_asr_mishearing(normalize_known_software_terms(strip_asr_wake_prefix(transcript)))
                                 if cleaned:
                                     self._emit("command", cleaned)
                                 else:
                                     self._emit("wake")
                                     waiting, waiting_until = True, time.monotonic() + 30
                             elif is_wake_trigger(phrase):
-                                # Vosk may write "sua prima" instead of "Suprema".
+                                # Vosk may write "luna" instead of "Luma".
                                 # Preserve the command if it followed the wake name.
                                 cleaned = strip_asr_wake_prefix(phrase)
                                 if cleaned:
