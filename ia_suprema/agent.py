@@ -378,6 +378,24 @@ LIMPEZA
 
 Pronto: uma lista simples, sem precisar definir preços."""
 
+    @staticmethod
+    def _is_time_question(text: str) -> bool:
+        normalized = unicodedata.normalize("NFKD", text.casefold())
+        normalized = "".join(
+            char for char in normalized if not unicodedata.combining(char)
+        )
+        normalized = " ".join(normalized.split())
+        patterns = (
+            "que horas sao", "que hora sao", "que hora e agora",
+            "que horas e agora", "qual e a hora", "qual a hora",
+            "qual e o horario", "qual o horario", "que horario e",
+            "me diz que horas", "me diga que horas",
+            "me diz a hora", "me diga a hora", "me fala as horas",
+            "me fale as horas", "horas agora",
+            "que oracao sao", "que oracao e agora",
+        )
+        return any(pattern in normalized for pattern in patterns)
+
     def respond(
         self,
         user_text: str,
@@ -399,6 +417,10 @@ Pronto: uma lista simples, sem precisar definir preços."""
         if image_name:
             stored_text += f"\\n[Imagem anexada: {image_name}]"
         self.memory.add("user", stored_text)
+        if not image_data_url and self._is_time_question(text):
+            answer = self.tools.execute("get_local_time", {})
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
         if not image_data_url and self._is_basic_shopping_list_request(text):
             answer = self._basic_shopping_list_response()
             self.memory.add("assistant", answer)
