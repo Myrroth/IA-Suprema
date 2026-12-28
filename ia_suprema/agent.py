@@ -208,9 +208,17 @@ class SupremaAgent:
             "identific", "process", "quanto", "total", "gast", "mostr",
             "list", "recurso",
         )
+        strong_memory_terms = (
+            "memoria ram", "uso de ram", "memoria fisica",
+            "memoria disponivel", "memoria livre", "memoria do computador",
+            "memoria do pc", "memoria ocupada", "uso de memoria",
+        )
         return (
-            any(term in normalized for term in memory_terms)
-            and any(term in normalized for term in action_terms)
+            any(term in normalized for term in strong_memory_terms)
+            or (
+                any(term in normalized for term in memory_terms)
+                and any(term in normalized for term in action_terms)
+            )
         )
 
     def _request_memory_analysis(self) -> dict[str, Any]:
