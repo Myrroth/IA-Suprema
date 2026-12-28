@@ -324,21 +324,35 @@ class SupremaAgent:
 
     @staticmethod
     def _basic_shopping_list_response() -> str:
-        return (
-            "Claro! Aqui vai uma lista básica de compras, só como exemplo:\\n\\n"
-            "**Alimentos**\\n"
-            "- Arroz\\n- Feijão\\n- Macarrão\\n- Óleo e sal\\n"
-            "- Café e açúcar\\n- Leite\\n- Pão e manteiga\\n"
-            "- Ovos\\n- Frango ou carne\\n- Batata, cenoura e tomate\\n"
-            "- Alface e cebola\\n- Banana e maçã\\n\\n"
-            "**Higiene**\\n"
-            "- Papel higiênico\\n- Sabonete\\n- Pasta e escova de dentes\\n"
-            "- Shampoo\\n\\n"
-            "**Limpeza**\\n"
-            "- Detergente\\n- Esponja\\n- Sabão para roupas\\n"
-            "- Desinfetante\\n\\n"
-            "Pronto: uma lista simples, sem precisar definir preços."
-        )
+        return """Claro! Aqui vai uma lista básica de compras, só como exemplo:
+
+ALIMENTOS
+- Arroz
+- Feijão
+- Macarrão
+- Óleo e sal
+- Café e açúcar
+- Leite
+- Pão e manteiga
+- Ovos
+- Frango ou carne
+- Batata, cenoura e tomate
+- Alface e cebola
+- Banana e maçã
+
+HIGIENE
+- Papel higiênico
+- Sabonete
+- Pasta e escova de dentes
+- Shampoo
+
+LIMPEZA
+- Detergente
+- Esponja
+- Sabão para roupas
+- Desinfetante
+
+Pronto: uma lista simples, sem precisar definir preços."""
 
     def respond(self, user_text: str) -> dict[str, Any]:
         text = user_text.strip()
