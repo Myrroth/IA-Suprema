@@ -79,6 +79,17 @@ class LocalModelRuntime:
         try:
             with urllib.request.urlopen(request, timeout=180) as response:
                 data: dict[str, Any] = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            try:
+                detail = exc.read().decode("utf-8", errors="replace").strip()
+            except OSError:
+                detail = ""
+            if len(detail) > 2400:
+                detail = detail[:2400] + "…"
+            suffix = f": {detail}" if detail else ""
+            raise RuntimeError(
+                f"llama-server rejeitou a requisição (HTTP {exc.code}){suffix}"
+            ) from exc
         except (OSError, ValueError, urllib.error.URLError) as exc:
             raise RuntimeError(f"Falha ao conversar com o modelo local: {exc}") from exc
         try:
