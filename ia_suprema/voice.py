@@ -21,6 +21,48 @@ CONFIRM_PHRASES = {"confirmar acao", "confirmar e executar", "confirmo a acao"}
 CANCEL_PHRASES = {"cancelar acao", "cancela acao", "cancelar", "cancela"}
 MAX_UTTERANCE_FRAMES = 240  # 60 seconds at 250 ms per frame.
 
+# Whisper decoding profiles. "quality" favors fewer omissions on short commands;
+# the benchmark script also runs "fast" so the trade-off is measurable locally.
+WHISPER_PROMPT = (
+    "CachyOS, Cachy OS, Cachy Linux, Arch Linux, Linux, KDE Plasma, Wayland, "
+    "Acer Aspire, Godot, ComfyUI, Ollama, Qwen, Python, IA Suprema, português brasileiro."
+)
+WHISPER_PROFILES = {
+    "fast": {"best_of": 1, "beam_size": 1, "threads": 4, "no_fallback": True},
+    "quality": {"best_of": 5, "beam_size": 5, "threads": 4, "no_fallback": False},
+}
+TTS_VOICE = "F"
+TTS_SPEED = 0.95
+TTS_SEMITONES = 0.0
+TTS_PITCH_RANGE = 1.0
+
+
+def build_whisper_command(
+    executable: str | Path,
+    model_path: str | Path,
+    audio_path: str | Path,
+    *,
+    profile: str = "quality",
+) -> list[str]:
+    """Build a reproducible whisper.cpp CLI command for a named decode profile."""
+    if profile not in WHISPER_PROFILES:
+        raise ValueError(f"Unknown Whisper profile: {profile}")
+    settings = WHISPER_PROFILES[profile]
+    args = [
+        str(executable), "-m", str(model_path), "-f", str(audio_path),
+        "-l", "pt", "--prompt", WHISPER_PROMPT, "--carry-initial-prompt",
+        "-np", "-nt", "-ng", "-sns",
+        "-t", str(settings["threads"]),
+        "-bo", str(settings["best_of"]),
+        "-bs", str(settings["beam_size"]),
+        "-ml", "256",
+    ]
+    if settings["no_fallback"]:
+        args.append("-nf")
+    return args
+
+
+
 
 def normalize_phrase(text: str) -> str:
     value = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", text).casefold().strip())
@@ -227,7 +269,8 @@ class VoiceController:
                 voice = self._tts_voice
 
             waveform, _ = voice.speak(
-                message, voice="F", speed=1.0, semitones=0.0, pitch_range=0.96
+                message, voice=TTS_VOICE, speed=TTS_SPEED,
+                semitones=TTS_SEMITONES, pitch_range=TTS_PITCH_RANGE,
             )
             if stop_event.is_set() or self._stop.is_set():
                 return
@@ -348,16 +391,9 @@ class VoiceController:
                 audio_file.setframerate(SAMPLE_RATE)
                 audio_file.writeframes(b"".join(frames))
 
-            args = [
-                executable, "-m", str(ASR_MODEL_PATH), "-f", str(temp_path),
-                "-l", "pt",
-                "--prompt",
-                "CachyOS, Cachy OS, Cachy Linux, Arch Linux, Linux, KDE Plasma, Wayland, "
-                "Acer Aspire, Godot, ComfyUI, Ollama, Qwen, Suprema, português brasileiro.",
-                "--carry-initial-prompt",
-                "-np", "-nt", "-ng", "-sns", "-nf",
-                "-t", "4", "-bo", "1", "-bs", "1", "-ml", "256",
-            ]
+            args = build_whisper_command(
+                executable, ASR_MODEL_PATH, temp_path, profile="quality"
+            )
             process = subprocess.Popen(
                 args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL, close_fds=True,
