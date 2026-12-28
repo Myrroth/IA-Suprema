@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import unicodedata
 from typing import Any
 
 from .memory import ConversationMemory
@@ -165,6 +166,81 @@ class SupremaAgent:
         self.memory.add("assistant", answer)
         return {"kind": "message", "text": answer}
 
+    @staticmethod
+    def _is_storage_analysis_request(text: str) -> bool:
+        """Detect clear requests to inspect disk usage before asking a small model."""
+        normalized = unicodedata.normalize("NFKD", text.casefold())
+        normalized = "".join(
+            char for char in normalized if not unicodedata.combining(char)
+        )
+        storage_terms = (
+            "armazenamento", "espaco em disco", "espaco livre",
+            "espaco ocupado", "uso do disco", "uso de disco",
+            "arquivos grandes", "hd", "ssd",
+        )
+        action_terms = (
+            "ocup", "consum", "anal", "verific", "identific",
+            "mostr", "descobr", "gerenci", "maior", "quanto",
+            "listar", "procur",
+        )
+        return (
+            any(term in normalized for term in storage_terms)
+            and any(term in normalized for term in action_terms)
+        )
+
+    def _request_storage_analysis(self, user_text: str) -> dict[str, Any]:
+        roots = self.tools.settings.approved_roots
+        if not roots:
+            answer = (
+                "Para analisar o armazenamento, primeiro autorize uma pasta "
+                "pelo botão 'Autorizar pasta'. A análise será somente leitura."
+            )
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
+
+        mentioned = [root for root in roots if root.casefold() in user_text.casefold()]
+        if mentioned:
+            selected_root = max(mentioned, key=len)
+        elif len(roots) == 1:
+            selected_root = roots[0]
+        else:
+            answer = (
+                "Você autorizou mais de uma pasta. Informe qual delas devo analisar "
+                "ou mencione o caminho completo."
+            )
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
+
+        action = {
+            "kind": "action",
+            "text": "",
+            "tool": "analyze_storage",
+            "arguments": {"path": selected_root},
+            "reason": (
+                f"Analisar o espaço ocupado em {selected_root}. "
+                "A operação é somente leitura e não apaga nem modifica arquivos."
+            ),
+        }
+        try:
+            self.tools.validate(action["tool"], action["arguments"])
+        except SafetyError as exc:
+            answer = f"Não posso analisar essa pasta: {exc}"
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
+
+        if self._action_count >= self.max_actions_per_task:
+            answer = "A tarefa atingiu o limite de ações. Peça para continuar."
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
+
+        self._action_count += 1
+        self._pending_action = action
+        self.memory.add(
+            "assistant",
+            f"Ação solicitada: análise de armazenamento somente leitura em {selected_root}",
+        )
+        return action
+
     def respond(self, user_text: str) -> dict[str, Any]:
         text = user_text.strip()
         if not text:
@@ -175,6 +251,8 @@ class SupremaAgent:
             return {"kind": "message", "text": "Há uma ação aguardando sua autorização. Autorize ou recuse antes de continuar."}
         self._action_count = 0
         self.memory.add("user", text)
+        if self._is_storage_analysis_request(text):
+            return self._request_storage_analysis(text)
         return self._ask_model()
 
     def execute_approved(self, action: dict[str, Any]) -> dict[str, Any]:
