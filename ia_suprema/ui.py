@@ -16,8 +16,8 @@ from .runtime import LocalModelRuntime
 from .tools import ToolExecutor
 from .voice import VoiceController, VOICE_MODEL_DIR, normalize_phrase
 
-BG, PANEL, ALT = "#10151F", "#171F2D", "#202B3B"
-FG, MUTED, ACCENT, PURPLE, RED = "#E8EEF7", "#96A4B8", "#65DCCB", "#A99BFF", "#F28B82"
+BG, PANEL, ALT = "#030503", "#090E09", "#111A11"
+FG, MUTED, ACCENT, PURPLE, RED = "#E7FFE7", "#8CA58F", "#39FF14", "#A6FF00", "#FF4F6D"
 
 
 class SupremaApp:
@@ -27,6 +27,10 @@ class SupremaApp:
         root.geometry("980x720")
         root.minsize(740, 560)
         root.configure(bg=BG)
+        root.option_add("*Button.activeBackground", ACCENT)
+        root.option_add("*Button.activeForeground", BG)
+        root.option_add("*Entry.selectBackground", ACCENT)
+        root.option_add("*Listbox.selectBackground", ACCENT)
 
         self.settings = Settings.load()
         self.runtime = LocalModelRuntime(self.settings)
@@ -69,12 +73,12 @@ class SupremaApp:
         brand.pack(side="left", fill="x", expand=True)
         tk.Label(brand, text="IA SUPREMA", bg=BG, fg=ACCENT, font=("Noto Sans", 18, "bold")).pack(anchor="w")
         tk.Label(brand, text="Assistente local • privada • sob seu controle", bg=BG, fg=MUTED, font=("Noto Sans", 9)).pack(anchor="w")
-        self.status = tk.Label(header, text="INICIANDO", bg=ALT, fg=PURPLE, padx=12, pady=7, font=("Noto Sans", 9, "bold"))
+        self.status = tk.Label(header, text="INICIANDO", bg=ALT, fg=ACCENT, padx=12, pady=7, font=("Noto Sans", 9, "bold"), highlightthickness=1, highlightbackground=ACCENT)
         self.status.pack(side="right")
         self.memory_label = tk.Label(header, text="RAM -- / 4 GiB", bg=BG, fg=MUTED, padx=8, font=("Noto Sans", 9))
         self.memory_label.pack(side="right", padx=(0, 10))
 
-        toolbar = tk.Frame(self.root, bg=PANEL, padx=14, pady=9)
+        toolbar = tk.Frame(self.root, bg=PANEL, padx=14, pady=9, highlightthickness=1, highlightbackground="#214A21")
         toolbar.pack(fill="x", padx=18)
         tk.Button(toolbar, text="＋ Autorizar pasta", command=self.add_workspace, bg=ALT, fg=FG, relief="flat", padx=12, pady=7).pack(side="left")
         tk.Button(toolbar, text="Gerenciar acessos", command=self.manage_workspaces, bg=ALT, fg=FG, relief="flat", padx=10, pady=7).pack(side="left", padx=(8, 0))
@@ -97,7 +101,8 @@ class SupremaApp:
         body.pack(fill="both", expand=True)
         self.chat = scrolledtext.ScrolledText(
             body, wrap="word", state="disabled", bg=PANEL, fg=FG,
-            insertbackground=FG, relief="flat", borderwidth=0,
+            insertbackground=ACCENT, relief="flat", borderwidth=0,
+            highlightthickness=1, highlightbackground="#214A21",
             padx=18, pady=16, font=("Noto Sans", 10),
         )
         self.chat.pack(fill="both", expand=True)
@@ -108,6 +113,7 @@ class SupremaApp:
         self.approve = tk.Button(
             self.action_bar, text="Autorizar e executar", command=self.approve_action,
             bg=ACCENT, fg=BG, relief="flat", padx=14, pady=8,
+            activebackground="#A6FF00", activeforeground=BG,
             font=("Noto Sans", 9, "bold"),
         )
         self.reject = tk.Button(
@@ -115,14 +121,15 @@ class SupremaApp:
             bg=ALT, fg=FG, relief="flat", padx=14, pady=8,
         )
 
-        composer = tk.Frame(self.root, bg=PANEL, padx=12, pady=12)
+        composer = tk.Frame(self.root, bg=PANEL, padx=12, pady=12, highlightthickness=1, highlightbackground="#214A21")
         composer.pack(fill="x", padx=18, pady=(5, 16))
-        self.entry = tk.Entry(composer, bg=ALT, fg=FG, insertbackground=FG, relief="flat", font=("Noto Sans", 11))
+        self.entry = tk.Entry(composer, bg=ALT, fg=FG, insertbackground=ACCENT, relief="flat", highlightthickness=1, highlightbackground="#214A21", highlightcolor=ACCENT, font=("Noto Sans", 11))
         self.entry.pack(side="left", fill="x", expand=True, ipady=10, padx=(0, 10))
         self.entry.bind("<Return>", lambda _event: self.send())
         self.send_button = tk.Button(
             composer, text="Enviar  ➤", command=self.send, bg=ACCENT,
-            fg=BG, relief="flat", padx=18, pady=9, font=("Noto Sans", 9, "bold"),
+            fg=BG, activebackground="#A6FF00", activeforeground=BG,
+            relief="flat", padx=18, pady=9, font=("Noto Sans", 9, "bold"),
         )
         self.send_button.pack(side="right")
 
