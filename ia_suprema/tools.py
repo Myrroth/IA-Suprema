@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import heapq
 import os
 import re
 import shutil
@@ -40,6 +41,7 @@ def _reject_sensitive_memory(key: str, value: str) -> None:
 
 TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "list_directory", "description": "Lista uma pasta aprovada.", "arguments": {"path": "caminho da pasta"}},
+    {"name": "analyze_storage", "description": "Analisa somente leitura o espaço ocupado dentro de uma pasta aprovada; mostra uso do volume, maiores pastas de primeiro nível e maiores arquivos. Não apaga nem altera nada.", "arguments": {"path": "pasta aprovada para analisar"}},
     {"name": "read_file", "description": "Lê texto aprovado até 256 KiB e retorna SHA-256; pode ler intervalo por linha.", "arguments": {"path": "caminho", "start_line": "linha inicial opcional", "end_line": "linha final opcional"}},
     {"name": "create_directory", "description": "Cria uma pasta dentro de uma pasta aprovada.", "arguments": {"path": "caminho da nova pasta"}},
     {"name": "search_text", "description": "Busca texto em arquivos de uma pasta aprovada, ignorando diretórios de dependências.", "arguments": {"path": "pasta", "query": "texto para procurar"}},
@@ -198,6 +200,111 @@ class ToolExecutor:
             )
         except OSError as exc:
             raise SafetyError(f"Não foi possível iniciar o aplicativo em um scope separado: {exc}") from exc
+
+    def _tool_analyze_storage(self, path: str) -> str:
+        """Analyze allocated storage inside one approved directory; never follows symlinks."""
+        folder = self.resolve_path(path, must_exist=True)
+        if not folder.is_dir():
+            raise SafetyError("O caminho para análise de armazenamento não é uma pasta.")
+
+        try:
+            root_device = folder.stat().st_dev
+            volume = shutil.disk_usage(folder)
+        except OSError as exc:
+            raise SafetyError(f"Não foi possível consultar o volume: {exc}") from exc
+
+        deadline = time.monotonic() + 12
+        max_entries = 100_000
+        visited = 0
+        skipped = 0
+        total_allocated = 0
+        first_level_sizes: dict[str, int] = {}
+        largest_files: list[tuple[int, str]] = []
+        seen_inodes: set[tuple[int, int]] = set()
+        pending = [folder]
+        truncated = False
+
+        while pending:
+            if time.monotonic() >= deadline or visited >= max_entries:
+                truncated = True
+                break
+            current = pending.pop()
+            try:
+                with os.scandir(current) as entries:
+                    for entry in entries:
+                        if time.monotonic() >= deadline or visited >= max_entries:
+                            truncated = True
+                            break
+                        visited += 1
+                        try:
+                            info = entry.stat(follow_symlinks=False)
+                        except OSError:
+                            skipped += 1
+                            continue
+
+                        if info.st_dev != root_device:
+                            skipped += 1
+                            continue
+
+                        if stat.S_ISDIR(info.st_mode):
+                            pending.append(Path(entry.path))
+                            continue
+                        if not stat.S_ISREG(info.st_mode):
+                            continue
+
+                        inode = (info.st_dev, info.st_ino)
+                        if inode in seen_inodes:
+                            continue
+                        seen_inodes.add(inode)
+
+                        allocated = getattr(info, "st_blocks", 0) * 512
+                        if allocated <= 0:
+                            allocated = info.st_size
+                        total_allocated += allocated
+
+                        relative = Path(entry.path).relative_to(folder)
+                        group = relative.parts[0] if len(relative.parts) > 1 else "(arquivos diretamente na pasta)"
+                        first_level_sizes[group] = first_level_sizes.get(group, 0) + allocated
+
+                        candidate = (allocated, entry.path)
+                        if len(largest_files) < 12:
+                            heapq.heappush(largest_files, candidate)
+                        elif candidate[0] > largest_files[0][0]:
+                            heapq.heapreplace(largest_files, candidate)
+            except OSError:
+                skipped += 1
+
+        def human_size(amount: int) -> str:
+            value = float(amount)
+            for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+                if value < 1024 or unit == "TiB":
+                    return f"{value:.1f} {unit}"
+                value /= 1024
+            return f"{value:.1f} TiB"
+
+        used_percent = (volume.used / volume.total * 100) if volume.total else 0.0
+        lines = [
+            f"ANÁLISE DE ARMAZENAMENTO (somente leitura): {folder}",
+            f"Volume: {human_size(volume.used)} usados de {human_size(volume.total)} ({used_percent:.1f}%), {human_size(volume.free)} livres.",
+            f"Arquivos examinados: {len(seen_inodes)}; entradas verificadas: {visited}.",
+            f"Espaço alocado encontrado dentro da pasta: {human_size(total_allocated)}.",
+        ]
+        if truncated:
+            lines.append("AVISO: análise parcial; limite de 100.000 entradas ou 12 segundos atingido. Os valores encontrados são mínimos, não o total completo.")
+        else:
+            lines.append("Análise concluída.")
+        if skipped:
+            lines.append(f"Itens ignorados por permissão, erro ou outro volume: {skipped}.")
+        directories = sorted(first_level_sizes.items(), key=lambda item: item[1], reverse=True)[:12]
+        if directories:
+            lines.append("\\nPastas/agrupamentos que mais ocupam espaço:")
+            lines.extend(f"- {name}: {human_size(size)}" for name, size in directories)
+        files = sorted(largest_files, reverse=True)
+        if files:
+            lines.append("\\nMaiores arquivos encontrados:")
+            lines.extend(f"- {human_size(size)} — {file_path}" for size, file_path in files)
+        lines.append("\\nObservação: o cálculo usa blocos alocados reportados pelo sistema, deduplica hard links e não segue links simbólicos nem atravessa para outro volume. Em Btrfs, snapshots e dados compartilhados podem fazer o total do volume diferir da soma desta pasta.")
+        return "\\n".join(lines)[:9000]
 
     def _tool_list_directory(self, path: str) -> str:
         folder = self.resolve_path(path, must_exist=True)
