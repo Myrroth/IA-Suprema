@@ -1,23 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
-
 if [[ ! -f /sys/fs/cgroup/cgroup.controllers ]]; then
   echo "Luma exige cgroup v2 para garantir o limite de 4 GiB." >&2
   exit 1
 fi
-if ! command -v systemd-run >/dev/null 2>&1 || ! systemctl --user show-environment >/dev/null 2>&1; then
-  echo "Não foi possível acessar o systemd do usuário. A IA não será iniciada sem limite de RAM." >&2
+if ! command -v systemctl >/dev/null 2>&1 || ! systemctl --user show-environment >/dev/null 2>&1; then
+  echo "Não foi possível acessar o systemd do usuário nesta sessão KDE." >&2
+  exit 1
+fi
+if ! systemctl --user cat luma.service >/dev/null 2>&1; then
+  echo "Serviço da Luma não encontrado. Execute novamente: bash scripts/install_arch.sh" >&2
   exit 1
 fi
 
-exec systemd-run --user --scope \
-  --property=MemoryAccounting=yes \
-  --property=MemoryHigh=3584M \
-  --property=MemoryMax=4G \
-  --property=MemorySwapMax=0 \
-  --setenv=PYTHONPATH="$ROOT" \
-  --setenv=IA_SUPREMA_MEMORY_LIMIT=4G \
-  python -m ia_suprema
+# The user manager may not yet know the display variables from this KDE session.
+systemctl --user import-environment \
+  DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
+  DBUS_SESSION_BUS_ADDRESS 2>/dev/null || true
+
+if systemctl --user is-active --quiet luma.service; then
+  # Opening the launcher again reveals the full chat without starting a second copy.
+  systemctl --user kill --signal=SIGUSR1 luma.service
+else
+  # Start the resident wake-word listener and hidden Tk event loop on demand.
+  systemctl --user start --no-block luma.service
+fi
