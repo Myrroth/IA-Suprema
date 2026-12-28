@@ -26,9 +26,9 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 ## Instalação futura no CachyOS
 
 1. Clone este repositório e entre na pasta.
-2. Execute `bash scripts/install_arch.sh`.
+2. Execute `bash scripts/install_arch.sh`. Além das dependências, ele tenta baixar e validar automaticamente os três modelos de voz offline.
 3. Baixe o modelo de linguagem com `python scripts/download_model.py`.
-4. Baixe os três modelos de voz: `python scripts/download_voice_model.py`, `python scripts/download_asr_model.py` e `python scripts/download_tts_model.py`.
+4. Se algum download de voz falhar, execute novamente `bash scripts/setup_voice.sh` depois de corrigir a conexão ou dependência indicada.
 5. Execute `python scripts/diagnose.py` para um diagnóstico offline.
 6. Abra IA Suprema pelo menu de aplicativos; ative a voz pelo botão **Ativar voz** ou marque **Ouvir ao iniciar** para ativação automática nas próximas sessões.
 
