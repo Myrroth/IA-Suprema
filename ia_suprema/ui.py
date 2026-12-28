@@ -5,6 +5,7 @@ import json
 import mimetypes
 import queue
 import threading
+import time
 from difflib import unified_diff
 import tkinter as tk
 from pathlib import Path
@@ -599,6 +600,131 @@ class SupremaApp:
         tk.Button(
             footer, text="Fechar", command=dialog.destroy,
             bg=ALT, fg=FG, relief="flat", padx=18, pady=8,
+        ).pack(side="right")
+
+    def manage_microphone(self) -> None:
+        try:
+            import pyaudio
+        except ImportError:
+            messagebox.showerror(
+                "Áudio indisponível",
+                "PyAudio não está instalado. Execute bash scripts/install_arch.sh.",
+                parent=self.root,
+            )
+            return
+
+        audio = pyaudio.PyAudio()
+        choices: list[tuple[int | None, str]] = []
+        try:
+            try:
+                default_info = audio.get_default_input_device_info()
+                default_index = int(default_info["index"])
+                default_name = str(default_info.get("name", "microfone padrão"))
+            except (OSError, ValueError, KeyError):
+                default_index = None
+                default_name = "não definido pelo sistema"
+
+            choices.append((None, f"Padrão do sistema — {default_name}"))
+            for index in range(audio.get_device_count()):
+                try:
+                    info = audio.get_device_info_by_index(index)
+                    channels = int(info.get("maxInputChannels", 0))
+                    if channels <= 0:
+                        continue
+                    name = str(info.get("name", f"Dispositivo {index}"))
+                    rate = int(float(info.get("defaultSampleRate", 16000)))
+                    marker = " • padrão" if index == default_index else ""
+                    choices.append((
+                        index,
+                        f"{index} — {name} ({channels} canais, {rate} Hz){marker}",
+                    ))
+                except (OSError, ValueError, TypeError):
+                    continue
+        finally:
+            audio.terminate()
+
+        if len(choices) == 1:
+            messagebox.showwarning(
+                "Nenhum microfone encontrado",
+                "O sistema não apresentou dispositivos de entrada. "
+                "Conecte o fone ou confira as entradas de áudio do KDE.",
+                parent=self.root,
+            )
+            return
+
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Microfone da IA Suprema")
+        dialog.geometry("650x390")
+        dialog.minsize(500, 300)
+        dialog.configure(bg=BG)
+        dialog.transient(self.root)
+        dialog.grab_set()
+
+        tk.Label(
+            dialog,
+            text="Escolha o microfone que a Suprema deve escutar.",
+            bg=BG, fg=FG, anchor="w", padx=18, pady=12,
+        ).pack(fill="x")
+        tk.Label(
+            dialog,
+            text="Recomendado: selecione o microfone do seu fone de ouvido. "
+                 "A alteração será aplicada imediatamente.",
+            bg=BG, fg=MUTED, anchor="w", justify="left",
+            wraplength=600, padx=18,
+        ).pack(fill="x")
+
+        listing = tk.Listbox(
+            dialog, bg=PANEL, fg=FG, selectbackground=ACCENT,
+            selectforeground=BG, relief="flat", borderwidth=0,
+            font=("Noto Sans", 9), activestyle="none",
+        )
+        listing.pack(fill="both", expand=True, padx=18, pady=12)
+        for _device_index, label in choices:
+            listing.insert("end", label)
+
+        current = self.settings.voice_input_device_index
+        selected = next(
+            (i for i, (index, _label) in enumerate(choices) if index == current),
+            0,
+        )
+        listing.selection_set(selected)
+        listing.activate(selected)
+
+        footer = tk.Frame(dialog, bg=BG, padx=18, pady=12)
+        footer.pack(fill="x")
+
+        def apply_device() -> None:
+            selected_rows = listing.curselection()
+            if not selected_rows:
+                messagebox.showinfo(
+                    "Selecione um microfone",
+                    "Escolha um dispositivo da lista.",
+                    parent=dialog,
+                )
+                return
+            device_index, label = choices[selected_rows[0]]
+            was_active = self.voice.active
+            if was_active:
+                self.voice.stop()
+                self._finish_assistant_stream()
+            self.settings.voice_input_device_index = device_index
+            self.settings.save()
+            self.voice.set_input_device(device_index)
+            if was_active:
+                self.voice.start()
+                self.voice_button.configure(text="Desativar voz", fg=RED)
+            self._append("system", f"Microfone selecionado: {label}.")
+            if was_active:
+                self._status("REINICIANDO MICROFONE", ACCENT)
+            dialog.destroy()
+
+        tk.Button(
+            footer, text="Usar este microfone", command=apply_device,
+            bg=ACCENT, fg=BG, relief="flat", padx=14, pady=8,
+        ).pack(side="left")
+        tk.Button(
+            footer, text="Cancelar", command=dialog.destroy,
+            bg=ALT, fg=FG, relief="flat", padx=14, pady=8,
         ).pack(side="right")
 
     def choose_image(self) -> None:
