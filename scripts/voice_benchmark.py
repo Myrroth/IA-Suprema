@@ -115,7 +115,7 @@ def record_audio(path: Path, seconds: float, instruction: str, stream) -> None:
         frames.append(stream.read(FRAMES_PER_BUFFER, exception_on_overflow=False))
     with wave.open(str(path), "wb") as output:
         output.setnchannels(1)
-        output.setsampwidth(pyaudio.PyAudio().get_sample_size(pyaudio.paInt16))
+        output.setsampwidth(2)  # signed 16-bit PCM
         output.setframerate(SAMPLE_RATE)
         output.writeframes(b"".join(frames))
     print(f"Gravação salva: {path.name}")
