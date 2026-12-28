@@ -8,7 +8,8 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 
 ## Fundação incluída
 
-- Interface desktop Python/Tkinter, com renderização de Markdown (negrito, itálico, títulos, listas e código) e efeito de digitação sincronizado à fala.
+- Interface desktop Python/Tkinter, com renderização de Markdown, escrita animada com cursor e efeito de digitação sincronizado à fala.
+- Seleção persistente do microfone, detecção parcial da palavra de ativação durante a escuta normal e encerramento de fala tolerante a pausas.
 - Inferência local por llama.cpp, somente em 127.0.0.1.
 - Modelo inicial Qwen3.5 2B Q4_K_M (arquivo de 1,31 GB), validado por SHA-256.
 - Contexto de 16.384 tokens por padrão (ajustável até 32.768), seis threads, uma requisição paralela, lote 256 e micro-lote 64.
