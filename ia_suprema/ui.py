@@ -1732,11 +1732,11 @@ def _notify_systemd_ready() -> None:
     if not address:
         return
     if address.startswith("@"):
-        address = "\\0" + address[1:]
+        address = "\0" + address[1:]
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notifier:
             notifier.connect(address)
-            notifier.sendall(b"READY=1\\nSTATUS=Luma aguardando a palavra de ativacao")
+            notifier.sendall(b"READY=1\nSTATUS=Luma aguardando a palavra de ativacao")
     except OSError:
         # Running manually outside systemd is supported too.
         pass
