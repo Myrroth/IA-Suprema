@@ -16,6 +16,37 @@ class ConversationMemoryTests(unittest.TestCase):
                 [{"role": "user", "content": "oi"}, {"role": "assistant", "content": "olá"}],
             )
 
+    def test_new_app_session_does_not_reuse_old_conversation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            database = Path(temporary) / "memory.sqlite3"
+            first = ConversationMemory(database)
+            first.add("user", "conversa antiga")
+            second = ConversationMemory(database)
+            self.assertEqual(second.recent(), [])
+            second.add("user", "conversa nova")
+            self.assertEqual(
+                second.recent(),
+                [{"role": "user", "content": "conversa nova"}],
+            )
+            self.assertEqual(
+                first.recent(),
+                [{"role": "user", "content": "conversa antiga"}],
+            )
+
+    def test_clear_only_removes_the_current_session(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            database = Path(temporary) / "memory.sqlite3"
+            first = ConversationMemory(database)
+            first.add("user", "histórico anterior")
+            second = ConversationMemory(database)
+            second.add("user", "histórico atual")
+            second.clear()
+            self.assertEqual(second.recent(), [])
+            self.assertEqual(
+                first.recent(),
+                [{"role": "user", "content": "histórico anterior"}],
+            )
+
     def test_clear_removes_history(self):
         with tempfile.TemporaryDirectory() as temporary:
             memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
