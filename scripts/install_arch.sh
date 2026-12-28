@@ -17,13 +17,41 @@ cat > "$HOME/.local/share/applications/ia-suprema.desktop" <<DESKTOP
 Type=Application
 Name=Luma
 GenericName=Assistente local
-Comment=Assistente de IA local com limite de 4 GiB de RAM
+Comment=Assistente de IA local em segundo plano
 Exec=$HOME/.local/bin/ia-suprema
 Icon=ia-suprema
 Terminal=false
 Categories=Utility;Development;
-StartupNotify=true
+StartupNotify=false
 DESKTOP
+
+# The user service remains stopped until the app is launched from KDE.
+# The desktop entry starts it on demand; it is not enabled for login.
+mkdir -p "$HOME/.config/systemd/user"
+cat > "$HOME/.config/systemd/user/luma.service" <<UNIT
+[Unit]
+Description=Luma local voice assistant
+After=graphical-session.target
+
+[Service]
+Type=simple
+WorkingDirectory=$ROOT
+Environment=PYTHONPATH=$ROOT
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python -m ia_suprema
+MemoryAccounting=yes
+MemoryHigh=3584M
+MemoryMax=4G
+MemorySwapMax=0
+Restart=no
+KillMode=mixed
+TimeoutStopSec=10
+
+[Install]
+WantedBy=default.target
+UNIT
+systemctl --user daemon-reload
+
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$HOME/.local/share/applications" || true
 fi
@@ -38,4 +66,4 @@ fi
 echo
 echo "Instalação concluída. Baixe o modelo de linguagem com:"
 echo "  python '$ROOT/scripts/download_model.py'"
-echo "Depois abra Luma pelo menu de aplicativos."
+echo "Abra Luma pelo menu de aplicativos. O serviço inicia sob demanda e não é ativado no login."
