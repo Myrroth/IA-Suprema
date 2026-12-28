@@ -631,7 +631,10 @@ class VoiceController:
                             heard_action, _ = parse_voice_utterance(
                                 phrase, confirmation_pending=self._confirmation_pending
                             )
-                            if heard_action in {"wake", "command", "confirm", "cancel"}:
+                            if (
+                                heard_action in {"wake", "command", "confirm", "cancel"}
+                                or is_wake_trigger(phrase)
+                            ):
                                 self.stop_speaking()
                                 self._emit("interrupted")
 
@@ -655,21 +658,24 @@ class VoiceController:
                                 waiting, waiting_until = True, time.monotonic() + 10
                         elif phrase:
                             action, payload = parse_voice_utterance(phrase)
-                            if action == "wake" or is_wake_trigger(phrase):
+                            if action == "wake":
                                 self._emit("wake")
                                 waiting, waiting_until = True, time.monotonic() + 30
                             elif action == "command":
                                 transcript = self._transcribe_with_whisper(utterance_frames) or phrase
                                 cleaned = strip_asr_wake_prefix(transcript)
                                 if cleaned:
-                                    # Vosk already confirmed the activation word.
-                                    # Trust that detection and remove common Whisper
-                                    # spellings such as "sua prima" and "supe uma".
                                     self._emit("command", cleaned)
                                 else:
-                                    # Whisper heard only the wake name. Keep the
-                                    # command window open instead of sending an
-                                    # empty or nonsensical request to the agent.
+                                    self._emit("wake")
+                                    waiting, waiting_until = True, time.monotonic() + 30
+                            elif is_wake_trigger(phrase):
+                                # Vosk may write "sua prima" instead of "Suprema".
+                                # Preserve the command if it followed the wake name.
+                                cleaned = strip_asr_wake_prefix(phrase)
+                                if cleaned:
+                                    self._emit("command", cleaned)
+                                else:
                                     self._emit("wake")
                                     waiting, waiting_until = True, time.monotonic() + 30
                         recognizer.Reset()
