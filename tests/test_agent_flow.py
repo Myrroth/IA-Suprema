@@ -53,6 +53,30 @@ class AgentFlowTests(unittest.TestCase):
         runtime = FakeRuntime(responses)
         return SupremaAgent(runtime, self.memory, self.tools, max_actions_per_task=max_actions), runtime
 
+    def test_storage_question_routes_directly_to_approved_read_only_tool(self):
+        agent, runtime = self.make_agent([message("A análise terminou.")])
+        pending = agent.respond(
+            "Consegue gerenciar o que tá consumindo mais armazenamento?"
+        )
+        self.assertEqual(pending["kind"], "action")
+        self.assertEqual(pending["tool"], "analyze_storage")
+        self.assertEqual(pending["arguments"], {"path": str(self.root)})
+        self.assertIn("somente leitura", pending["reason"])
+        self.assertEqual(runtime.calls, 0)
+        self.assertFalse(agent.tools._pending_action is None)
+
+    def test_storage_question_without_approved_folder_asks_for_permission(self):
+        tools = ToolExecutor(Settings(approved_roots=[]))
+        agent, runtime = self.make_agent([message("Não deveria chamar o modelo.")])
+        agent.tools = tools
+        tools.memory = self.memory
+        response = agent.respond(
+            "Mostre o que está ocupando mais armazenamento."
+        )
+        self.assertEqual(response["kind"], "message")
+        self.assertIn("autorize uma pasta", response["text"].lower())
+        self.assertEqual(runtime.calls, 0)
+
     def test_each_step_requires_separate_approval(self):
         first = self.root / "first"
         second = self.root / "second"
