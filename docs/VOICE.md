@@ -4,14 +4,14 @@
 1. Execute `bash scripts/install_arch.sh`. O instalador prepara as dependências e tenta instalar os três modelos de voz automaticamente.
 2. Caso algum download falhe, corrija a conexão ou a dependência indicada e execute `bash scripts/setup_voice.sh`. O script pode ser repetido: modelos já válidos são preservados.
 3. Execute `python scripts/diagnose.py` e confirme que Vosk, Whisper base e voz neural aparecem como instalados.
-4. Abra IA Suprema e clique em **Ativar voz**, ou marque **Ouvir ao iniciar**.
+4. Abra IA Suprema. A opção **Ouvir ao iniciar** vem ativada por padrão nas instalações novas; ela mantém o microfone ativo sem precisar clicar toda vez. Você pode desligá-la no painel.
 5. Diga "Suprema" e faça seu pedido. Também pode falar a frase completa, por exemplo: "Suprema, abre meu jogo".
 6. Quando existir ação pendente, diga exatamente "confirmar ação" ou "cancelar ação".
 
 Para instalar ou reparar somente o modelo que habilita a detecção da palavra de ativação, execute `python scripts/download_voice_model.py`. Os três downloads individuais ficam em `scripts/`.
 
 ## Reconhecimento de fala
-Vosk small pt-BR permanece ativo para detectar a palavra de ativação e confirmações. Depois da ativação, Whisper base multilíngue transcreve a fala em português e entrega o texto ao agente. O Whisper recebe também um pequeno vocabulário de contexto com nomes do ambiente, como CachyOS, KDE Plasma, Wayland, Acer, Godot e Suprema.
+Vosk small pt-BR permanece ativo para detectar a palavra de ativação e confirmações. Durante a fala da própria Suprema, o reconhecimento parcial também procura a palavra “Suprema” e interrompe a reprodução assim que ela é detectada, sem desligar o microfone. Depois da ativação, Whisper base multilíngue transcreve a fala em português e entrega o texto ao agente. O Whisper recebe também um pequeno vocabulário de contexto com nomes do ambiente, como CachyOS, KDE Plasma, Wayland, Acer, Godot e Suprema.
 
 A Suprema remove da transcrição variantes comuns em que o Whisper pode escrever o nome de ativação incorretamente, por exemplo "sua prima", "supe uma" ou "tu prena". Essa limpeza só ocorre depois que o Vosk já detectou a palavra de ativação; não altera comandos digitados nem falas normais. Se a transcrição contiver somente o nome de ativação, ela não será enviada como pedido vazio: o período para falar o comando permanece aberto.
 
@@ -23,6 +23,6 @@ A voz neural tiny-voca pt-BR oferece uma voz feminina e uma masculina em um mode
 O modelo neural é leve, mas a naturalidade ainda pode ficar abaixo de vozes neurais maiores. Ele usa eSpeak NG como frontend fonético. Versões de eSpeak diferentes da versão de treinamento podem alterar a pronúncia de alguns nomes e palavras estrangeiras. Nenhuma síntese garante pronúncia perfeita para todo nome próprio, sigla ou idioma.
 
 ## Privacidade e limites de memória
-O microfone fica desligado por padrão. O modo mãos-livres só começa após clicar em Ativar voz ou optar explicitamente por Ouvir ao iniciar; a preferência fica salva localmente. O áudio é processado no computador, e o arquivo temporário de reconhecimento existe apenas em memória compartilhada. Os modelos são baixados separadamente da instalação do Qwen para evitar downloads grandes inesperados durante a inicialização.
+O modo mãos-livres inicia automaticamente por padrão nas instalações novas e a preferência fica salva localmente. O microfone permanece ativo enquanto a voz está ligada, inclusive durante a fala da assistente, para permitir interrupções pela palavra de ativação. Ele só deixa de ouvir quando você desliga a voz pela interface ou por comando de voz. O áudio é processado no computador, e o arquivo temporário de reconhecimento existe apenas em memória compartilhada. Os modelos são baixados separadamente da instalação do Qwen para evitar downloads grandes inesperados durante a inicialização.
 
 Os componentes de voz executam no mesmo cgroup de 4 GiB da interface e do modelo de linguagem. O reconhecimento Whisper é pulado temporariamente quando a memória livre do cgroup cai abaixo de 1 GiB, preservando memória para a conversa.
