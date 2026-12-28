@@ -3,7 +3,7 @@ import unittest
 import zipfile
 from pathlib import Path
 from scripts.download_voice_model import find_model_dir, is_vosk_model, safe_extract
-from ia_suprema.voice import (parse_voice_utterance, normalize_phrase, strip_asr_wake_prefix, is_wake_trigger, configure_vosk_recognizer, VOSK_ENDPOINT_START_MAX, VOSK_ENDPOINT_SILENCE, VOSK_ENDPOINT_MAX)
+from ia_suprema.voice import (parse_voice_utterance, normalize_phrase, strip_asr_wake_prefix, is_wake_trigger, configure_vosk_recognizer, VOSK_ENDPOINT_START_MAX, VOSK_ENDPOINT_SILENCE, VOSK_ENDPOINT_MAX, LIVE_WHISPER_PROFILE, WHISPER_PROMPT)
 
 class VoiceParsingTests(unittest.TestCase):
     def test_wake_word_alone(self):
@@ -73,6 +73,12 @@ class VoiceParsingTests(unittest.TestCase):
         self.assertEqual(args[args.index("-bo") + 1], "1")
         self.assertEqual(args[args.index("-bs") + 1], "1")
         self.assertIn("-nf", args)
+
+    def test_live_whisper_profile_uses_the_better_measured_setting(self):
+        self.assertEqual(LIVE_WHISPER_PROFILE, "fast")
+        self.assertIn("SSD", WHISPER_PROMPT)
+        self.assertIn("ocupando", WHISPER_PROMPT)
+        self.assertIn("compras", WHISPER_PROMPT)
 
     def test_whisper_profile_rejects_unknown_name(self):
         from ia_suprema.voice import build_whisper_command
