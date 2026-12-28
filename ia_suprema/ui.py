@@ -11,7 +11,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext
 
 from .agent import SupremaAgent
-from .config import DEFAULT_DB, Settings
+from .config import DEFAULT_DB, Settings, VISION_PROJECTOR
 from .memory import ConversationMemory
 from .memory_monitor import read_memory_peak_bytes, read_memory_stats
 from .runtime import LocalModelRuntime
@@ -505,6 +505,12 @@ class SupremaApp:
         try:
             image_data_url = None
             if image_path is not None:
+                if not VISION_PROJECTOR.is_file():
+                    raise RuntimeError(
+                        "A visão local ainda não foi instalada. Feche a IA Suprema, "
+                        "abra ~/IA-Suprema no terminal e execute "
+                        "'python scripts/download_vision_model.py'. Depois abra a IA novamente."
+                    )
                 if not image_path.is_file():
                     raise RuntimeError("A imagem selecionada não está mais disponível.")
                 mime_type, _ = mimetypes.guess_type(image_path.name)
