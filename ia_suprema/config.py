@@ -8,6 +8,7 @@ APP_CONFIG_DIR = Path.home() / ".config" / "ia-suprema"
 APP_DATA_DIR = Path.home() / ".local/share/ia-suprema"
 MODEL_DIR = APP_DATA_DIR / "models"
 DEFAULT_MODEL = MODEL_DIR / "Qwen3.5-2B-Q4_K_M.gguf"
+VISION_PROJECTOR = MODEL_DIR / "mmproj-Qwen3.5-2B-f16.gguf"
 DEFAULT_DB = APP_DATA_DIR / "memory.sqlite3"
 
 @dataclass
