@@ -41,8 +41,11 @@ class SupremaApp:
         self.busy = False
         self.voice = VoiceController(VOICE_MODEL_DIR)
         self._build()
-        self._append("system", "Bem-vindo à IA Suprema. Seus dados ficam neste computador.")
-        self._append("system", "Adicione uma pasta aprovada para permitir que eu trabalhe nos seus arquivos.")
+        self._append("system", "Olá! Sou a Suprema. Seus dados permanecem neste computador.")
+        if self.settings.approved_roots:
+            self._append("system", "Acesso autorizado: " + self._roots_summary() + ".")
+        else:
+            self._append("system", "Escolha uma pasta em 'Autorizar pasta' para eu poder trabalhar nos seus arquivos.")
         root.protocol("WM_DELETE_WINDOW", self.close)
         threading.Thread(target=self._boot, daemon=True).start()
         root.after(200, self._poll_voice)
@@ -451,6 +454,49 @@ class SupremaApp:
                 "A análise é somente leitura. Vou listar os diretórios e arquivos "
                 "maiores; nada será apagado ou modificado."
             )
+        elif tool == "edit_text":
+            old_lines = str(arguments.get("find_text", "")).splitlines(keepends=True)
+            new_lines = str(arguments.get("replacement_text", "")).splitlines(keepends=True)
+            diff = "".join(unified_diff(
+                old_lines,
+                new_lines,
+                fromfile="antes",
+                tofile="depois",
+            ))
+            preview = "\\n".join([
+                result.get("reason", "Alteração de arquivo solicitada."),
+                "",
+                "Operação: editar um trecho",
+                f"Arquivo: {arguments.get('path', '(caminho ausente)')}",
+                "",
+                diff.rstrip() or "(sem diferenças)",
+                "",
+                "Um backup será criado antes da alteração.",
+            ])
+        elif tool in {"create_file", "replace_file"}:
+            content_preview = str(arguments.get("content", ""))
+            if len(content_preview) > 4000:
+                content_preview = content_preview[:4000] + "\\n... prévia reduzida."
+            preview = "\\n".join([
+                result.get("reason", "Alteração de arquivo solicitada."),
+                "",
+                f"Operação: { 'criar arquivo' if tool == 'create_file' else 'substituir arquivo' }",
+                f"Arquivo: {arguments.get('path', '(caminho ausente)')}",
+                "",
+                "Conteúdo proposto:",
+                content_preview or "(arquivo vazio)",
+                "",
+                "A operação só será executada após sua autorização."
+                + (" Um backup será criado." if tool == "replace_file" else ""),
+            ])
+        elif tool == "remember_fact":
+            preview = "\\n".join([
+                result.get("reason", "Salvar informação duradoura."),
+                "",
+                "Memória a salvar:",
+                str(arguments.get("key", "")),
+                str(arguments.get("value", "")),
+            ])
         elif tool == "apply_text_changes":
             changes = arguments.get("changes", [])
             preview_lines = [
