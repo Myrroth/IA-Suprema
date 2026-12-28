@@ -22,7 +22,7 @@ if str(ROOT) not in sys.path:
 from ia_suprema.config import DEFAULT_MODEL
 from ia_suprema.memory_monitor import read_memory_peak_bytes, read_memory_stats
 from scripts.download_model import MINIMUM_BYTES, SHA256 as MODEL_SHA256
-from scripts.download_voice_model import MODEL_DIR as VOICE_MODEL_DIR
+from scripts.download_voice_model import MODEL_DIR as VOICE_MODEL_DIR, is_vosk_model
 from ia_suprema.voice import ASR_MODEL_PATH, TTS_MODEL_PATH
 
 
@@ -206,7 +206,7 @@ def build_report() -> dict[str, Any]:
         else "Execute scripts/download_tts_model.py; eSpeak NG continua como alternativa.",
     )
 
-    voice_model = (VOICE_MODEL_DIR / "am").is_dir()
+    voice_model = is_vosk_model(VOICE_MODEL_DIR)
     add(
         "Modelo de voz pt-BR",
         "ok" if voice_model else "warning",
