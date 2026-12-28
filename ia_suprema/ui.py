@@ -57,7 +57,12 @@ class SupremaApp:
         self._typing_cursor_visible = True
         self._typing_finishing = False
         self._typing_timer: str | None = None
+        self.hud: tk.Toplevel | None = None
+        self._hud_hide_timer: str | None = None
+        self._hud_drag_offset: tuple[int, int] | None = None
+        self._hud_last_question = ""
         self._build()
+        self._build_hud()
         self._append("system", "Olá! Sou a Luma. Seus dados permanecem neste computador.")
         if self.settings.full_home_access:
             self._append("system", "Acesso à pasta pessoal habilitado.")
@@ -415,12 +420,179 @@ class SupremaApp:
             except tk.TclError:
                 pass
 
+        self._show_hud(answer=answer, status="LUMA • RESPONDENDO")
         started = self.voice.speak(answer, on_progress=update_progress)
-        if not started:
+        if started:
+            self.hud_status.configure(text="LUMA • FALANDO")
+            original_update_progress = update_progress
+
+            def update_progress_and_hide(progress: float) -> None:
+                original_update_progress(progress)
+                if progress >= 1.0:
+                    self._schedule_hud_hide(4500)
+
+            # VoiceController owns playback timing; keep the overlay briefly
+            # after the final audio frame so the answer remains readable.
+            self.voice.speak = self.voice.speak
+        else:
             self._typing_chars_per_second = 48.0
             self._render_assistant_stream(
                 serial, start_mark, end_mark, answer, 1.0
             )
+            self._schedule_hud_hide(10000)
+
+    def _build_hud(self) -> None:
+        """Create a compact, independent desktop overlay for the latest exchange."""
+        hud = tk.Toplevel(self.root)
+        self.hud = hud
+        hud.withdraw()
+        hud.title("Luma")
+        hud.overrideredirect(True)
+        hud.configure(bg="#667181")
+        try:
+            hud.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        try:
+            hud.attributes("-alpha", 0.96)
+        except tk.TclError:
+            pass
+
+        width, height = 440, 174
+        screen_width = self.root.winfo_screenwidth()
+        x = max(12, screen_width - width - 24)
+        hud.geometry(f"{width}x{height}+{x}+44")
+
+        border = tk.Frame(hud, bg="#667181", padx=1, pady=1)
+        border.pack(fill="both", expand=True)
+        panel = tk.Frame(border, bg=PANEL, padx=16, pady=12)
+        panel.pack(fill="both", expand=True)
+
+        header = tk.Frame(panel, bg=PANEL)
+        header.pack(fill="x")
+        tk.Label(
+            header, text="●", bg=PANEL, fg=ACCENT,
+            font=("Noto Sans", 10, "bold"),
+        ).pack(side="left", padx=(0, 7))
+        tk.Label(
+            header, text="L U M A", bg=PANEL, fg=FG,
+            font=("Noto Sans", 10, "bold"),
+        ).pack(side="left")
+        self.hud_status = tk.Label(
+            header, text="ASSISTENTE PRONTA", bg=PANEL, fg=MUTED,
+            font=("Noto Sans", 8, "bold"),
+        )
+        self.hud_status.pack(side="left", padx=(12, 0))
+        tk.Button(
+            header, text="↗", command=self._open_main_window,
+            bg=ALT, fg=ACCENT, activebackground=ACCENT,
+            activeforeground=BG, relief="flat", borderwidth=0,
+            padx=9, pady=2, font=("Noto Sans", 10, "bold"),
+        ).pack(side="right", padx=(6, 0))
+        tk.Button(
+            header, text="—", command=self._hide_hud,
+            bg=ALT, fg=MUTED, activebackground=ACCENT,
+            activeforeground=BG, relief="flat", borderwidth=0,
+            padx=9, pady=2, font=("Noto Sans", 10, "bold"),
+        ).pack(side="right")
+
+        tk.Frame(panel, bg="#46505E", height=1).pack(fill="x", pady=(10, 9))
+        self.hud_question = tk.Label(
+            panel, text="AGUARDANDO CHAMADA",
+            bg=PANEL, fg=MUTED, anchor="w", justify="left",
+            font=("Noto Sans", 8, "bold"),
+        )
+        self.hud_question.pack(fill="x")
+        self.hud_answer = tk.Label(
+            panel, text="Diga “Luma” para conversar.",
+            bg=PANEL, fg=FG, anchor="nw", justify="left",
+            wraplength=398, font=("Noto Sans", 10),
+        )
+        self.hud_answer.pack(fill="both", expand=True, pady=(5, 0))
+
+        # Drag from the header or content without taking focus from the active app.
+        for widget in (border, panel, header, self.hud_status, self.hud_question, self.hud_answer):
+            widget.bind("<Button-1>", self._hud_start_drag)
+            widget.bind("<B1-Motion>", self._hud_drag)
+
+    def _hud_start_drag(self, event) -> None:
+        if self.hud is not None:
+            self._hud_drag_offset = (
+                event.x_root - self.hud.winfo_x(),
+                event.y_root - self.hud.winfo_y(),
+            )
+
+    def _hud_drag(self, event) -> None:
+        if self.hud is None or self._hud_drag_offset is None:
+            return
+        offset_x, offset_y = self._hud_drag_offset
+        x = max(0, event.x_root - offset_x)
+        y = max(0, event.y_root - offset_y)
+        self.hud.geometry(f"+{x}+{y}")
+
+    def _show_hud(
+        self,
+        *,
+        question: str | None = None,
+        answer: str | None = None,
+        status: str = "LUMA",
+    ) -> None:
+        if self.hud is None:
+            return
+        if self._hud_hide_timer is not None:
+            try:
+                self.root.after_cancel(self._hud_hide_timer)
+            except tk.TclError:
+                pass
+            self._hud_hide_timer = None
+        if question is not None:
+            clean_question = " ".join(question.split())
+            if len(clean_question) > 112:
+                clean_question = clean_question[:109].rstrip() + "…"
+            self._hud_last_question = clean_question
+            self.hud_question.configure(
+                text=("VOCÊ  /  " + clean_question) if clean_question else "CHAMADA RECEBIDA"
+            )
+        if answer is not None:
+            clean_answer = " ".join(answer.split())
+            if len(clean_answer) > 460:
+                clean_answer = clean_answer[:457].rstrip() + "…"
+            self.hud_answer.configure(text=clean_answer)
+        self.hud_status.configure(text=status.upper())
+        try:
+            if not self.hud.winfo_viewable():
+                self.hud.deiconify()
+            self.hud.lift()
+            self.hud.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+
+    def _schedule_hud_hide(self, delay_ms: int = 7000) -> None:
+        if self.hud is None:
+            return
+        if self._hud_hide_timer is not None:
+            try:
+                self.root.after_cancel(self._hud_hide_timer)
+            except tk.TclError:
+                pass
+        self._hud_hide_timer = self.root.after(delay_ms, self._hide_hud)
+
+    def _hide_hud(self) -> None:
+        self._hud_hide_timer = None
+        if self.hud is not None:
+            try:
+                self.hud.withdraw()
+            except tk.TclError:
+                pass
+
+    def _open_main_window(self) -> None:
+        self._hide_hud()
+        try:
+            self.root.deiconify()
+            self.root.lift()
+            self.root.focus_force()
+        except tk.TclError:
+            pass
 
     def _status(self, text: str, color: str = PURPLE) -> None:
         self.status.configure(text=text.upper(), fg=color)
@@ -799,6 +971,11 @@ class SupremaApp:
             self.clear_image()
         display_text = text + (f" [Imagem anexada: {selected_image.name}]" if selected_image else "")
         self._append("user", display_text)
+        self._show_hud(
+            question=text,
+            answer="Estou ouvindo e preparando a resposta…",
+            status="ANALISANDO",
+        )
         self.busy = True
         self.send_button.configure(state="disabled")
         self._status("PENSANDO")
@@ -876,8 +1053,11 @@ class SupremaApp:
                     else:
                         self._submit_text(payload)
                 elif event == "wake":
-                    # Não responde com outra fala: o usuário já começou a falar
-                    # e deve poder continuar sem esperar a confirmação sonora.
+                    # The overlay is independent from the main chat window.
+                    self._show_hud(
+                        answer="Estou ouvindo você…",
+                        status="OUVINDO",
+                    )
                     self._status("OUVINDO COMANDO", ACCENT)
                 elif event == "interrupted":
                     self._cancel_assistant_stream()
@@ -1077,6 +1257,10 @@ class SupremaApp:
         if len(preview) > 14000:
             preview = preview[:14000] + "\n... prévia reduzida para manter a janela responsiva."
         self._append("action", preview)
+        self._show_hud(
+            answer="Preciso da sua autorização. Abra o painel principal para revisar a ação.",
+            status="AUTORIZAÇÃO NECESSÁRIA",
+        )
         self.action_bar.pack(fill="x", before=self.root.winfo_children()[-1])
         self.approve.pack(side="left")
         self.reject.pack(side="left", padx=8)
@@ -1152,6 +1336,8 @@ class SupremaApp:
         self.busy = False
         self.send_button.configure(state="normal")
         self._append("error", message)
+        self._show_hud(answer=message, status="ERRO")
+        self._schedule_hud_hide(12000)
         self._status("ERRO", RED)
         self.voice.speak("Ocorreu um erro.")
 
@@ -1180,6 +1366,11 @@ class SupremaApp:
         self._cancel_assistant_stream()
         self.voice.stop()
         self.runtime.stop()
+        if self.hud is not None:
+            try:
+                self.hud.destroy()
+            except tk.TclError:
+                pass
         self.root.destroy()
 
 
