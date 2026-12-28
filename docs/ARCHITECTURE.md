@@ -12,7 +12,7 @@ CachyOS/Arch x86_64, Intel Core i5-12450H, 8 GB de RAM. GPU dedicada não é req
 6. systemd cgroup: teto de 4 GiB para interface e processos filhos.
 
 ## Modelo inicial
-Qwen3.5 2B Q4_K_M em GGUF, arquivo de 1,31 GB publicado por SoAIHQ, com SHA-256 fixado e verificado pelo instalador. Contexto 8.192 por padrão (configuração limitada a 16.384), uma sequência em paralelo, seis threads de CPU, lote 256, micro-lote 64 e cache KV Q8 para reduzir buffers temporários. O modelo Qwen3.5-2B declara contexto nativo muito maior, mas o aplicativo usa um limite conservador para manter a inferência dentro do cgroup de 4 GiB. O tamanho do arquivo não representa o RSS final: contexto, buffers, servidor e GUI também consomem RAM.
+Qwen3.5 2B Q4_K_M em GGUF, arquivo de 1,31 GB publicado por SoAIHQ, com SHA-256 fixado e verificado pelo instalador. Contexto 16.384 por padrão (configuração limitada a 32.768), uma sequência em paralelo, seis threads de CPU, lote 256, micro-lote 64 e cache KV Q8 para reduzir buffers temporários. O modelo Qwen3.5-2B declara contexto nativo muito maior, mas o aplicativo usa um limite conservador para manter a inferência dentro do cgroup de 4 GiB. O tamanho do arquivo não representa o RSS final: contexto, buffers, servidor e GUI também consomem RAM.
 
 ## Inicialização do motor
 llama-server --host 127.0.0.1 --port 12345 --ctx-size 2048 --threads 6 --threads-batch 4 --parallel 1 --batch-size 256 --ubatch-size 64 --n-gpu-layers 0 --cache-type-k q8_0 --cache-type-v q8_0
