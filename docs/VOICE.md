@@ -13,6 +13,10 @@ Para instalar ou reparar somente o modelo que habilita a detecção da palavra d
 ## Reconhecimento de fala
 Vosk small pt-BR permanece ativo para detectar a palavra de ativação e confirmações. Durante a fala da própria Suprema, o reconhecimento parcial também procura a palavra “Suprema” e interrompe a reprodução assim que ela é detectada, sem desligar o microfone. Depois da ativação, Whisper base multilíngue transcreve a fala em português e entrega o texto ao agente. O Whisper recebe também um pequeno vocabulário de contexto com nomes do ambiente, como CachyOS, KDE Plasma, Wayland, Acer, Godot e Suprema.
 
+A detecção parcial da palavra de ativação também funciona durante a escuta normal, não apenas enquanto a Suprema fala. Quando a ativação é detectada no início de uma frase, a gravação continua até o final da fala para que comandos ditos em sequência (“Suprema, abra o navegador”) não sejam perdidos. Variantes fonéticas comuns são aceitas somente como prefixo de ativação. O Vosk usa tempos de encerramento tolerantes a pausas (quando a versão instalada expõe `SetEndpointerDelays`): 5 s de silêncio inicial, 0,75 s de silêncio final e limite de 25 s por enunciado; versões antigas mantêm os padrões internos.
+
+O botão **Microfone** permite selecionar explicitamente uma entrada, por exemplo o microfone do fone de ouvido. A escolha fica salva em `~/.config/ia-suprema/settings.json`. Se o dispositivo escolhido desaparecer ou não puder ser aberto, a Suprema tenta voltar ao microfone padrão do sistema e informa a troca. O benchmark usa a mesma entrada salva.
+
 A Suprema remove da transcrição variantes comuns em que o Whisper pode escrever o nome de ativação incorretamente, por exemplo "sua prima", "supe uma" ou "tu prena". Essa limpeza só ocorre depois que o Vosk já detectou a palavra de ativação; não altera comandos digitados nem falas normais. Se a transcrição contiver somente o nome de ativação, ela não será enviada como pedido vazio: o período para falar o comando permanece aberto.
 
 O Whisper base é maior que o modelo tiny anterior e pode reconhecer melhor nomes e frases em português, mas exige mais memória e CPU durante a transcrição. Para respeitar o limite de 4 GiB da Suprema, a transcrição é pulada quando restam menos de 1 GiB livres no cgroup; nesse caso, o Vosk é usado como alternativa. A execução de reconhecimento ocorre localmente, com o idioma fixado em português e sem envio de áudio pela rede. O WAV temporário existe somente em `/dev/shm` (memória RAM) durante a transcrição e é removido logo após.
@@ -27,7 +31,7 @@ Para comparar o reconhecimento com a sua voz e o seu fone, execute:
 python scripts/voice_benchmark.py all
 ```
 
-O teste grava 12 comandos e três chamadas de ativação com o microfone padrão, compara WER (erro por palavra), CER (erro por caractere), correspondência exata, tempo de transcrição e taxa de detecção da palavra de ativação pelo Vosk. Também gera três amostras WAV da voz feminina com parâmetros diferentes. Os arquivos e relatórios ficam em `~/.local/share/ia-suprema/voice-benchmark/`.
+O teste grava 12 comandos, seis chamadas de ativação e três frases negativas (incluindo “minha prima”), usando o microfone selecionado no botão **Microfone**. Compara WER (erro por palavra), CER (erro por caractere), correspondência exata, tempo de transcrição, taxa de detecção, tempo até detectar a palavra e falsos alarmes do Vosk. Também gera três amostras WAV da voz feminina com parâmetros diferentes. Os arquivos e relatórios ficam em `~/.local/share/ia-suprema/voice-benchmark/`.
 
 Para repetir só as gravações, use `python scripts/voice_benchmark.py record`. Para repetir somente a avaliação, use `python scripts/voice_benchmark.py evaluate`. Para recriar as amostras de fala, use `python scripts/voice_benchmark.py tts`.
 
