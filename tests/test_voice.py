@@ -28,6 +28,7 @@ class VoiceParsingTests(unittest.TestCase):
         self.assertTrue(is_wake_trigger("suprema"))
         self.assertTrue(is_wake_trigger("Suprema, abre o navegador"))
         self.assertTrue(is_wake_trigger("sua prima, abre o navegador"))
+        self.assertFalse(is_wake_trigger("minha prima está chegando"))
         self.assertFalse(is_wake_trigger("abre o navegador"))
 
     def test_vosk_endpointer_uses_pause_tolerant_delays_when_supported(self):
