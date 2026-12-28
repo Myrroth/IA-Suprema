@@ -13,7 +13,7 @@ from pathlib import Path
 
 VOICE_MODEL_DIR = Path.home() / ".local/share/ia-suprema/voice/vosk-model-small-pt-0.3"
 TTS_MODEL_PATH = Path.home() / ".local/share/ia-suprema/voice/tiny-voca-ptbr.onnx"
-ASR_MODEL_PATH = Path.home() / ".local/share/ia-suprema/voice/ggml-tiny.bin"
+ASR_MODEL_PATH = Path.home() / ".local/share/ia-suprema/voice/ggml-base.bin"
 SAMPLE_RATE = 16000
 TTS_SAMPLE_RATE = 24000
 WAKE_PHRASES = ("ei suprema", "hey suprema", "suprema")
@@ -40,6 +40,8 @@ def strip_asr_wake_prefix(text: str) -> str:
     prefixes = (
         "ei suprema", "hey suprema", "suprema",
         "ei sua prima", "hey sua prima", "sua prima",
+        "ei supe uma", "hey supe uma", "supe uma",
+        "ei super uma", "hey super uma", "super uma",
     )
     for prefix in prefixes:
         if normalized == prefix:
@@ -284,7 +286,7 @@ class VoiceController:
             stats = read_memory_stats()
             if stats is not None:
                 current, limit = stats
-                if limit - current < 768 * 1024 * 1024:
+                if limit - current < 1024 * 1024 * 1024:
                     return ""
         except Exception:
             pass
@@ -307,7 +309,12 @@ class VoiceController:
 
             args = [
                 executable, "-m", str(ASR_MODEL_PATH), "-f", str(temp_path),
-                "-l", "pt", "-np", "-nt", "-ng", "-sns", "-nf",
+                "-l", "pt",
+                "--prompt",
+                "CachyOS, Cachy OS, Cachy Linux, Arch Linux, Linux, KDE Plasma, Wayland, "
+                "Acer Aspire, Godot, ComfyUI, Ollama, Qwen, Suprema, português brasileiro.",
+                "--carry-initial-prompt",
+                "-np", "-nt", "-ng", "-sns", "-nf",
                 "-t", "4", "-bo", "1", "-bs", "1", "-ml", "256",
             ]
             process = subprocess.Popen(
@@ -433,8 +440,8 @@ class VoiceController:
                                 cleaned = strip_asr_wake_prefix(transcript)
                                 if cleaned:
                                     # Vosk already confirmed the activation word.
-                                    # Trust that detection and correct Whisper's
-                                    # common "sua prima" rendering of "Suprema".
+                                    # Trust that detection and remove common Whisper
+                                    # spellings such as "sua prima" and "supe uma".
                                     self._emit("command", cleaned)
                                 else:
                                     # Whisper heard only the wake name. Keep the
