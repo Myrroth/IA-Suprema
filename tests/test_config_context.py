@@ -25,28 +25,37 @@ class SettingsContextTests(unittest.TestCase):
         ), patch.object(config_module, "MODEL_DIR", self.model_dir):
             return Settings.load()
 
-    def test_old_default_context_is_migrated_to_8k(self):
+    def test_old_default_context_is_migrated_to_16k(self):
         self.config_dir.mkdir(parents=True)
         (self.config_dir / "settings.json").write_text(
             json.dumps({"context_size": 2048, "approved_roots": []}),
             encoding="utf-8",
         )
         result = self._load_with_temp_paths()
-        self.assertEqual(result.context_size, 8192)
+        self.assertEqual(result.context_size, 16384)
         stored = json.loads((self.config_dir / "settings.json").read_text(encoding="utf-8"))
-        self.assertEqual(stored["context_size"], 8192)
+        self.assertEqual(stored["context_size"], 16384)
 
-    def test_context_setting_is_bounded_to_16k(self):
+    def test_previous_8k_context_is_migrated_to_16k(self):
+        self.config_dir.mkdir(parents=True)
+        (self.config_dir / "settings.json").write_text(
+            json.dumps({"context_size": 8192, "approved_roots": []}),
+            encoding="utf-8",
+        )
+        result = self._load_with_temp_paths()
+        self.assertEqual(result.context_size, 16384)
+
+    def test_context_setting_is_bounded_to_32k(self):
         self.config_dir.mkdir(parents=True)
         (self.config_dir / "settings.json").write_text(
             json.dumps({"context_size": 65536, "approved_roots": []}),
             encoding="utf-8",
         )
         result = self._load_with_temp_paths()
-        self.assertEqual(result.context_size, 16384)
+        self.assertEqual(result.context_size, 32768)
 
-    def test_default_context_is_8k(self):
-        self.assertEqual(Settings().context_size, 8192)
+    def test_default_context_is_16k(self):
+        self.assertEqual(Settings().context_size, 16384)
 
 
 if __name__ == "__main__":
