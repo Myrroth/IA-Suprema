@@ -21,6 +21,7 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 - Comandos de diagnóstico em allowlist fixa; nenhum shell genérico.
 - Até quatro etapas por tarefa, cada uma com autorização individual.
 - Voz offline: Vosk detecta a palavra de ativação e confirmações; Whisper base multilíngue transcreve comandos em português e recebe contexto de nomes do ambiente; tiny-voca pt-BR gera fala neural feminina ou masculina. eSpeak NG permanece como alternativa.
+- Visão local opcional: anexos PNG/JPG/WEBP são analisados pelo Qwen3.5-2B com projetor multimodal local. Ative uma vez com `python scripts/download_vision_model.py` (aprox. 668 MB); as imagens não são guardadas no histórico.
 - Testes unitários e GitHub Actions.
 
 ## Instalação futura no CachyOS
@@ -31,6 +32,7 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 4. Se algum download de voz falhar, execute novamente `bash scripts/setup_voice.sh` depois de corrigir a conexão ou dependência indicada.
 5. Execute `python scripts/diagnose.py` para um diagnóstico offline.
 6. Abra IA Suprema pelo menu de aplicativos; ative a voz pelo botão **Ativar voz** ou marque **Ouvir ao iniciar** para ativação automática nas próximas sessões.
+7. Para habilitar análise de imagens, execute opcionalmente `python scripts/download_vision_model.py` e reinicie a IA.
 
 O lançador exige cgroup v2 e systemd do usuário. Se não conseguir impor 4 GiB, recusa-se a iniciar sem proteção. Jogos, Godot e outros aplicativos abertos pela IA usam scopes separados e não entram no limite de memória da IA. Consulte docs/SECURITY.md, docs/ARCHITECTURE.md e docs/VOICE.md.
 
