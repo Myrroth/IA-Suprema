@@ -32,8 +32,12 @@ class Settings:
             result = cls()
             result.save()
             return result
+        data: dict = {}
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(loaded, dict):
+                raise ValueError("A configuração precisa ser um objeto JSON.")
+            data = loaded
             allowed = {key: value for key, value in data.items() if key in cls.__dataclass_fields__}
             result = cls(**allowed)
         except (OSError, ValueError, TypeError):
@@ -56,7 +60,7 @@ class Settings:
             result.voice_autostart = False
         result.approved_roots = result.clean_roots(result.approved_roots)
         # Persist safe migrations so every launch uses the same context setting.
-        if result.context_size != data.get("context_size", 2048) if isinstance(data, dict) else True:
+        if result.context_size != data.get("context_size", 2048):
             result.save()
         return result
 
