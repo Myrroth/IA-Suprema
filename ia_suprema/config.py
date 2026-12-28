@@ -16,7 +16,7 @@ class Settings:
     server_binary: str = "llama-server"
     host: str = "127.0.0.1"
     port: int = 12345
-    context_size: int = 8192
+    context_size: int = 16384
     threads: int = 6
     memory_limit: str = "4G"
     approved_roots: list[str] = field(default_factory=list)
@@ -46,11 +46,11 @@ class Settings:
             configured_context = int(result.context_size)
             # The original 2K value was the application's initial default,
             # not an intentional user tuning option. Migrate it once to 8K.
-            if configured_context == 2048:
-                configured_context = 8192
-            result.context_size = min(16384, max(2048, configured_context))
+            if configured_context in {2048, 8192}:
+                configured_context = 16384
+            result.context_size = min(32768, max(2048, configured_context))
         except (TypeError, ValueError):
-            result.context_size = 8192
+            result.context_size = 16384
         try:
             result.threads = min(8, max(1, int(result.threads)))
         except (TypeError, ValueError):
