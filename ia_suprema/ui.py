@@ -437,6 +437,7 @@ class SupremaApp:
 
     def set_voice_autostart(self) -> None:
         self.settings.voice_autostart = bool(self.voice_autostart_var.get())
+        self.settings.voice_autostart_configured = True
         self.settings.save()
         if self.settings.voice_autostart:
             self._append("system", "A voz será ativada automaticamente quando a IA Suprema estiver pronta nas próximas aberturas.")
