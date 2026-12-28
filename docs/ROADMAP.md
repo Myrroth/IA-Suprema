@@ -52,3 +52,28 @@ Os ciclos serão melhoria supervisionada e avaliada, não 1.500 repetições ceg
 Treinamento LoRA depende de dados licenciados, validação separada e infraestrutura adequada. A inferência final permanece limitada a 4 GiB; o treinamento pode acontecer em ambiente de maior capacidade sem mudar esse limite.
 
 O protocolo dos ciclos e a separação entre benchmark e fine-tuning estão descritos em [docs/TRAINING.md](TRAINING.md).
+
+## Marco 5 — Luma HUD e interface flutuante
+- [ ] Criar uma janela HUD compacta, translúcida, sempre no topo e que possa ser movida.
+- [ ] Mostrar somente o balão mais recente da Luma; opcionalmente mostrar uma linha curta com a última fala do usuário enquanto a tarefa estiver em andamento.
+- [ ] Ocultar histórico, logs, chamadas de ferramenta, chain-of-thought e estados internos na experiência normal; manter somente a resposta final e um status discreto.
+- [ ] Permitir expandir a conversa completa somente quando o usuário abrir a janela principal.
+- [x] Migrar a interface atual para uma paleta grafite/cinza-prata.
+- [ ] Refinar animações leves, contorno translúcido, sombra e indicador de escuta sem atrapalhar a janela ativa.
+
+## Marco 6 — Controle visual do desktop
+- [ ] Capturar a janela ou tela solicitada localmente e interpretar seus elementos.
+- [ ] Usar AT-SPI para ler nomes, funções e estados de botões, campos, menus e janelas quando os aplicativos expuserem acessibilidade.
+- [ ] Usar uma sessão XDG RemoteDesktop/ScreenCast ou integração apropriada do KWin para controlar mouse, teclado, rolagem, atalhos e arrastar/soltar no KDE Plasma/Wayland.
+- [ ] Solicitar uma autorização de sessão de desktop persistente quando suportada, em vez de confirmar cada clique; encerrar e revogar por voz com “Luma, pare” ou “Luma, revogue o controle da tela”.
+- [ ] Para cada ação visual, conferir o resultado pela árvore de acessibilidade ou por nova captura; interromper se o estado esperado não aparecer.
+- [ ] Testar Brave, Dolphin, configurações do KDE, editor de texto e Godot.
+- [ ] Manter proteção adicional para exclusão permanente, compras, envio de mensagens, alterações administrativas e ações externas.
+
+## Marco 7 — Pesquisa interna com fontes confiáveis
+- [ ] Implementar pesquisa web local, com busca e leitura de páginas sem abrir painéis ou links na conversa.
+- [ ] Usar lista configurável de domínios confiáveis: documentação oficial, órgãos públicos, universidades, artigos científicos e veículos jornalísticos com padrões editoriais identificáveis.
+- [ ] Validar domínio final após redirecionamentos, data de publicação, data do acontecimento e autoria; rejeitar páginas fora da lista para respostas factuais.
+- [ ] Guardar internamente título, domínio, data e trecho usado para auditoria e verificação.
+- [ ] Mostrar por padrão somente uma síntese própria, em linguagem natural, sem links ou citações visíveis; nunca inventar fatos quando fontes confiáveis não sustentarem a resposta.
+- [ ] Permitir que o usuário peça para ver as fontes ou abra a página no Brave, sem exibi-las automaticamente.

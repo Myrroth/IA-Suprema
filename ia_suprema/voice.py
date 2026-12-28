@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import queue
+import re
 import shutil
 import subprocess
 import tempfile
@@ -19,7 +20,7 @@ TTS_MODEL_PATH = Path.home() / ".local/share/ia-suprema/voice/tiny-voca-ptbr.onn
 ASR_MODEL_PATH = Path.home() / ".local/share/ia-suprema/voice/ggml-base.bin"
 SAMPLE_RATE = 16000
 TTS_SAMPLE_RATE = 24000
-WAKE_PHRASES = ("ei suprema", "hey suprema", "suprema")
+WAKE_PHRASES = ("ei luma", "hey luma", "luma", "ei suprema", "hey suprema", "suprema")
 CONFIRM_PHRASES = {"confirmar acao", "confirmar e executar", "confirmo a acao"}
 CANCEL_PHRASES = {"cancelar acao", "cancela acao", "cancelar", "cancela"}
 MAX_UTTERANCE_FRAMES = 600  # 60 seconds at 100 ms per frame.
@@ -32,11 +33,11 @@ VOSK_ENDPOINT_MAX = 25.0
 # Prefer terms that the microphone benchmark showed Whisper confusing.
 WHISPER_PROMPT = (
     "CachyOS, Cachy OS, Cachy Linux, Arch Linux, Linux, KDE Plasma, Wayland, "
-    "Acer Aspire, Godot, ComfyUI, Ollama, Qwen, Python, IA Suprema, "
-    "SSD, armazenamento, ocupando, compras, Documentos, "
-    "pare de falar, sem fazer, mostre, português brasileiro."
+    "Acer Aspire, Godot, ComfyUI, Ollama, Qwen, Python, Luma, IA Suprema, "
+    "Brave, Brave Browser, navegador Brave, SSD, armazenamento, ocupando, "
+    "compras, Documentos, pare de falar, sem fazer, mostre, português brasileiro."
 )
-LIVE_WHISPER_PROFILE = "fast"
+LIVE_WHISPER_PROFILE = "quality"
 WHISPER_PROFILES = {
     "fast": {"best_of": 1, "beam_size": 1, "threads": 4, "no_fallback": True},
     "quality": {"best_of": 5, "beam_size": 5, "threads": 4, "no_fallback": False},
@@ -81,6 +82,20 @@ def normalize_phrase(text: str) -> str:
     return " ".join(value.split())
 
 
+
+def normalize_known_software_terms(text: str) -> str:
+    """Restore the Brave brand when Portuguese ASR writes its phonetic form."""
+    normalized = normalize_phrase(text)
+    launch_intent = re.search(
+        r"\b(?:abra|abre|abrir|inicie|inicia|iniciar|execute|executa|executar|rode|rodar)\b",
+        normalized,
+    )
+    browser_context = "navegador" in normalized or "browser" in normalized
+    if launch_intent or browser_context:
+        return re.sub(r"\bbrev[eê]\b", "Brave", text, flags=re.IGNORECASE)
+    return text
+
+
 def strip_asr_wake_prefix(text: str) -> str:
     """Remove the wake name when Whisper writes 'Suprema' as 'sua prima'.
 
@@ -90,6 +105,7 @@ def strip_asr_wake_prefix(text: str) -> str:
     raw = text.strip()
     normalized = normalize_phrase(raw)
     prefixes = (
+        "ei luma", "hey luma", "luma", "luna", "lu ma",
         "ei suprema", "hey suprema", "suprema",
         "ei sua prima", "hey sua prima", "sua prima",
         "ei supe uma", "hey supe uma", "supe uma",
@@ -112,6 +128,7 @@ def is_wake_trigger(text: str) -> bool:
     """Detect the activation phrase in partial Vosk results."""
     phrase = normalize_phrase(text)
     variants = (
+        "ei luma", "hey luma", "luma", "luna", "lu ma",
         "ei suprema", "hey suprema", "suprema",
         "ei sua prima", "hey sua prima", "sua prima",
         "supe uma", "super uma", "tu prena", "su pre ma", "suprena",
@@ -217,7 +234,7 @@ class VoiceController:
         if self._thread and self._thread.is_alive():
             return
         self._stop.clear()
-        self._thread = threading.Thread(target=self._listen, name="suprema-voice", daemon=True)
+        self._thread = threading.Thread(target=self._listen, name="luma-voice", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
@@ -299,7 +316,7 @@ class VoiceController:
             threading.Thread(
                 target=self._play_neural_speech,
                 args=(message, stop_event, on_progress),
-                name="suprema-neural-speech",
+                name="luma-neural-speech",
                 daemon=True,
             ).start()
 
@@ -404,7 +421,7 @@ class VoiceController:
         threading.Thread(
             target=self._feed_speech,
             args=(process, message, on_progress),
-            name="suprema-speech",
+            name="luma-speech",
             daemon=True,
         ).start()
         return True
@@ -575,7 +592,7 @@ class VoiceController:
                     self._emit(
                         "microphone_fallback",
                         f"O microfone escolhido não abriu ({exc}). "
-                        "A Suprema voltou ao microfone padrão do sistema.",
+                        "A Luma voltou ao microfone padrão do sistema.",
                     )
                 self._running.set()
                 self._emit("listening")
@@ -651,7 +668,7 @@ class VoiceController:
                             # output may include a phonetic mishearing of "Suprema";
                             # remove that prefix before the request reaches the agent.
                             transcript = self._transcribe_with_whisper(utterance_frames) or phrase
-                            cleaned = strip_asr_wake_prefix(transcript)
+                            cleaned = normalize_known_software_terms(strip_asr_wake_prefix(transcript))
                             if cleaned:
                                 self._emit("command", cleaned)
                                 waiting, waiting_until = False, 0.0
@@ -668,7 +685,7 @@ class VoiceController:
                                 waiting, waiting_until = True, time.monotonic() + 30
                             elif action == "command":
                                 transcript = self._transcribe_with_whisper(utterance_frames) or phrase
-                                cleaned = strip_asr_wake_prefix(transcript)
+                                cleaned = normalize_known_software_terms(strip_asr_wake_prefix(transcript))
                                 if cleaned:
                                     self._emit("command", cleaned)
                                 else:

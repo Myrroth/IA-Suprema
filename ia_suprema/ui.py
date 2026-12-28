@@ -20,14 +20,14 @@ from .runtime import LocalModelRuntime
 from .tools import ToolExecutor
 from .voice import VoiceController, VOICE_MODEL_DIR, normalize_phrase
 
-BG, PANEL, ALT = "#030503", "#090E09", "#111A11"
-FG, MUTED, ACCENT, PURPLE, RED = "#E7FFE7", "#8CA58F", "#39FF14", "#A6FF00", "#FF4F6D"
+BG, PANEL, ALT = "#15171C", "#1D2027", "#292E38"
+FG, MUTED, ACCENT, PURPLE, RED = "#ECEFF3", "#A5ADB8", "#CDD3DC", "#9BA7B7", "#F28B82"
 
 
 class SupremaApp:
     def __init__(self, root: tk.Tk):
         self.root = root
-        root.title("IA Suprema")
+        root.title("Luma")
         root.geometry("980x720")
         root.minsize(740, 560)
         root.configure(bg=BG)
@@ -58,11 +58,14 @@ class SupremaApp:
         self._typing_finishing = False
         self._typing_timer: str | None = None
         self._build()
-        self._append("system", "Olá! Sou a Suprema. Seus dados permanecem neste computador.")
-        if self.settings.approved_roots:
-            self._append("system", "Acesso autorizado: " + self._roots_summary() + ".")
+        self._append("system", "Olá! Sou a Luma. Seus dados permanecem neste computador.")
+        if self.settings.full_home_access:
+            self._append("system", "Acesso à pasta pessoal habilitado.")
+        elif self.settings.approved_roots:
+            self._append("system", "Acesso habilitado: " + self._roots_summary() + ".")
         else:
-            self._append("system", "Escolha uma pasta em 'Autorizar pasta' para eu poder trabalhar nos seus arquivos.")
+            self._append("system", "Ative o acesso à pasta pessoal ou adicione uma pasta para eu trabalhar nos seus arquivos.")
+        self._append("system", "Autonomia contínua ativa." if self.settings.autonomous_mode else "Autonomia contínua desativada; as ações pedirão aprovação.")
         root.protocol("WM_DELETE_WINDOW", self.close)
         threading.Thread(target=self._boot, daemon=True).start()
         root.after(200, self._poll_voice)
@@ -91,8 +94,8 @@ class SupremaApp:
         header.pack(fill="x")
         brand = tk.Frame(header, bg=BG)
         brand.pack(side="left", fill="x", expand=True)
-        tk.Label(brand, text="IA SUPREMA", bg=BG, fg=ACCENT, font=("Noto Sans", 18, "bold")).pack(anchor="w")
-        tk.Label(brand, text="Assistente local • privada • sob seu controle", bg=BG, fg=MUTED, font=("Noto Sans", 9)).pack(anchor="w")
+        tk.Label(brand, text="LUMA", bg=BG, fg=ACCENT, font=("Noto Sans", 18, "bold")).pack(anchor="w")
+        tk.Label(brand, text="Assistente local • voz • automação", bg=BG, fg=MUTED, font=("Noto Sans", 9)).pack(anchor="w")
         self.status = tk.Label(header, text="INICIANDO", bg=ALT, fg=ACCENT, padx=12, pady=7, font=("Noto Sans", 9, "bold"), highlightthickness=1, highlightbackground=ACCENT)
         self.status.pack(side="right")
         self.context_label = tk.Label(
@@ -103,8 +106,30 @@ class SupremaApp:
         self.memory_label = tk.Label(header, text="RAM -- / 4 GiB", bg=BG, fg=MUTED, padx=8, font=("Noto Sans", 9))
         self.memory_label.pack(side="right", padx=(0, 10))
 
-        toolbar = tk.Frame(self.root, bg=PANEL, padx=14, pady=9, highlightthickness=1, highlightbackground="#214A21")
+        toolbar = tk.Frame(self.root, bg=PANEL, padx=14, pady=9, highlightthickness=1, highlightbackground="#414955")
         toolbar.pack(fill="x", padx=18)
+
+        permissions = tk.Frame(
+            self.root, bg=PANEL, padx=14, pady=5,
+            highlightthickness=1, highlightbackground="#414955",
+        )
+        permissions.pack(fill="x", padx=18, pady=(4, 0))
+        self.autonomy_var = tk.BooleanVar(value=self.settings.autonomous_mode)
+        self.autonomy_check = tk.Checkbutton(
+            permissions, text="Autonomia contínua", variable=self.autonomy_var,
+            command=self.set_autonomy_mode, bg=PANEL, fg=ACCENT,
+            selectcolor=ALT, activebackground=PANEL, activeforeground=FG,
+            font=("Noto Sans", 9), relief="flat",
+        )
+        self.autonomy_check.pack(side="left", padx=(0, 18))
+        self.home_access_var = tk.BooleanVar(value=self.settings.full_home_access)
+        self.home_access_check = tk.Checkbutton(
+            permissions, text="Acesso à pasta pessoal", variable=self.home_access_var,
+            command=self.set_home_access, bg=PANEL, fg=MUTED,
+            selectcolor=ALT, activebackground=PANEL, activeforeground=FG,
+            font=("Noto Sans", 9), relief="flat",
+        )
+        self.home_access_check.pack(side="left")
         tk.Button(toolbar, text="＋ Autorizar pasta", command=self.add_workspace, bg=ALT, fg=FG, relief="flat", padx=12, pady=7).pack(side="left")
         tk.Button(toolbar, text="Gerenciar acessos", command=self.manage_workspaces, bg=ALT, fg=FG, relief="flat", padx=10, pady=7).pack(side="left", padx=(8, 0))
         tk.Button(toolbar, text="Memórias", command=self.manage_memories, bg=ALT, fg=FG, relief="flat", padx=10, pady=7).pack(side="left", padx=(8, 0))
@@ -128,7 +153,7 @@ class SupremaApp:
         self.chat = scrolledtext.ScrolledText(
             body, wrap="word", state="disabled", bg=PANEL, fg=FG,
             insertbackground=ACCENT, relief="flat", borderwidth=0,
-            highlightthickness=1, highlightbackground="#214A21",
+            highlightthickness=1, highlightbackground="#414955",
             padx=18, pady=16, font=("Noto Sans", 10),
         )
         self.chat.pack(fill="both", expand=True)
@@ -140,14 +165,14 @@ class SupremaApp:
         self.chat.tag_config("md_quote", foreground=MUTED, lmargin1=16, lmargin2=24)
         self.chat.tag_config("md_list", lmargin1=12, lmargin2=26)
         self.chat.tag_config("md_code", font=("monospace", 9), background=ALT)
-        self.chat.tag_config("md_rule", foreground="#315331")
+        self.chat.tag_config("md_rule", foreground="#596271")
         self.chat.tag_config("typing_cursor", foreground=ACCENT, font=("Noto Sans", 11, "bold"))
 
         self.action_bar = tk.Frame(self.root, bg=BG, padx=18, pady=4)
         self.approve = tk.Button(
             self.action_bar, text="Autorizar e executar", command=self.approve_action,
             bg=ACCENT, fg=BG, relief="flat", padx=14, pady=8,
-            activebackground="#A6FF00", activeforeground=BG,
+            activebackground="#E0E4EA", activeforeground=BG,
             font=("Noto Sans", 9, "bold"),
         )
         self.reject = tk.Button(
@@ -155,7 +180,7 @@ class SupremaApp:
             bg=ALT, fg=FG, relief="flat", padx=14, pady=8,
         )
 
-        composer = tk.Frame(self.root, bg=PANEL, padx=12, pady=12, highlightthickness=1, highlightbackground="#214A21")
+        composer = tk.Frame(self.root, bg=PANEL, padx=12, pady=12, highlightthickness=1, highlightbackground="#414955")
         composer.pack(fill="x", padx=18, pady=(5, 16))
         self.image_button = tk.Button(
             composer, text="Anexar imagem", command=self.choose_image,
@@ -172,17 +197,19 @@ class SupremaApp:
             bg=ALT, fg=RED, relief="flat", padx=7, pady=8, state="disabled",
         )
         self.image_clear_button.pack(side="left", padx=(0, 8))
-        self.entry = tk.Entry(composer, bg=ALT, fg=FG, insertbackground=ACCENT, relief="flat", highlightthickness=1, highlightbackground="#214A21", highlightcolor=ACCENT, font=("Noto Sans", 11))
+        self.entry = tk.Entry(composer, bg=ALT, fg=FG, insertbackground=ACCENT, relief="flat", highlightthickness=1, highlightbackground="#414955", highlightcolor=ACCENT, font=("Noto Sans", 11))
         self.entry.pack(side="left", fill="x", expand=True, ipady=10, padx=(0, 10))
         self.entry.bind("<Return>", lambda _event: self.send())
         self.send_button = tk.Button(
             composer, text="Enviar  ➤", command=self.send, bg=ACCENT,
-            fg=BG, activebackground="#A6FF00", activeforeground=BG,
+            fg=BG, activebackground="#E0E4EA", activeforeground=BG,
             relief="flat", padx=18, pady=9, font=("Noto Sans", 9, "bold"),
         )
         self.send_button.pack(side="right")
 
     def _roots_summary(self) -> str:
+        if self.settings.full_home_access:
+            return "Pasta pessoal completa"
         roots = self.settings.approved_roots
         if not roots:
             return "Nenhuma pasta autorizada"
@@ -195,7 +222,7 @@ class SupremaApp:
             self.chat.insert(index, value, (role, *style_tags))
 
     def _append(self, role: str, text: str) -> None:
-        labels = {"user": "VOCÊ", "assistant": "SUPREMA", "system": "SISTEMA", "result": "RESULTADO", "action": "CONFIRMAÇÃO NECESSÁRIA", "error": "ERRO"}
+        labels = {"user": "VOCÊ", "assistant": "LUMA", "system": "SISTEMA", "result": "RESULTADO", "action": "CONFIRMAÇÃO NECESSÁRIA", "error": "ERRO"}
         self.chat.configure(state="normal")
         self.chat.insert("end", labels.get(role, "SUPREMA") + "\n", role)
         if role == "assistant":
@@ -653,7 +680,7 @@ class SupremaApp:
             return
 
         dialog = tk.Toplevel(self.root)
-        dialog.title("Microfone da IA Suprema")
+        dialog.title("Microfone da Luma")
         dialog.geometry("650x390")
         dialog.minsize(500, 300)
         dialog.configure(bg=BG)
@@ -662,7 +689,7 @@ class SupremaApp:
 
         tk.Label(
             dialog,
-            text="Escolha o microfone que a Suprema deve escutar.",
+            text="Escolha o microfone que a Luma deve escutar.",
             bg=BG, fg=FG, anchor="w", padx=18, pady=12,
         ).pack(fill="x")
         tk.Label(
@@ -732,7 +759,7 @@ class SupremaApp:
             self._append("system", "Aguarde a tarefa atual terminar antes de anexar outra imagem.")
             return
         selected = filedialog.askopenfilename(
-            title="Escolha uma imagem para a Suprema analisar",
+            title="Escolha uma imagem para a Luma analisar",
             filetypes=[
                 ("Imagens compatíveis", "*.png *.jpg *.jpeg *.webp"),
                 ("Todos os arquivos", "*"),
@@ -781,12 +808,29 @@ class SupremaApp:
             daemon=True,
         ).start()
 
+    def set_autonomy_mode(self) -> None:
+        self.settings.autonomous_mode = bool(self.autonomy_var.get())
+        self.settings.save()
+        if self.settings.autonomous_mode:
+            self._append("system", "Autonomia contínua ativada. Vou executar automaticamente as ferramentas locais permitidas, sem confirmação por etapa.")
+        else:
+            self._append("system", "Autonomia contínua desativada. As próximas ações aguardarão sua aprovação.")
+
+    def set_home_access(self) -> None:
+        self.settings.full_home_access = bool(self.home_access_var.get())
+        self.settings.save()
+        self.roots_label.configure(text=self._roots_summary())
+        if self.settings.full_home_access:
+            self._append("system", "Acesso à pasta pessoal ativado. Você pode revogá-lo neste controle.")
+        else:
+            self._append("system", "Acesso à pasta pessoal revogado. Continuarei usando somente as pastas explicitamente autorizadas.")
+
     def set_voice_autostart(self) -> None:
         self.settings.voice_autostart = bool(self.voice_autostart_var.get())
         self.settings.voice_autostart_configured = True
         self.settings.save()
         if self.settings.voice_autostart:
-            self._append("system", "A voz será ativada automaticamente quando a IA Suprema estiver pronta nas próximas aberturas.")
+            self._append("system", "A voz será ativada automaticamente quando a Luma estiver pronta nas próximas aberturas.")
         else:
             self._append("system", "A ativação automática foi desligada. O microfone continuará sob controle do botão Ativar voz.")
 
@@ -804,7 +848,7 @@ class SupremaApp:
             return
         self.voice.start()
         self.voice_button.configure(text="Desativar voz", fg=RED)
-        self._append("system", "Voz ativada. Diga 'Suprema' e depois seu pedido. O áudio é processado localmente e não é salvo.")
+        self._append("system", "Voz ativada. Diga 'Luma' e depois seu pedido. O áudio é processado localmente e não é salvo.")
 
     def _poll_voice(self) -> None:
         while True:
@@ -812,7 +856,19 @@ class SupremaApp:
                 event, payload = self.voice.events.get_nowait()
                 if event == "command":
                     normalized = normalize_phrase(payload)
-                    if normalized in {"desative a voz", "desligue o microfone", "desativar microfone", "desligar microfone", "pare de ouvir", "pare de me ouvir"}:
+                    if normalized in {"ative autonomia", "ativar autonomia", "ative o modo autonomo", "ativar o modo autonomo", "execute sem pedir confirmacao"}:
+                        self.autonomy_var.set(True)
+                        self.set_autonomy_mode()
+                    elif normalized in {"desative autonomia", "desativar autonomia", "desligue autonomia", "desative o modo autonomo", "desativar o modo autonomo", "pare de executar automaticamente"}:
+                        self.autonomy_var.set(False)
+                        self.set_autonomy_mode()
+                    elif normalized in {"ative acesso a pasta pessoal", "ativar acesso a pasta pessoal"}:
+                        self.home_access_var.set(True)
+                        self.set_home_access()
+                    elif normalized in {"revogue acesso a pasta pessoal", "desative acesso a pasta pessoal", "desativar acesso a pasta pessoal"}:
+                        self.home_access_var.set(False)
+                        self.set_home_access()
+                    elif normalized in {"desative a voz", "desligue o microfone", "desativar microfone", "desligar microfone", "pare de ouvir", "pare de me ouvir"}:
                         self.voice.stop()
                         self.voice_button.configure(text="Ativar voz", fg=ACCENT)
                         self._append("system", "Microfone desligado por comando de voz.")
@@ -843,7 +899,7 @@ class SupremaApp:
                     self._voice_fallback_notified = True
                     self._append(
                         "system",
-                        "A voz neural não pôde ser usada nesta reprodução; a Suprema recorreu ao eSpeak NG. "
+                        "A voz neural não pôde ser usada nesta reprodução; a Luma recorreu ao eSpeak NG. "
                         + payload[:240],
                     )
             except queue.Empty:
@@ -857,7 +913,7 @@ class SupremaApp:
             if image_path is not None:
                 if not VISION_PROJECTOR.is_file():
                     raise RuntimeError(
-                        "A visão local ainda não foi instalada. Feche a IA Suprema, "
+                        "A visão local ainda não foi instalada. Feche a Luma, "
                         "abra ~/IA-Suprema no terminal e execute "
                         "'python scripts/download_vision_model.py'. Depois abra a IA novamente."
                     )

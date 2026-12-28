@@ -46,7 +46,7 @@ class AgentFlowTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name).resolve()
         self.memory = ConversationMemory(self.root / "memory.sqlite3")
-        self.tools = ToolExecutor(Settings(approved_roots=[str(self.root)]))
+        self.tools = ToolExecutor(Settings(approved_roots=[str(self.root)], autonomous_mode=False, full_home_access=False))
 
     def tearDown(self):
         self.temp.cleanup()
@@ -112,7 +112,7 @@ class AgentFlowTests(unittest.TestCase):
         self.assertFalse(SupremaAgent._is_storage_analysis_request(phrase))
 
     def test_storage_question_without_approved_folder_asks_for_permission(self):
-        tools = ToolExecutor(Settings(approved_roots=[]))
+        tools = ToolExecutor(Settings(approved_roots=[], autonomous_mode=False, full_home_access=False))
         agent, runtime = self.make_agent([message("Não deveria chamar o modelo.")])
         agent.tools = tools
         tools.memory = self.memory
@@ -169,6 +169,23 @@ class AgentFlowTests(unittest.TestCase):
         self.assertEqual(last_message["role"], "user")
         self.assertIn("[RESULTADO DA FERRAMENTA APROVADA", last_message["content"])
         self.assertIn("Pasta criada", last_message["content"])
+
+    def test_autonomous_mode_executes_allowed_tool_chain_without_per_action_approval(self):
+        tools = ToolExecutor(Settings(approved_roots=[str(self.root)], autonomous_mode=True, full_home_access=False))
+        first = self.root / "first-auto"
+        second = self.root / "second-auto"
+        runtime = FakeRuntime([
+            action("create_directory", first, "Criar primeira pasta"),
+            action("create_directory", second, "Criar segunda pasta"),
+            message("As duas pastas foram criadas."),
+        ])
+        agent = SupremaAgent(runtime, self.memory, tools, max_actions_per_task=8)
+        response = agent.respond("Crie duas pastas.")
+        self.assertEqual(response["kind"], "message")
+        self.assertTrue(first.is_dir())
+        self.assertTrue(second.is_dir())
+        self.assertIn("etapas realizadas", response["text"].lower())
+        self.assertEqual(runtime.calls, 3)
 
     def test_each_step_requires_separate_approval(self):
         first = self.root / "first"

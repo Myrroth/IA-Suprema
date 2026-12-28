@@ -15,7 +15,7 @@ chmod +x "$HOME/.local/bin/ia-suprema"
 cat > "$HOME/.local/share/applications/ia-suprema.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=IA Suprema
+Name=Luma
 GenericName=Assistente local
 Comment=Assistente de IA local com limite de 4 GiB de RAM
 Exec=$HOME/.local/bin/ia-suprema
@@ -38,4 +38,4 @@ fi
 echo
 echo "Instalação concluída. Baixe o modelo de linguagem com:"
 echo "  python '$ROOT/scripts/download_model.py'"
-echo "Depois abra IA Suprema pelo menu de aplicativos."
+echo "Depois abra Luma pelo menu de aplicativos."

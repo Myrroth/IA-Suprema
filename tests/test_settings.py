@@ -11,6 +11,11 @@ class SettingsTests(unittest.TestCase):
     def test_voice_autostart_defaults_to_on(self):
         self.assertTrue(Settings().voice_autostart)
 
+    def test_autonomy_and_home_access_default_to_on(self):
+        settings = Settings()
+        self.assertTrue(settings.autonomous_mode)
+        self.assertTrue(settings.full_home_access)
+
     def test_voice_autostart_preference_is_persisted(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

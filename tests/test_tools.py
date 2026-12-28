@@ -10,10 +10,21 @@ import ia_suprema.tools as tools_module
 from ia_suprema.tools import SafetyError, ToolExecutor
 
 class ToolSecurityTests(unittest.TestCase):
+
+    def test_full_home_access_includes_the_user_home_as_a_root(self):
+        tools = ToolExecutor(Settings(approved_roots=[], full_home_access=True))
+        self.assertIn(Path.home().resolve(), tools._roots())
+
+    def test_open_application_maps_breve_to_brave_executable(self):
+        with patch.object(tools_module.shutil, "which", side_effect=lambda name: "/usr/bin/brave" if name == "brave" else None):
+            with patch.object(self.tools, "_spawn_external") as launch:
+                result = self.tools._tool_open_application("Brevê")
+        launch.assert_called_once_with(["/usr/bin/brave"], label="brave")
+        self.assertIn("Brave", result)
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name).resolve()
-        self.tools = ToolExecutor(Settings(approved_roots=[str(self.root)]))
+        self.tools = ToolExecutor(Settings(approved_roots=[str(self.root)], full_home_access=False))
 
     def tearDown(self):
         self.temp.cleanup()

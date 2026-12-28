@@ -9,6 +9,7 @@ import stat
 import subprocess
 import tempfile
 import time
+import unicodedata
 import uuid
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -36,7 +37,7 @@ def _reject_sensitive_memory(key: str, value: str) -> None:
     if any(pattern.search(combined) for pattern in _SENSITIVE_FACT_PATTERNS):
         raise SafetyError(
             "Esta memória parece conter uma senha, token, chave privada ou código de autenticação. "
-            "Por segurança, a IA Suprema não guarda credenciais."
+            "Por segurança, a Luma não guarda credenciais."
         )
 
 
@@ -83,6 +84,13 @@ class ToolExecutor:
 
     def _roots(self) -> list[Path]:
         roots = []
+        if self.settings.full_home_access:
+            try:
+                home = Path.home().resolve(strict=True)
+                if home.is_dir():
+                    roots.append(home)
+            except (OSError, RuntimeError):
+                pass
         for item in self.settings.approved_roots:
             try:
                 candidate = Path(item).resolve(strict=True)
@@ -98,7 +106,7 @@ class ToolExecutor:
         raw = Path(os.path.expanduser(raw_path.strip()))
         roots = self._roots()
         if not roots:
-            raise SafetyError("Nenhuma pasta aprovada. Adicione uma pasta no aplicativo.")
+            raise SafetyError("Nenhuma pasta disponível. Ative o acesso à pasta pessoal ou adicione uma pasta.")
         if not raw.is_absolute():
             if len(roots) != 1:
                 raise SafetyError("Use caminho absoluto quando houver mais de uma pasta aprovada.")
@@ -634,6 +642,15 @@ class ToolExecutor:
         return found
 
     def _tool_open_application(self, query: str) -> str:
+        normalized_query = "".join(
+            char for char in unicodedata.normalize("NFKD", query.casefold())
+            if not unicodedata.combining(char)
+        ).strip()
+        if re.search(r"\b(?:brave|breve)\b", normalized_query):
+            brave = shutil.which("brave")
+            if brave:
+                self._spawn_external([brave], label="brave")
+                return "Abertura do Brave solicitada."
         gio = shutil.which("gio")
         if not gio:
             raise SafetyError("gio indisponível para abrir aplicativos do menu.")

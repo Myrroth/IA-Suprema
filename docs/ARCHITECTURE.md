@@ -4,9 +4,9 @@
 CachyOS/Arch x86_64, Intel Core i5-12450H, 8 GB de RAM. GPU dedicada não é requisito; llama.cpp é iniciado com --n-gpu-layers 0.
 
 ## Componentes
-1. Tkinter: interface desktop e aprovação de ações.
-2. SupremaAgent: contexto, parser de JSON e validação da ferramenta.
-3. ToolExecutor: ferramentas fixas, sem shell genérico.
+1. Tkinter: interface desktop atual, em paleta grafite; HUD flutuante previsto para o próximo marco.
+2. SupremaAgent: contexto, parser JSON, cadeia autônoma allowlisted e validação das ferramentas.
+3. ToolExecutor: ferramentas fixas, sem shell genérico; autonomia persistente configurável e acesso controlado à pasta pessoal.
 4. ConversationMemory: histórico SQLite local e fatos duradouros explícitos, injetados no contexto com orçamento de 1.200 caracteres.
 5. LocalModelRuntime: llama-server via API compatível com OpenAI no loopback, com saída JSON guiada por esquema.
 6. systemd cgroup: teto de 4 GiB para interface e processos filhos.
@@ -21,10 +21,13 @@ llama-server --host 127.0.0.1 --port 12345 --ctx-size 2048 --threads 6 --threads
 O script cria um scope systemd do usuário com MemoryHigh=3584M, MemoryMax=4G e MemorySwapMax=0. A GUI, llama-server e a voz ficam no mesmo cgroup. O aplicativo lê memory.current, memory.max e memory.peak e mostra RAM atual e pico no cabeçalho. Se cgroup v2 ou systemd do usuário não estiver disponível, a inicialização é bloqueada. O limite não inclui KDE nem outros aplicativos. MemoryMax impede ultrapassar 4 GiB, mas o kernel pode encerrar processos dentro do cgroup se houver pressão de memória; o pico real e a velocidade ainda precisam ser medidos no notebook.
 
 ## Estado e próximos passos
-A voz local em português, confirmação falada, diagnóstico de RAM e armazenamento somente leitura, memória duradoura opt-in, leitura/edição pontual e alterações coordenadas de até 8 arquivos com hashes, backups e prévia antes/depois, abertura de aplicativos e projetos, e uma suíte com 39 cenários de avaliação já estão implementadas. O próximo marco é executar testes de projetos em sandbox e validar o conjunto no Arch/CachyOS. Experimentos LoRA só entram depois de uma avaliação-base estável e dados licenciados.
+A voz local em português, ativação por Luma (com alias Suprema na transição), reconhecimento Quality, autonomia contínua allowlisted, acesso opcional à pasta pessoal, diagnóstico, leitura/edição com backup e abertura de aplicativos/projetos fazem parte da fundação. HUD flutuante, controle de mouse/teclado no Wayland e pesquisa interna com fontes confiáveis permanecem no roteiro; não são capacidades implementadas nesta versão.
 
 
 ## Processos abertos pela IA
+## Interfaces futuras
+O controle gráfico planejado combina AT-SPI (semântica dos controles) e uma sessão RemoteDesktop/ScreenCast compatível com KDE Wayland. A pesquisa interna terá uma allowlist de domínios e manterá os metadados das fontes apenas para auditoria; a conversa normal exibirá somente a síntese.
+
 Aplicativos externos, Konsole, arquivos e jogos Godot são iniciados por systemd-run em scopes irmãos dentro de app.slice. Assim, não herdam o MemoryMax=4G do processo da IA. Se não for possível criar o scope separado, a ferramenta recusa abrir o aplicativo em vez de colocá-lo dentro do limite da IA.
 
 ## Diagnóstico offline

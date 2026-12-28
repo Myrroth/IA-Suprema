@@ -3,9 +3,18 @@ import unittest
 import zipfile
 from pathlib import Path
 from scripts.download_voice_model import find_model_dir, is_vosk_model, safe_extract
-from ia_suprema.voice import (parse_voice_utterance, normalize_phrase, strip_asr_wake_prefix, is_wake_trigger, configure_vosk_recognizer, VOSK_ENDPOINT_START_MAX, VOSK_ENDPOINT_SILENCE, VOSK_ENDPOINT_MAX, LIVE_WHISPER_PROFILE, WHISPER_PROMPT)
+from ia_suprema.voice import (parse_voice_utterance, normalize_phrase, strip_asr_wake_prefix, is_wake_trigger, normalize_known_software_terms, configure_vosk_recognizer, VOSK_ENDPOINT_START_MAX, VOSK_ENDPOINT_SILENCE, VOSK_ENDPOINT_MAX, LIVE_WHISPER_PROFILE, WHISPER_PROMPT)
 
 class VoiceParsingTests(unittest.TestCase):
+    def test_luma_wake_word_alone(self):
+        self.assertEqual(parse_voice_utterance("Luma"), ("wake", ""))
+
+    def test_luma_wake_word_with_command(self):
+        self.assertEqual(parse_voice_utterance("Luma, abra o Brave"), ("command", "abra o Brave"))
+
+    def test_old_suprema_wake_word_remains_as_legacy_alias(self):
+        self.assertEqual(parse_voice_utterance("Suprema, abra o navegador"), ("command", "abra o navegador"))
+
     def test_wake_word_alone(self):
         self.assertEqual(parse_voice_utterance("Suprema"), ("wake", ""))
 
@@ -25,10 +34,15 @@ class VoiceParsingTests(unittest.TestCase):
         )
 
     def test_partial_wake_word_triggers_immediate_interrupt(self):
+        self.assertTrue(is_wake_trigger("luma"))
+        self.assertTrue(is_wake_trigger("Luma, abre o Brave"))
+        self.assertTrue(is_wake_trigger("luna"))
+        self.assertTrue(is_wake_trigger("lu ma"))
         self.assertTrue(is_wake_trigger("suprema"))
         self.assertTrue(is_wake_trigger("Suprema, abre o navegador"))
         self.assertTrue(is_wake_trigger("sua prima, abre o navegador"))
         self.assertFalse(is_wake_trigger("minha prima está chegando"))
+        self.assertFalse(is_wake_trigger("a lua está bonita"))
         self.assertFalse(is_wake_trigger("abre o navegador"))
 
     def test_vosk_endpointer_uses_pause_tolerant_delays_when_supported(self):
@@ -75,10 +89,17 @@ class VoiceParsingTests(unittest.TestCase):
         self.assertIn("-nf", args)
 
     def test_live_whisper_profile_uses_the_better_measured_setting(self):
-        self.assertEqual(LIVE_WHISPER_PROFILE, "fast")
+        self.assertEqual(LIVE_WHISPER_PROFILE, "quality")
         self.assertIn("SSD", WHISPER_PROMPT)
         self.assertIn("ocupando", WHISPER_PROMPT)
         self.assertIn("compras", WHISPER_PROMPT)
+        self.assertIn("Brave Browser", WHISPER_PROMPT)
+        self.assertIn("Luma", WHISPER_PROMPT)
+
+    def test_breve_asr_mishearing_is_corrected_only_in_browser_context(self):
+        self.assertEqual(normalize_known_software_terms("Abra o Brevê"), "Abra o Brave")
+        self.assertEqual(normalize_known_software_terms("Abra o navegador Breve"), "Abra o navegador Brave")
+        self.assertEqual(normalize_known_software_terms("Escreva uma breve descrição"), "Escreva uma breve descrição")
 
     def test_whisper_profile_rejects_unknown_name(self):
         from ia_suprema.voice import build_whisper_command

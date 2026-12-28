@@ -1,6 +1,6 @@
-# IA Suprema
+# Luma
 
-**Uma assistente local, privada e sob seu controle.**
+**Uma assistente local, privada e autônoma sob seu controle.**
 
 Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, CachyOS), com meta de no máximo **4 GiB para a IA inteira** — interface, motor e processos filhos.
 
@@ -14,17 +14,17 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 - Modelo inicial Qwen3.5 2B Q4_K_M (arquivo de 1,31 GB), validado por SHA-256.
 - Contexto de 16.384 tokens por padrão (ajustável até 32.768), seis threads, uma requisição paralela, lote 256 e micro-lote 64.
 - Limite cgroup: MemoryMax=4G e MemorySwapMax=0; a janela mostra RAM atual e pico acumulado.
-- Memória SQLite em dois níveis: histórico de conversa e fatos duradouros salvos somente quando você pedir e autorizar.
+- Memória SQLite em dois níveis: histórico de conversa e fatos duradouros salvos quando você pedir explicitamente.
 - Tela **Memórias** para consultar e esquecer fatos salvos; **Limpar conversa** não apaga essas memórias.
-- Pastas escolhidas explicitamente pelo usuário.
-- Gerenciador para revisar e revogar permissões de pastas a qualquer momento.
+- Acesso persistente à pasta pessoal (~/), com controle visível para revogar esse acesso e pastas extras autorizadas separadamente.
 - Diagnóstico somente leitura da RAM física, cache, swap e processos que mais consomem memória; análise do armazenamento; ferramentas controladas para buscar/ler arquivos por trecho, editar código por substituição exata com SHA-256 e backup, criar pastas/arquivos, mover, enviar à lixeira, abrir aplicativos, Konsole e projetos Godot.
 - Comandos de diagnóstico em allowlist fixa; nenhum shell genérico.
-- Até quatro etapas por tarefa, cada uma com autorização individual.
-- Voz offline: Vosk detecta a palavra de ativação e confirmações; Whisper base multilíngue transcreve comandos em português e recebe contexto de nomes do ambiente; tiny-voca pt-BR gera fala neural feminina ou masculina. eSpeak NG permanece como alternativa.
+- Autonomia contínua: encadeia até oito ferramentas locais permitidas sem confirmação repetida; a lixeira e outras ações fora da allowlist autônoma continuam protegidas.
+- Voz offline: Vosk detecta **Luma** como palavra de ativação (mantém **Suprema** como alias temporário); Whisper base multilíngue transcreve comandos em português, recebe contexto de nomes do ambiente e usa o perfil Quality; tiny-voca pt-BR gera fala neural. eSpeak NG permanece como alternativa.
 - Visão local opcional: anexos PNG/JPG/WEBP são analisados pelo Qwen3.5-2B com projetor multimodal local. Ative uma vez com `python scripts/download_vision_model.py` (aprox. 668 MB); as imagens não são guardadas no histórico.
 - Calibração de voz reproduzível: grava 18 comandos no microfone selecionado, compara os perfis Whisper por WER/CER e avalia falsos alarmes da palavra de ativação.
 - Testes unitários e GitHub Actions.
+- Interface atual em grafite/cinza-prata. O HUD flutuante com um único balão de fala, controle do mouse/teclado e pesquisa interna em fontes confiáveis estão no roteiro; ainda não estão implementados.
 
 ## Instalação futura no CachyOS
 
@@ -33,7 +33,7 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 3. Baixe o modelo de linguagem com `python scripts/download_model.py`.
 4. Se algum download de voz falhar, execute novamente `bash scripts/setup_voice.sh` depois de corrigir a conexão ou dependência indicada.
 5. Execute `python scripts/diagnose.py` para um diagnóstico offline.
-6. Abra IA Suprema pelo menu de aplicativos; ative a voz pelo botão **Ativar voz** ou marque **Ouvir ao iniciar** para ativação automática nas próximas sessões.
+6. Abra Luma pelo menu de aplicativos. A voz e a autonomia contínua vêm ativadas por padrão; ambas podem ser desligadas nos controles da interface.
 7. Para habilitar análise de imagens, execute opcionalmente `python scripts/download_vision_model.py` e reinicie a IA.
 8. Para calibrar reconhecimento e fala com o seu microfone, execute `python scripts/voice_benchmark.py all`.
 

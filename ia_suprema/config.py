@@ -21,6 +21,8 @@ class Settings:
     threads: int = 6
     memory_limit: str = "4G"
     approved_roots: list[str] = field(default_factory=list)
+    autonomous_mode: bool = True
+    full_home_access: bool = True
     voice_autostart: bool = True
     voice_autostart_configured: bool = False
     voice_input_device_index: int | None = None
@@ -59,6 +61,10 @@ class Settings:
         except (TypeError, ValueError):
             result.threads = 6
         result.host, result.port, result.memory_limit = "127.0.0.1", 12345, "4G"
+        if not isinstance(result.autonomous_mode, bool):
+            result.autonomous_mode = True
+        if not isinstance(result.full_home_access, bool):
+            result.full_home_access = True
         if not isinstance(result.voice_autostart, bool):
             result.voice_autostart = True
         if not isinstance(result.voice_autostart_configured, bool):
@@ -76,7 +82,8 @@ class Settings:
             result.voice_autostart_configured = True
         result.approved_roots = result.clean_roots(result.approved_roots)
         # Persist safe migrations so every launch uses the same settings.
-        if result.context_size != data.get("context_size", 2048) or voice_migrated:
+        autonomy_migrated = "autonomous_mode" not in data or "full_home_access" not in data
+        if result.context_size != data.get("context_size", 2048) or voice_migrated or autonomy_migrated:
             result.save()
         return result
 
