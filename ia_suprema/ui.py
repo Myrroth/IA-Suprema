@@ -13,6 +13,7 @@ from tkinter import filedialog, messagebox, scrolledtext
 
 from .agent import SupremaAgent
 from .formatting import markdown_segments
+from .hud import bounded_height, clamp_position
 from .config import DEFAULT_DB, Settings, VISION_PROJECTOR
 from .memory import ConversationMemory
 from .memory_monitor import read_memory_peak_bytes, read_memory_stats
@@ -61,6 +62,14 @@ class SupremaApp:
         self._hud_hide_timer: str | None = None
         self._hud_drag_offset: tuple[int, int] | None = None
         self._hud_last_question = ""
+        self._hud_position = (0, 44)
+        self._hud_border: tk.Frame | None = None
+        self.hud_indicator: tk.Label | None = None
+        self._hud_fade_timer: str | None = None
+        self._hud_pulse_timer: str | None = None
+        self._hud_pulse_active = False
+        self._hud_pulse_on = False
+        self._hud_alpha_supported = True
         self._build()
         self._build_hud()
         self._append("system", "Olá! Sou a Luma. Seus dados permanecem neste computador.")
@@ -425,7 +434,7 @@ class SupremaApp:
         self._show_hud(answer=answer, status="LUMA • RESPONDENDO")
         started = self.voice.speak(answer, on_progress=update_progress)
         if started:
-            self.hud_status.configure(text="LUMA • FALANDO")
+            self._set_hud_status("LUMA • FALANDO")
         else:
             self._typing_chars_per_second = 48.0
             self._render_assistant_stream(
@@ -446,26 +455,31 @@ class SupremaApp:
         except tk.TclError:
             pass
         try:
-            hud.attributes("-alpha", 0.96)
+            # Fade in only after the Toplevel is mapped; unsupported compositors
+            # simply show the HUD normally without opacity animation.
+            hud.attributes("-alpha", 0.0)
         except tk.TclError:
-            pass
+            self._hud_alpha_supported = False
 
         width, height = 440, 174
         screen_width = self.root.winfo_screenwidth()
         x = max(12, screen_width - width - 24)
+        self._hud_position = (x, 44)
         hud.geometry(f"{width}x{height}+{x}+44")
 
         border = tk.Frame(hud, bg="#667181", padx=1, pady=1)
+        self._hud_border = border
         border.pack(fill="both", expand=True)
         panel = tk.Frame(border, bg=PANEL, padx=16, pady=12)
         panel.pack(fill="both", expand=True)
 
         header = tk.Frame(panel, bg=PANEL)
         header.pack(fill="x")
-        tk.Label(
+        self.hud_indicator = tk.Label(
             header, text="●", bg=PANEL, fg=ACCENT,
             font=("Noto Sans", 10, "bold"),
-        ).pack(side="left", padx=(0, 7))
+        )
+        self.hud_indicator.pack(side="left", padx=(0, 7))
         tk.Label(
             header, text="L U M A", bg=PANEL, fg=FG,
             font=("Noto Sans", 10, "bold"),
@@ -498,7 +512,7 @@ class SupremaApp:
         self.hud_question = tk.Label(
             panel, text="AGUARDANDO CHAMADA",
             bg=PANEL, fg=MUTED, anchor="w", justify="left",
-            font=("Noto Sans", 8, "bold"),
+            wraplength=398, font=("Noto Sans", 8, "bold"),
         )
         self.hud_question.pack(fill="x")
         self.hud_answer = tk.Label(
@@ -515,18 +529,145 @@ class SupremaApp:
 
     def _hud_start_drag(self, event) -> None:
         if self.hud is not None:
-            self._hud_drag_offset = (
-                event.x_root - self.hud.winfo_x(),
-                event.y_root - self.hud.winfo_y(),
-            )
+            x, y = self._hud_position
+            self._hud_drag_offset = (event.x_root - x, event.y_root - y)
 
     def _hud_drag(self, event) -> None:
         if self.hud is None or self._hud_drag_offset is None:
             return
         offset_x, offset_y = self._hud_drag_offset
-        x = max(0, event.x_root - offset_x)
-        y = max(0, event.y_root - offset_y)
+        x, y = clamp_position(
+            event.x_root - offset_x,
+            event.y_root - offset_y,
+            self.hud.winfo_width(),
+            self.hud.winfo_height(),
+            self.hud.winfo_screenwidth(),
+            self.hud.winfo_screenheight(),
+        )
+        self._hud_position = (x, y)
         self.hud.geometry(f"+{x}+{y}")
+
+    def _resize_hud(self) -> None:
+        if self.hud is None or self._hud_border is None:
+            return
+        try:
+            self.hud.update_idletasks()
+            requested = self._hud_border.winfo_reqheight() + 2
+            height = bounded_height(requested)
+            x, y = self._hud_position
+            x, y = clamp_position(
+                x, y, 440, height,
+                self.hud.winfo_screenwidth(),
+                self.hud.winfo_screenheight(),
+            )
+            self._hud_position = (x, y)
+            self.hud.geometry(f"440x{height}+{x}+{y}")
+        except tk.TclError:
+            pass
+
+    def _set_hud_status(self, status: str) -> None:
+        if self.hud_status is None:
+            return
+        normalized = status.upper()
+        self.hud_status.configure(text=normalized)
+        self._hud_pulse_active = any(
+            token in normalized
+            for token in ("OUVINDO", "ANALISANDO", "PENSANDO", "RESPONDENDO", "FALANDO")
+        )
+        if self._hud_pulse_active:
+            if self._hud_pulse_timer is None:
+                self._hud_pulse_on = False
+                self._pulse_hud_indicator()
+        else:
+            if self._hud_pulse_timer is not None:
+                try:
+                    self.root.after_cancel(self._hud_pulse_timer)
+                except tk.TclError:
+                    pass
+                self._hud_pulse_timer = None
+            if self.hud_indicator is not None:
+                self.hud_indicator.configure(fg=ACCENT)
+
+    def _pulse_hud_indicator(self) -> None:
+        if (
+            not self._hud_pulse_active
+            or self.hud_indicator is None
+            or self.hud is None
+        ):
+            self._hud_pulse_timer = None
+            return
+        self._hud_pulse_on = not self._hud_pulse_on
+        self.hud_indicator.configure(fg=ACCENT if self._hud_pulse_on else "#75808E")
+        self._hud_pulse_timer = self.root.after(520, self._pulse_hud_indicator)
+
+    def _animate_hud_alpha(self, target: float, on_complete=None) -> None:
+        if self.hud is None:
+            if on_complete is not None:
+                on_complete()
+            return
+        if self._hud_fade_timer is not None:
+            try:
+                self.root.after_cancel(self._hud_fade_timer)
+            except tk.TclError:
+                pass
+            self._hud_fade_timer = None
+        if not self._hud_alpha_supported:
+            if on_complete is not None:
+                on_complete()
+            return
+        try:
+            start = float(self.hud.attributes("-alpha"))
+        except (tk.TclError, TypeError, ValueError):
+            self._hud_alpha_supported = False
+            if on_complete is not None:
+                on_complete()
+            return
+
+        steps = 7
+        state = {"step": 0}
+
+        def tick() -> None:
+            if self.hud is None:
+                self._hud_fade_timer = None
+                return
+            state["step"] += 1
+            fraction = min(1.0, state["step"] / steps)
+            value = start + (target - start) * fraction
+            try:
+                self.hud.attributes("-alpha", value)
+            except tk.TclError:
+                self._hud_alpha_supported = False
+                self._hud_fade_timer = None
+                if on_complete is not None:
+                    on_complete()
+                return
+            if state["step"] >= steps:
+                self._hud_fade_timer = None
+                if on_complete is not None:
+                    on_complete()
+            else:
+                self._hud_fade_timer = self.root.after(16, tick)
+
+        self._hud_fade_timer = self.root.after(16, tick)
+
+    def _finish_hud_hide(self) -> None:
+        if self.hud is not None:
+            try:
+                self.hud.withdraw()
+            except tk.TclError:
+                pass
+        self._hud_pulse_active = False
+        if self._hud_pulse_timer is not None:
+            try:
+                self.root.after_cancel(self._hud_pulse_timer)
+            except tk.TclError:
+                pass
+            self._hud_pulse_timer = None
+        if self.hud_indicator is not None:
+            try:
+                self.hud_indicator.configure(fg=MUTED)
+            except tk.TclError:
+                pass
 
     def _show_hud(
         self,
@@ -556,14 +697,19 @@ class SupremaApp:
             if len(clean_answer) > 260:
                 clean_answer = clean_answer[:257].rstrip() + "…"
             self.hud_answer.configure(text=clean_answer)
-        self.hud_status.configure(text=status.upper())
+        self._resize_hud()
+        self._set_hud_status(status)
         try:
-            if not self.hud.winfo_viewable():
+            was_visible = self.hud.winfo_viewable()
+            if not was_visible:
+                if self._hud_alpha_supported:
+                    self.hud.attributes("-alpha", 0.0)
                 self.hud.deiconify()
             self.hud.lift()
             self.hud.attributes("-topmost", True)
+            self._animate_hud_alpha(0.96)
         except tk.TclError:
-            pass
+            self._hud_alpha_supported = False
 
     def _schedule_hud_hide(self, delay_ms: int = 7000) -> None:
         if self.hud is None:
@@ -579,9 +725,12 @@ class SupremaApp:
         self._hud_hide_timer = None
         if self.hud is not None:
             try:
-                self.hud.withdraw()
+                if self.hud.winfo_viewable():
+                    self._animate_hud_alpha(0.0, self._finish_hud_hide)
+                else:
+                    self._finish_hud_hide()
             except tk.TclError:
-                pass
+                self._finish_hud_hide()
 
     def _open_main_window(self) -> None:
         self._hide_hud()
@@ -1381,6 +1530,15 @@ class SupremaApp:
 
     def close(self) -> None:
         self._cancel_assistant_stream()
+        for timer in (self._hud_hide_timer, self._hud_fade_timer, self._hud_pulse_timer):
+            if timer is not None:
+                try:
+                    self.root.after_cancel(timer)
+                except tk.TclError:
+                    pass
+        self._hud_hide_timer = None
+        self._hud_fade_timer = None
+        self._hud_pulse_timer = None
         self.voice.stop()
         self.runtime.stop()
         if self.hud is not None:
