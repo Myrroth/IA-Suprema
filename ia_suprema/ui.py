@@ -411,12 +411,14 @@ class SupremaApp:
 
         def update_progress(progress: float) -> None:
             try:
-                self.root.after(
-                    0,
-                    lambda: self._render_assistant_stream(
+                def render() -> None:
+                    self._render_assistant_stream(
                         serial, start_mark, end_mark, answer, progress
-                    ),
-                )
+                    )
+                    if progress >= 1.0:
+                        self._schedule_hud_hide(4500)
+
+                self.root.after(0, render)
             except tk.TclError:
                 pass
 
@@ -424,16 +426,6 @@ class SupremaApp:
         started = self.voice.speak(answer, on_progress=update_progress)
         if started:
             self.hud_status.configure(text="LUMA • FALANDO")
-            original_update_progress = update_progress
-
-            def update_progress_and_hide(progress: float) -> None:
-                original_update_progress(progress)
-                if progress >= 1.0:
-                    self._schedule_hud_hide(4500)
-
-            # VoiceController owns playback timing; keep the overlay briefly
-            # after the final audio frame so the answer remains readable.
-            self.voice.speak = self.voice.speak
         else:
             self._typing_chars_per_second = 48.0
             self._render_assistant_stream(
