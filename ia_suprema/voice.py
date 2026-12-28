@@ -10,6 +10,9 @@ import time
 import unicodedata
 import wave
 from pathlib import Path
+from collections.abc import Callable
+
+from .formatting import speech_text
 
 VOICE_MODEL_DIR = Path.home() / ".local/share/ia-suprema/voice/vosk-model-small-pt-0.3"
 TTS_MODEL_PATH = Path.home() / ".local/share/ia-suprema/voice/tiny-voca-ptbr.onnx"
@@ -222,18 +225,24 @@ class VoiceController:
                 self._speech_stream = None
         self._speaking.clear()
 
-    def speak(self, text: str) -> None:
+    def speak(
+        self, text: str, on_progress: Callable[[float], None] | None = None
+    ) -> bool:
+        """Speak Markdown as plain text and optionally report playback progress."""
         if not self.running:
-            return
-        message = " ".join(text.split())[:700]
+            return False
+        message = " ".join(speech_text(text).split())[:700]
         if not message:
-            return
+            return False
         if TTS_MODEL_PATH.is_file():
-            self._start_neural_speech(message)
+            self._start_neural_speech(message, on_progress)
         else:
-            self._speak_espeak(message)
+            self._speak_espeak(message, on_progress)
+        return True
 
-    def _start_neural_speech(self, message: str) -> None:
+    def _start_neural_speech(
+        self, message: str, on_progress: Callable[[float], None] | None = None
+    ) -> None:
         with self._speech_lock:
             self._speech_stop.set()
             if self._speech_process and self._speech_process.poll() is None:
@@ -250,14 +259,18 @@ class VoiceController:
             self._speaking.set()
             threading.Thread(
                 target=self._play_neural_speech,
-                args=(message, stop_event),
+                args=(message, stop_event, on_progress),
                 name="suprema-neural-speech",
                 daemon=True,
             ).start()
 
-    def _play_neural_speech(self, message: str, stop_event: threading.Event) -> None:
+    def _play_neural_speech(
+        self, message: str, stop_event: threading.Event,
+        on_progress: Callable[[float], None] | None = None,
+    ) -> None:
         audio = None
         stream = None
+        fallback_needed = False
         try:
             import numpy as np
             import pyaudio
@@ -295,11 +308,15 @@ class VoiceController:
             for offset in range(0, len(pcm), chunk_bytes):
                 if stop_event.is_set() or self._stop.is_set():
                     break
-                stream.write(pcm[offset:offset + chunk_bytes])
+                chunk = pcm[offset:offset + chunk_bytes]
+                stream.write(chunk)
+                if on_progress is not None:
+                    on_progress(min(1.0, (offset + len(chunk)) / max(1, len(pcm))))
+            if not stop_event.is_set() and not self._stop.is_set() and on_progress is not None:
+                on_progress(1.0)
         except Exception as exc:
             self._emit("speech_fallback", str(exc))
-            if not stop_event.is_set() and not self._stop.is_set():
-                self._speak_espeak(message)
+            fallback_needed = not stop_event.is_set() and not self._stop.is_set()
         finally:
             if stream is not None:
                 try:
@@ -317,10 +334,17 @@ class VoiceController:
                     self._speech_stream = None
                 if self._tts_audio is audio:
                     self._tts_audio = None
-                if self._speech_stop is stop_event:
+                if self._speech_stop is stop_event and not fallback_needed:
                     self._speaking.clear()
 
-    def _speak_espeak(self, message: str) -> None:
+        # Start the fallback only after neural playback has released its
+        # stream; this keeps interruption and microphone state consistent.
+        if fallback_needed and not self._stop.is_set():
+            self._speak_espeak(message, on_progress)
+
+    def _speak_espeak(
+        self, message: str, on_progress: Callable[[float], None] | None = None
+    ) -> None:
         executable = shutil.which("espeak-ng")
         if not executable or not self.running or self._stop.is_set():
             return
@@ -338,15 +362,39 @@ class VoiceController:
             self._speaking.set()
         threading.Thread(
             target=self._feed_speech,
-            args=(process, message),
+            args=(process, message, on_progress),
             name="suprema-speech",
             daemon=True,
         ).start()
 
-    def _feed_speech(self, process: subprocess.Popen[bytes], message: str) -> None:
+    def _feed_speech(
+        self, process: subprocess.Popen[bytes], message: str,
+        on_progress: Callable[[float], None] | None = None,
+    ) -> None:
+        started = time.monotonic()
+        estimated_seconds = max(1.0, len(message.split()) * 60.0 / 145.0)
         try:
-            process.communicate(message.encode("utf-8"), timeout=30)
-        except (OSError, subprocess.TimeoutExpired):
+            if process.stdin is not None:
+                process.stdin.write(message.encode("utf-8"))
+                process.stdin.close()
+
+            while process.poll() is None:
+                if self._stop.is_set():
+                    process.terminate()
+                    break
+                if on_progress is not None:
+                    fraction = (time.monotonic() - started) / estimated_seconds
+                    on_progress(min(0.98, fraction * 0.98))
+                time.sleep(0.05)
+
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=2)
+            if process.returncode == 0 and not self._stop.is_set() and on_progress is not None:
+                on_progress(1.0)
+        except (OSError, subprocess.SubprocessError):
             try:
                 process.kill()
             except OSError:
