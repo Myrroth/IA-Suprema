@@ -16,7 +16,12 @@ def apply_circular_window_shape(window_id: int, size: int) -> bool:
     Returns False when no X display or Shape extension is available. This is
     best-effort because some Wayland-native backends do not expose an X display.
     """
-    if int(window_id) <= 0 or int(size) <= 0:
+    try:
+        window_id = int(window_id)
+        size = int(size)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if window_id <= 0 or size <= 0:
         return False
 
     x11_name = ctypes.util.find_library("X11")
