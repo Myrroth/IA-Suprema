@@ -23,6 +23,7 @@ from ia_suprema.config import DEFAULT_MODEL
 from ia_suprema.memory_monitor import read_memory_peak_bytes, read_memory_stats
 from scripts.download_model import MINIMUM_BYTES, SHA256 as MODEL_SHA256
 from scripts.download_voice_model import MODEL_DIR as VOICE_MODEL_DIR
+from ia_suprema.voice import ASR_MODEL_PATH, TTS_MODEL_PATH
 
 
 def sha256_file(path: Path) -> str:
@@ -177,9 +178,33 @@ def build_report() -> dict[str, Any]:
             required=required,
         )
 
-    for module, label in (("pyaudio", "Captura de áudio"), ("vosk", "Reconhecimento de voz")):
+    for module, label in (
+        ("pyaudio", "Captura de áudio"),
+        ("vosk", "Detecção da palavra de ativação"),
+        ("numpy", "NumPy para voz neural"),
+        ("onnxruntime", "ONNX Runtime CPU para fala neural"),
+    ):
         available, detail = check_python_module(module)
         add(label, "ok" if available else "warning", detail)
+
+    whisper_binary = shutil.which("whisper-cli")
+    add(
+        "Whisper.cpp",
+        "ok" if whisper_binary else "warning",
+        "whisper-cli encontrado." if whisper_binary else "Instale o pacote Arch 'whisper-cpp'.",
+    )
+    add(
+        "Modelo Whisper tiny",
+        "ok" if ASR_MODEL_PATH.is_file() else "warning",
+        "Modelo multilíngue instalado." if ASR_MODEL_PATH.is_file()
+        else "Execute scripts/download_asr_model.py.",
+    )
+    add(
+        "Modelo neural pt-BR",
+        "ok" if TTS_MODEL_PATH.is_file() else "warning",
+        "Modelo ONNX instalado." if TTS_MODEL_PATH.is_file()
+        else "Execute scripts/download_tts_model.py; eSpeak NG continua como alternativa.",
+    )
 
     voice_model = (VOICE_MODEL_DIR / "am").is_dir()
     add(
