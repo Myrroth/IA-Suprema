@@ -3,7 +3,7 @@ import unittest
 import zipfile
 from pathlib import Path
 from scripts.download_voice_model import find_model_dir, is_vosk_model, safe_extract
-from ia_suprema.voice import (parse_voice_utterance, normalize_phrase, strip_asr_wake_prefix, is_wake_trigger, normalize_known_software_terms, configure_vosk_recognizer, VOSK_ENDPOINT_START_MAX, VOSK_ENDPOINT_SILENCE, VOSK_ENDPOINT_MAX, LIVE_WHISPER_PROFILE, WHISPER_PROMPT)
+from ia_suprema.voice import (parse_voice_utterance, normalize_phrase, strip_asr_wake_prefix, is_wake_trigger, normalize_known_software_terms, normalize_common_asr_mishearing, configure_vosk_recognizer, VOSK_ENDPOINT_START_MAX, VOSK_ENDPOINT_SILENCE, VOSK_ENDPOINT_MAX, LIVE_WHISPER_PROFILE, WHISPER_PROMPT)
 
 class VoiceParsingTests(unittest.TestCase):
     def test_luma_wake_word_alone(self):
@@ -12,35 +12,22 @@ class VoiceParsingTests(unittest.TestCase):
     def test_luma_wake_word_with_command(self):
         self.assertEqual(parse_voice_utterance("Luma, abra o Brave"), ("command", "abra o Brave"))
 
-    def test_old_suprema_wake_word_remains_as_legacy_alias(self):
-        self.assertEqual(parse_voice_utterance("Suprema, abra o navegador"), ("command", "abra o navegador"))
+    def test_suprema_is_no_longer_a_wake_word(self):
+        self.assertEqual(parse_voice_utterance("Suprema"), ("ignore", ""))
+        self.assertEqual(parse_voice_utterance("Suprema, abra o navegador"), ("ignore", ""))
+        self.assertEqual(parse_voice_utterance("Ei Suprema, crie uma pasta"), ("ignore", ""))
+        for phrase in ("suprema", "ei suprema", "sua prima", "supe uma", "su pre ma"):
+            self.assertFalse(is_wake_trigger(phrase), phrase)
 
-    def test_wake_word_alone(self):
-        self.assertEqual(parse_voice_utterance("Suprema"), ("wake", ""))
-
-    def test_wake_word_with_command(self):
-        self.assertEqual(parse_voice_utterance("Suprema, abre meu jogo"), ("command", "abre meu jogo"))
-
-    def test_wake_word_command_preserves_accents(self):
-        self.assertEqual(
-            parse_voice_utterance("Suprema, crie uma pasta para minha ação"),
-            ("command", "crie uma pasta para minha ação"),
-        )
-
-    def test_two_word_wake_phrase_preserves_command_accents(self):
-        self.assertEqual(
-            parse_voice_utterance("Ei Suprema, abra o projeto de programação"),
-            ("command", "abra o projeto de programação"),
-        )
 
     def test_partial_wake_word_triggers_immediate_interrupt(self):
         self.assertTrue(is_wake_trigger("luma"))
         self.assertTrue(is_wake_trigger("Luma, abre o Brave"))
         self.assertTrue(is_wake_trigger("luna"))
         self.assertTrue(is_wake_trigger("lu ma"))
-        self.assertTrue(is_wake_trigger("suprema"))
-        self.assertTrue(is_wake_trigger("Suprema, abre o navegador"))
-        self.assertTrue(is_wake_trigger("sua prima, abre o navegador"))
+        self.assertFalse(is_wake_trigger("suprema"))
+        self.assertFalse(is_wake_trigger("Suprema, abre o navegador"))
+        self.assertFalse(is_wake_trigger("sua prima, abre o navegador"))
         self.assertFalse(is_wake_trigger("minha prima está chegando"))
         self.assertFalse(is_wake_trigger("a lua está bonita"))
         self.assertFalse(is_wake_trigger("abre o navegador"))
@@ -95,11 +82,35 @@ class VoiceParsingTests(unittest.TestCase):
         self.assertIn("compras", WHISPER_PROMPT)
         self.assertIn("Brave Browser", WHISPER_PROMPT)
         self.assertIn("Luma", WHISPER_PROMPT)
+        self.assertIn("que horas são", WHISPER_PROMPT)
+        self.assertNotIn("IA Suprema", WHISPER_PROMPT)
 
     def test_breve_asr_mishearing_is_corrected_only_in_browser_context(self):
         self.assertEqual(normalize_known_software_terms("Abra o Brevê"), "Abra o Brave")
         self.assertEqual(normalize_known_software_terms("Abra o navegador Breve"), "Abra o navegador Brave")
         self.assertEqual(normalize_known_software_terms("Escreva uma breve descrição"), "Escreva uma breve descrição")
+
+    def test_oracao_asr_error_is_corrected_only_in_time_questions(self):
+        self.assertEqual(
+            normalize_common_asr_mishearing("Que oração são agora?"),
+            "Que horas são agora?",
+        )
+        self.assertEqual(
+            normalize_common_asr_mishearing("Que oracao sao?"),
+            "Que horas sao?",
+        )
+        self.assertEqual(
+            normalize_common_asr_mishearing("Que oração é agora?"),
+            "Que hora é agora?",
+        )
+        self.assertEqual(
+            normalize_common_asr_mishearing("Vou fazer uma oração."),
+            "Vou fazer uma oração.",
+        )
+        self.assertEqual(
+            normalize_common_asr_mishearing("A oração é importante."),
+            "A oração é importante.",
+        )
 
     def test_whisper_profile_rejects_unknown_name(self):
         from ia_suprema.voice import build_whisper_command
@@ -143,20 +154,17 @@ class VoiceParsingTests(unittest.TestCase):
 
 
 
-    def test_strip_whisper_sua_prima_wake_mishearing(self):
-        self.assertEqual(strip_asr_wake_prefix("Sua prima, tudo bem?"), "tudo bem?")
+    def test_strip_whisper_luna_wake_mishearing(self):
+        self.assertEqual(strip_asr_wake_prefix("Luna, tudo bem?"), "tudo bem?")
 
-    def test_strip_whisper_supe_uma_wake_mishearing(self):
-        self.assertEqual(strip_asr_wake_prefix("Supe uma, me informe sobre CachyOS"), "me informe sobre CachyOS")
+    def test_strip_whisper_spaced_luma_wake_mishearing(self):
+        self.assertEqual(strip_asr_wake_prefix("Lu ma, abra o Godot"), "abra o Godot")
 
-    def test_strip_whisper_tu_prena_wake_mishearing(self):
-        self.assertEqual(strip_asr_wake_prefix("Tu prena, fazer uma lista de compras"), "fazer uma lista de compras")
-
-    def test_strip_whisper_spaced_wake_mishearing(self):
-        self.assertEqual(strip_asr_wake_prefix("Su pre ma, abra o Godot"), "abra o Godot")
+    def test_old_suprema_transcript_is_not_stripped_as_a_wake_word(self):
+        self.assertEqual(strip_asr_wake_prefix("Suprema, tudo bem?"), "Suprema, tudo bem?")
 
     def test_wake_only_transcript_returns_empty(self):
-        self.assertEqual(strip_asr_wake_prefix("Sua prima"), "")
+        self.assertEqual(strip_asr_wake_prefix("Luma"), "")
 
     def test_unrelated_command_is_not_modified(self):
         self.assertEqual(strip_asr_wake_prefix("Faça uma lista de compras"), "Faça uma lista de compras")
