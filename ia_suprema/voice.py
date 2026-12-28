@@ -29,6 +29,28 @@ def normalize_phrase(text: str) -> str:
     return " ".join(value.split())
 
 
+def strip_asr_wake_prefix(text: str) -> str:
+    """Remove the wake name when Whisper writes 'Suprema' as 'sua prima'.
+
+    Call this only after Vosk has independently detected the wake phrase;
+    ordinary spoken commands containing those words must remain unchanged.
+    """
+    raw = text.strip()
+    normalized = normalize_phrase(raw)
+    prefixes = (
+        "ei suprema", "hey suprema", "suprema",
+        "ei sua prima", "hey sua prima", "sua prima",
+    )
+    for prefix in prefixes:
+        if normalized == prefix:
+            return ""
+        if normalized.startswith(prefix + " "):
+            words = raw.split()
+            remainder = " ".join(words[len(prefix.split()):])
+            return remainder.lstrip(" \\t,.;:!?-—–")
+    return raw
+
+
 def parse_voice_utterance(text: str, *, waiting_for_command: bool = False,
                           confirmation_pending: bool = False) -> tuple[str, str]:
     phrase = normalize_phrase(text)
@@ -408,15 +430,18 @@ class VoiceController:
                                 waiting, waiting_until = True, time.monotonic() + 30
                             elif action == "command":
                                 transcript = self._transcribe_with_whisper(utterance_frames) or phrase
-                                recognized_action, recognized_payload = parse_voice_utterance(transcript)
-                                if recognized_action == "command":
-                                    self._emit("command", recognized_payload)
-                                elif recognized_action == "ignore" and transcript.strip():
-                                    # The wake phrase was already recognized by Vosk;
-                                    # Whisper may omit it and return only the command.
-                                    self._emit("command", transcript.strip())
+                                cleaned = strip_asr_wake_prefix(transcript)
+                                if cleaned:
+                                    # Vosk already confirmed the activation word.
+                                    # Trust that detection and correct Whisper's
+                                    # common "sua prima" rendering of "Suprema".
+                                    self._emit("command", cleaned)
                                 else:
-                                    self._emit("command", payload)
+                                    # Whisper heard only the wake name. Keep the
+                                    # command window open instead of sending an
+                                    # empty or nonsensical request to the agent.
+                                    self._emit("wake")
+                                    waiting, waiting_until = True, time.monotonic() + 30
                         recognizer.Reset()
                         utterance_frames.clear()
 
