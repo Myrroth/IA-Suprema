@@ -56,6 +56,17 @@ def strip_asr_wake_prefix(text: str) -> str:
     return raw
 
 
+def is_wake_trigger(text: str) -> bool:
+    """Detect the activation phrase in partial Vosk results."""
+    phrase = normalize_phrase(text)
+    variants = (
+        "ei suprema", "hey suprema", "suprema",
+        "ei sua prima", "hey sua prima", "sua prima",
+        "supe uma", "super uma", "tu prena", "su pre ma", "suprena",
+    )
+    return any(phrase == item or phrase.startswith(item + " ") for item in variants)
+
+
 def parse_voice_utterance(text: str, *, waiting_for_command: bool = False,
                           confirmation_pending: bool = False) -> tuple[str, str]:
     phrase = normalize_phrase(text)
@@ -437,9 +448,31 @@ class VoiceController:
                     if len(utterance_frames) > MAX_UTTERANCE_FRAMES:
                         del utterance_frames[: len(utterance_frames) - MAX_UTTERANCE_FRAMES]
 
-                    if recognizer.AcceptWaveform(frame):
+                    waveform_complete = recognizer.AcceptWaveform(frame)
+                    if waveform_complete:
                         result = json.loads(recognizer.Result())
                         phrase = result.get("text", "").strip()
+                    else:
+                        phrase = ""
+                        if self._speaking.is_set():
+                            # Partial recognition makes "Suprema" an immediate
+                            # interrupt command instead of waiting for the TTS
+                            # sentence to end and the microphone endpoint to close.
+                            try:
+                                partial = json.loads(recognizer.PartialResult()).get("partial", "")
+                            except (ValueError, TypeError):
+                                partial = ""
+                            if is_wake_trigger(partial):
+                                self.stop_speaking()
+                                waiting = True
+                                waiting_until = time.monotonic() + 30
+                                recognizer.Reset()
+                                utterance_frames.clear()
+                                self._emit("interrupted")
+                                self._emit("wake")
+                                continue
+
+                    if waveform_complete:
                         if phrase and self._speaking.is_set():
                             heard_action, _ = parse_voice_utterance(
                                 phrase, confirmation_pending=self._confirmation_pending
