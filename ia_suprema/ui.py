@@ -703,13 +703,21 @@ class SupremaApp:
             was_visible = self.hud.winfo_viewable()
             if not was_visible:
                 if self._hud_alpha_supported:
-                    self.hud.attributes("-alpha", 0.0)
+                    try:
+                        self.hud.attributes("-alpha", 0.0)
+                    except tk.TclError:
+                        self._hud_alpha_supported = False
                 self.hud.deiconify()
             self.hud.lift()
-            self.hud.attributes("-topmost", True)
-            self._animate_hud_alpha(0.96)
         except tk.TclError:
-            self._hud_alpha_supported = False
+            # A compositor may reject lift/topmost requests while still allowing
+            # the Toplevel to be displayed. Do not let that suppress the HUD.
+            pass
+        try:
+            self.hud.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        self._animate_hud_alpha(0.96)
 
     def _schedule_hud_hide(self, delay_ms: int = 7000) -> None:
         if self.hud is None:

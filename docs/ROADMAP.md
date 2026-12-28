@@ -59,8 +59,7 @@ O protocolo dos ciclos e a separação entre benchmark e fine-tuning estão desc
 - [x] No HUD, ocultar histórico, logs, chamadas de ferramenta e estados internos; manter somente a resposta final e um status discreto.
 - [x] Permitir expandir a conversa completa pelo botão do HUD; fechar o painel principal apenas o oculta, mantendo a Luma ativa em segundo plano.
 - [x] Migrar a interface atual para uma paleta grafite/cinza-prata.
-- [x] Adicionar transição curta de opacidade, indicador pulsante em estados ativos, altura responsiva e movimentação limitada aos limites da tela.
-- [ ] Validar a sobreposição, transparência e foco no KDE Plasma/Wayland em uma sessão real.
+- [ ] Refinar animações leves, contorno translúcido, sombra e indicador de escuta sem atrapalhar a janela ativa.
 
 ## Marco 6 — Controle visual do desktop
 - [ ] Capturar a janela ou tela solicitada localmente e interpretar seus elementos.

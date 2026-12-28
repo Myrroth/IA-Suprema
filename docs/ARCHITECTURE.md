@@ -3,12 +3,10 @@
 ## Interface flutuante
 
 A interface principal continua sendo o painel completo de conversa. Um segundo
-Toplevel independente apresenta apenas a última pergunta, a resposta e um status curto.
-O HUD é arrastável, ajusta a altura conforme o conteúdo, limita sua posição aos limites
-da tela, faz uma transição curta de opacidade e pulsa discretamente o indicador durante
-escuta, análise e fala. O botão de expansão reabre o painel completo. Fechar o painel
-principal apenas o oculta e mantém a sessão de voz ativa; o botão de energia no HUD
-encerra o aplicativo.
+Toplevel independente apresenta apenas a última pergunta, a resposta e um status curto;
+ele é arrastável, translúcido e solicita ao gerenciador de janelas a posição sempre no topo.
+O botão de expansão reabre o painel completo. Fechar o painel principal apenas o oculta
+e mantém a sessão de voz ativa; o botão de energia no HUD encerra o aplicativo.
 
 No KDE Plasma/Wayland, a permanência acima de todas as janelas depende das regras do
 compositor e da camada XWayland usada pelo Tk. O código solicita `-topmost` e transparência
@@ -18,7 +16,7 @@ quando disponíveis, mas a confirmação visual precisa ser feita na sessão rea
 CachyOS/Arch x86_64, Intel Core i5-12450H, 8 GB de RAM. GPU dedicada não é requisito; llama.cpp é iniciado com --n-gpu-layers 0.
 
 ## Componentes
-1. Tkinter: painel de conversa e HUD flutuante em paleta grafite/cinza-prata.
+1. Tkinter: interface desktop atual, em paleta grafite; HUD flutuante previsto para o próximo marco.
 2. SupremaAgent: contexto, parser JSON, cadeia autônoma allowlisted e validação das ferramentas.
 3. ToolExecutor: ferramentas fixas, sem shell genérico; autonomia persistente configurável e acesso controlado à pasta pessoal.
 4. ConversationMemory: histórico SQLite local e fatos duradouros explícitos, injetados no contexto com orçamento de 1.200 caracteres.
@@ -35,11 +33,7 @@ llama-server --host 127.0.0.1 --port 12345 --ctx-size 2048 --threads 6 --threads
 O script cria um scope systemd do usuário com MemoryHigh=3584M, MemoryMax=4G e MemorySwapMax=0. A GUI, llama-server e a voz ficam no mesmo cgroup. O aplicativo lê memory.current, memory.max e memory.peak e mostra RAM atual e pico no cabeçalho. Se cgroup v2 ou systemd do usuário não estiver disponível, a inicialização é bloqueada. O limite não inclui KDE nem outros aplicativos. MemoryMax impede ultrapassar 4 GiB, mas o kernel pode encerrar processos dentro do cgroup se houver pressão de memória; o pico real e a velocidade ainda precisam ser medidos no notebook.
 
 ## Estado e próximos passos
-A voz local em português, ativação exclusiva por Luma, reconhecimento Whisper Quality,
-resposta determinística para perguntas sobre o horário local, autonomia contínua com allowlist,
-acesso opcional à pasta pessoal, diagnóstico, leitura/edição com backup, abertura de aplicativos
-e HUD flutuante fazem parte da versão atual. O controle visual do desktop no Wayland e a pesquisa
-interna com fontes confiáveis continuam no roteiro; ainda não são capacidades implementadas.
+A voz local em português, ativação por Luma (com alias Suprema na transição), reconhecimento Quality, autonomia contínua allowlisted, acesso opcional à pasta pessoal, diagnóstico, leitura/edição com backup e abertura de aplicativos/projetos fazem parte da fundação. HUD flutuante, controle de mouse/teclado no Wayland e pesquisa interna com fontes confiáveis permanecem no roteiro; não são capacidades implementadas nesta versão.
 
 
 ## Processos abertos pela IA
