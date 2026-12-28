@@ -28,6 +28,14 @@ if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$HOME/.local/share/applications" || true
 fi
 
-echo "Instalação concluída. Baixe o modelo com:"
+echo
+echo "Instalando os modelos de voz offline..."
+if ! bash "$ROOT/scripts/setup_voice.sh"; then
+  echo "AVISO: a instalação de voz ficou incompleta. Execute depois:"
+  echo "  cd \"$ROOT\" && bash scripts/setup_voice.sh"
+fi
+
+echo
+echo "Instalação concluída. Baixe o modelo de linguagem com:"
 echo "  python '$ROOT/scripts/download_model.py'"
 echo "Depois abra IA Suprema pelo menu de aplicativos."
