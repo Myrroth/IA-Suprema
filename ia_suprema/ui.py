@@ -224,7 +224,7 @@ class SupremaApp:
     def _append(self, role: str, text: str) -> None:
         labels = {"user": "VOCÊ", "assistant": "LUMA", "system": "SISTEMA", "result": "RESULTADO", "action": "CONFIRMAÇÃO NECESSÁRIA", "error": "ERRO"}
         self.chat.configure(state="normal")
-        self.chat.insert("end", labels.get(role, "SUPREMA") + "\n", role)
+        self.chat.insert("end", labels.get(role, "LUMA") + "\n", role)
         if role == "assistant":
             self._insert_markdown(text, role)
         else:
@@ -892,7 +892,7 @@ class SupremaApp:
                     self.voice_button.configure(text="Ativar voz", fg=ACCENT)
                     self._append("error", "Voz indisponível: " + payload)
                 elif event == "listening":
-                    self._status("MICROFONE ATIVO • DIGA SUPREMA", ACCENT)
+                    self._status("MICROFONE ATIVO • DIGA LUMA", ACCENT)
                 elif event == "microphone_fallback":
                     self._append("system", payload)
                 elif event == "speech_fallback" and not self._voice_fallback_notified:
@@ -1055,7 +1055,7 @@ class SupremaApp:
                 "key": "Memória",
             }
             preview_lines = [
-                result.get("reason", "A Suprema precisa da sua autorização."),
+                result.get("reason", "A Luma precisa da sua autorização."),
                 "",
                 f"Operação: {labels.get(tool, 'Ação solicitada')}",
             ]
