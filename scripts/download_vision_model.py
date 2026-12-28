@@ -50,7 +50,7 @@ def download(partial: Path) -> None:
                 status = getattr(response, "status", 200)
                 if status == 206:
                     match = re.fullmatch(
-                        r"bytes (\\d+)-(\\d+)/(\\d+|\\*)",
+                        r"bytes (\d+)-(\d+)/(\d+|\*)",
                         response.headers.get("Content-Range", ""),
                     )
                     if not match or int(match.group(1)) != offset:
@@ -75,7 +75,7 @@ def download(partial: Path) -> None:
                         if total:
                             percent = min(100, int(downloaded * 100 / total))
                             print(
-                                f"\\r{downloaded / 1e6:.0f} / {total / 1e6:.0f} MB ({percent}%)",
+                                f"\r{downloaded / 1e6:.0f} / {total / 1e6:.0f} MB ({percent}%)",
                                 end="",
                                 flush=True,
                             )
@@ -92,7 +92,7 @@ def download(partial: Path) -> None:
             saved = partial.stat().st_size if partial.exists() else 0
             delay = min(2 ** attempt, 30)
             print(
-                f"\\nConexão interrompida: {exc}. {saved / 1e6:.0f} MB preservados; "
+                f"\nConexão interrompida: {exc}. {saved / 1e6:.0f} MB preservados; "
                 f"tentarei novamente em {delay}s."
             )
             time.sleep(delay)
