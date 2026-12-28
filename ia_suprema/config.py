@@ -21,7 +21,8 @@ class Settings:
     threads: int = 6
     memory_limit: str = "4G"
     approved_roots: list[str] = field(default_factory=list)
-    voice_autostart: bool = False
+    voice_autostart: bool = True
+    voice_autostart_configured: bool = False
 
     @classmethod
     def load(cls) -> "Settings":
@@ -58,10 +59,18 @@ class Settings:
             result.threads = 6
         result.host, result.port, result.memory_limit = "127.0.0.1", 12345, "4G"
         if not isinstance(result.voice_autostart, bool):
-            result.voice_autostart = False
+            result.voice_autostart = True
+        if not isinstance(result.voice_autostart_configured, bool):
+            result.voice_autostart_configured = False
+        # Migrate the former opt-in default to hands-free mode once. A later
+        # explicit checkbox change sets voice_autostart_configured and is kept.
+        voice_migrated = not result.voice_autostart_configured
+        if voice_migrated:
+            result.voice_autostart = True
+            result.voice_autostart_configured = True
         result.approved_roots = result.clean_roots(result.approved_roots)
-        # Persist safe migrations so every launch uses the same context setting.
-        if result.context_size != data.get("context_size", 2048):
+        # Persist safe migrations so every launch uses the same settings.
+        if result.context_size != data.get("context_size", 2048) or voice_migrated:
             result.save()
         return result
 
