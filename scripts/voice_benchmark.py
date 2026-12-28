@@ -48,6 +48,12 @@ COMMAND_CASES = [
     ("command_10", "Pesquise informações sobre cursos técnicos de informática."),
     ("command_11", "Abra o terminal e mostre a versão do Python."),
     ("command_12", "Quero conversar um pouco, sem fazer nenhuma tarefa."),
+    ("command_13", "Verifique o que está ocupando espaço no SSD."),
+    ("command_14", "Quero conversar sem fazer nenhuma tarefa."),
+    ("command_15", "Abra o terminal e mostre a versão do Python."),
+    ("command_16", "Faça uma lista de compras básicas."),
+    ("command_17", "Pare de falar e escute meu próximo comando."),
+    ("command_18", "Crie uma pasta chamada Estudos em Documentos."),
 ]
 WAKE_CASES = [
     ("wake_01", "Suprema"),
