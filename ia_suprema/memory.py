@@ -1,5 +1,6 @@
 from __future__ import annotations
 import sqlite3
+import uuid
 from pathlib import Path
 
 class ConversationMemory:
@@ -13,7 +14,8 @@ class ConversationMemory:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
                     content TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    session_id TEXT NOT NULL
                 )"""
             )
             connection.execute(
@@ -23,6 +25,14 @@ class ConversationMemory:
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )"""
             )
+            columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(messages)")
+            }
+            if "session_id" not in columns:
+                connection.execute(
+                    "ALTER TABLE messages ADD COLUMN session_id TEXT NOT NULL DEFAULT 'legacy'"
+                )
+        self.session_id = uuid.uuid4().hex
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.database, timeout=10)
@@ -35,15 +45,16 @@ class ConversationMemory:
             raise ValueError("Papel de conversa inválido.")
         with self._connect() as connection:
             connection.execute(
-                "INSERT INTO messages(role, content) VALUES (?, ?)",
-                (role, content[:12000]),
+                "INSERT INTO messages(role, content, session_id) VALUES (?, ?, ?)",
+                (role, content[:12000], self.session_id),
             )
 
     def recent(self, limit: int = 10) -> list[dict[str, str]]:
         limit = min(20, max(1, int(limit)))
         with self._connect() as connection:
             rows = connection.execute(
-                "SELECT role, content FROM messages ORDER BY id DESC LIMIT ?", (limit,)
+                "SELECT role, content FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT ?",
+                (self.session_id, limit),
             ).fetchall()
         return [{"role": role, "content": content} for role, content in reversed(rows)]
 
@@ -114,4 +125,6 @@ class ConversationMemory:
 
     def clear(self) -> None:
         with self._connect() as connection:
-            connection.execute("DELETE FROM messages")
+            connection.execute(
+                "DELETE FROM messages WHERE session_id = ?", (self.session_id,)
+            )
