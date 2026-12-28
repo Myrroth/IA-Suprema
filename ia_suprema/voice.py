@@ -29,10 +29,14 @@ VOSK_ENDPOINT_MAX = 25.0
 
 # Whisper decoding profiles. "quality" favors fewer omissions on short commands;
 # the benchmark script also runs "fast" so the trade-off is measurable locally.
+# Prefer terms that the microphone benchmark showed Whisper confusing.
 WHISPER_PROMPT = (
     "CachyOS, Cachy OS, Cachy Linux, Arch Linux, Linux, KDE Plasma, Wayland, "
-    "Acer Aspire, Godot, ComfyUI, Ollama, Qwen, Python, IA Suprema, português brasileiro."
+    "Acer Aspire, Godot, ComfyUI, Ollama, Qwen, Python, IA Suprema, "
+    "SSD, armazenamento, ocupando, compras, Documentos, "
+    "pare de falar, sem fazer, mostre, português brasileiro."
 )
+LIVE_WHISPER_PROFILE = "fast"
 WHISPER_PROFILES = {
     "fast": {"best_of": 1, "beam_size": 1, "threads": 4, "no_fallback": True},
     "quality": {"best_of": 5, "beam_size": 5, "threads": 4, "no_fallback": False},
@@ -478,7 +482,8 @@ class VoiceController:
                 audio_file.writeframes(b"".join(frames))
 
             args = build_whisper_command(
-                executable, ASR_MODEL_PATH, temp_path, profile="quality"
+                executable, ASR_MODEL_PATH, temp_path,
+                profile=LIVE_WHISPER_PROFILE,
             )
             process = subprocess.Popen(
                 args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
