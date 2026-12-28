@@ -463,7 +463,7 @@ class SupremaApp:
                 fromfile="antes",
                 tofile="depois",
             ))
-            preview = "\\n".join([
+            preview = "\n".join([
                 result.get("reason", "Alteração de arquivo solicitada."),
                 "",
                 "Operação: editar um trecho",
@@ -476,8 +476,8 @@ class SupremaApp:
         elif tool in {"create_file", "replace_file"}:
             content_preview = str(arguments.get("content", ""))
             if len(content_preview) > 4000:
-                content_preview = content_preview[:4000] + "\\n... prévia reduzida."
-            preview = "\\n".join([
+                content_preview = content_preview[:4000] + "\n... prévia reduzida."
+            preview = "\n".join([
                 result.get("reason", "Alteração de arquivo solicitada."),
                 "",
                 f"Operação: { 'criar arquivo' if tool == 'create_file' else 'substituir arquivo' }",
@@ -490,7 +490,7 @@ class SupremaApp:
                 + (" Um backup será criado." if tool == "replace_file" else ""),
             ])
         elif tool == "remember_fact":
-            preview = "\\n".join([
+            preview = "\n".join([
                 result.get("reason", "Salvar informação duradoura."),
                 "",
                 "Memória a salvar:",
