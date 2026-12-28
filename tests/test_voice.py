@@ -3,7 +3,7 @@ import unittest
 import zipfile
 from pathlib import Path
 from scripts.download_voice_model import find_model_dir, is_vosk_model, safe_extract
-from ia_suprema.voice import parse_voice_utterance, normalize_phrase, strip_asr_wake_prefix, is_wake_trigger
+from ia_suprema.voice import (parse_voice_utterance, normalize_phrase, strip_asr_wake_prefix, is_wake_trigger, configure_vosk_recognizer, VOSK_ENDPOINT_START_MAX, VOSK_ENDPOINT_SILENCE, VOSK_ENDPOINT_MAX)
 
 class VoiceParsingTests(unittest.TestCase):
     def test_wake_word_alone(self):
@@ -29,6 +29,30 @@ class VoiceParsingTests(unittest.TestCase):
         self.assertTrue(is_wake_trigger("Suprema, abre o navegador"))
         self.assertTrue(is_wake_trigger("sua prima, abre o navegador"))
         self.assertFalse(is_wake_trigger("abre o navegador"))
+
+    def test_vosk_endpointer_uses_pause_tolerant_delays_when_supported(self):
+        class FakeRecognizer:
+            delays = None
+
+            def SetEndpointerDelays(self, start_max, end_delay, max_length):
+                self.delays = (start_max, end_delay, max_length)
+
+        recognizer = FakeRecognizer()
+        self.assertTrue(configure_vosk_recognizer(recognizer))
+        self.assertEqual(
+            recognizer.delays,
+            (
+                VOSK_ENDPOINT_START_MAX,
+                VOSK_ENDPOINT_SILENCE,
+                VOSK_ENDPOINT_MAX,
+            ),
+        )
+
+    def test_vosk_endpointer_supports_older_bindings(self):
+        class LegacyRecognizer:
+            pass
+
+        self.assertFalse(configure_vosk_recognizer(LegacyRecognizer()))
 
     def test_whisper_quality_profile_uses_beam_search_and_fallback(self):
         from ia_suprema.voice import build_whisper_command
