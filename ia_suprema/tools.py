@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import APP_DATA_DIR, Settings
+from .memory_diagnostics import analyze_memory_usage
 
 
 class SafetyError(ValueError):
@@ -42,6 +43,7 @@ def _reject_sensitive_memory(key: str, value: str) -> None:
 TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "list_directory", "description": "Lista uma pasta aprovada.", "arguments": {"path": "caminho da pasta"}},
     {"name": "analyze_storage", "description": "Analisa somente leitura o espaço ocupado dentro de uma pasta aprovada; mostra uso do volume, maiores pastas de primeiro nível e maiores arquivos. Não apaga nem altera nada.", "arguments": {"path": "pasta aprovada para analisar"}},
+    {"name": "analyze_memory", "description": "Consulta somente leitura a RAM física, memória disponível, cache, swap e os 10 processos com maior uso de RAM. Não altera nada e não precisa de pasta aprovada.", "arguments": {}},
     {"name": "read_file", "description": "Lê texto aprovado até 256 KiB e retorna SHA-256; pode ler intervalo por linha.", "arguments": {"path": "caminho", "start_line": "linha inicial opcional", "end_line": "linha final opcional"}},
     {"name": "create_directory", "description": "Cria uma pasta dentro de uma pasta aprovada.", "arguments": {"path": "caminho da nova pasta"}},
     {"name": "search_text", "description": "Busca texto em arquivos de uma pasta aprovada, ignorando diretórios de dependências.", "arguments": {"path": "pasta", "query": "texto para procurar"}},
@@ -305,6 +307,13 @@ class ToolExecutor:
             lines.extend(f"- {human_size(size)} — {file_path}" for size, file_path in files)
         lines.append("\nObservação: o cálculo usa blocos alocados reportados pelo sistema, deduplica hard links e não segue links simbólicos nem atravessa para outro volume. Em Btrfs, snapshots e dados compartilhados podem fazer o total do volume diferir da soma desta pasta.")
         return "\n".join(lines)[:9000]
+
+    def _tool_analyze_memory(self) -> str:
+        """Read physical RAM counters and the largest processes from Linux /proc."""
+        try:
+            return analyze_memory_usage()
+        except RuntimeError as exc:
+            raise SafetyError(str(exc)) from exc
 
     def _tool_list_directory(self, path: str) -> str:
         folder = self.resolve_path(path, must_exist=True)
