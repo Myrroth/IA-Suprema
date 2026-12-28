@@ -122,7 +122,7 @@ def strip_asr_wake_prefix(text: str) -> str:
         if normalized.startswith(prefix + " "):
             words = raw.split()
             remainder = " ".join(words[len(prefix.split()):])
-            return remainder.lstrip(" \\t,.;:!?-—–")
+            return remainder.lstrip(" \t,.;:!?-—–")
     return raw
 
 
