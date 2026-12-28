@@ -2,7 +2,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from scripts.download_voice_model import safe_extract
+from scripts.download_voice_model import is_vosk_model, safe_extract
 from ia_suprema.voice import parse_voice_utterance, normalize_phrase
 
 class VoiceParsingTests(unittest.TestCase):
@@ -58,6 +58,32 @@ class VoiceParsingTests(unittest.TestCase):
 
     def test_punctuation_and_case(self):
         self.assertEqual(normalize_phrase(" SUPREMA!!! "), "suprema")
+
+
+    def test_legacy_vosk_layout_with_root_final_mdl(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "vosk-model-small-pt-0.3"
+            root.mkdir()
+            (root / "final.mdl").write_bytes(b"model")
+            (root / "HCLr.fst").write_bytes(b"graph")
+            (root / "Gr.fst").write_bytes(b"graph")
+            self.assertTrue(is_vosk_model(root))
+
+    def test_modern_vosk_layout_with_am_and_graph(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "model"
+            (root / "am").mkdir(parents=True)
+            (root / "graph").mkdir()
+            (root / "am" / "final.mdl").write_bytes(b"model")
+            (root / "graph" / "HCLr.fst").write_bytes(b"graph")
+            self.assertTrue(is_vosk_model(root))
+
+    def test_incomplete_vosk_directory_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "model"
+            root.mkdir()
+            (root / "final.mdl").write_bytes(b"model")
+            self.assertFalse(is_vosk_model(root))
 
     def test_zip_extraction_rejects_path_traversal(self):
         with tempfile.TemporaryDirectory() as temporary:
