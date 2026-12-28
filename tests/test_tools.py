@@ -65,6 +65,15 @@ class ToolSecurityTests(unittest.TestCase):
         with self.assertRaises(SafetyError):
             tools.validate("analyze_memory", {"path": "/home"})
 
+    def test_local_time_tool_returns_computer_date_and_time(self):
+        result = self.tools.execute("get_local_time", {})
+        self.assertRegex(result, r"^Agora são \\d{2}h\\d{2}\\. Hoje é ")
+        self.assertRegex(result, r"\\bde \\d{4}\\.$")
+
+    def test_local_time_tool_rejects_arguments(self):
+        with self.assertRaises(SafetyError):
+            self.tools.validate("get_local_time", {"timezone": "UTC"})
+
     def test_unlisted_tool_blocked(self):
         with self.assertRaises(SafetyError):
             self.tools.execute("run_shell", {"command": "echo nope"})
