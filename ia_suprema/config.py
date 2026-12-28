@@ -23,6 +23,7 @@ class Settings:
     approved_roots: list[str] = field(default_factory=list)
     voice_autostart: bool = True
     voice_autostart_configured: bool = False
+    voice_input_device_index: int | None = None
 
     @classmethod
     def load(cls) -> "Settings":
@@ -62,6 +63,11 @@ class Settings:
             result.voice_autostart = True
         if not isinstance(result.voice_autostart_configured, bool):
             result.voice_autostart_configured = False
+        try:
+            if result.voice_input_device_index is not None:
+                result.voice_input_device_index = max(0, int(result.voice_input_device_index))
+        except (TypeError, ValueError):
+            result.voice_input_device_index = None
         # Migrate the former opt-in default to hands-free mode once. A later
         # explicit checkbox change sets voice_autostart_configured and is kept.
         voice_migrated = not result.voice_autostart_configured
