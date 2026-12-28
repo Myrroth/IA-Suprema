@@ -78,6 +78,11 @@ class SupremaApp:
         tk.Label(brand, text="Assistente local • privada • sob seu controle", bg=BG, fg=MUTED, font=("Noto Sans", 9)).pack(anchor="w")
         self.status = tk.Label(header, text="INICIANDO", bg=ALT, fg=ACCENT, padx=12, pady=7, font=("Noto Sans", 9, "bold"), highlightthickness=1, highlightbackground=ACCENT)
         self.status.pack(side="right")
+        self.context_label = tk.Label(
+            header, text=f"CONTEXTO {self.settings.context_size // 1024}K",
+            bg=BG, fg=MUTED, padx=8, font=("Noto Sans", 9),
+        )
+        self.context_label.pack(side="right", padx=(0, 6))
         self.memory_label = tk.Label(header, text="RAM -- / 4 GiB", bg=BG, fg=MUTED, padx=8, font=("Noto Sans", 9))
         self.memory_label.pack(side="right", padx=(0, 10))
 
@@ -446,7 +451,14 @@ class SupremaApp:
         tool = result.get("tool", "")
         arguments = result.get("arguments", {})
 
-        if tool == "analyze_storage":
+        if tool == "analyze_memory":
+            preview = (
+                "Vou consultar a memória RAM do Linux.\n\n"
+                "Vou separar RAM total, em uso, disponível, cache, swap e os 10 processos "
+                "que mais consomem memória. A consulta é somente leitura e não precisa "
+                "de acesso a arquivos."
+            )
+        elif tool == "analyze_storage":
             folder = arguments.get("path", "pasta autorizada")
             preview = (
                 "Vou verificar o que está ocupando espaço.\n\n"
