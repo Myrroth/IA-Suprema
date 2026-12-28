@@ -411,6 +411,8 @@ class ToolSecurityTests(unittest.TestCase):
         self.assertIn("ANÁLISE DE ARMAZENAMENTO (somente leitura)", result)
         self.assertIn("Volume:", result)
         self.assertIn("Videos", result)
+        self.assertIn("Conteúdo imediato observado", result)
+        self.assertIn("Clips/", result)
         self.assertIn("large-video.bin", result)
         self.assertIn("Análise concluída.", result)
 
