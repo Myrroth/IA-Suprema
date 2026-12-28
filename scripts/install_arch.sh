@@ -34,7 +34,9 @@ Description=Luma local voice assistant
 After=graphical-session.target
 
 [Service]
-Type=simple
+Type=notify
+NotifyAccess=main
+TimeoutStartSec=30
 WorkingDirectory=$ROOT
 Environment=PYTHONPATH=$ROOT
 Environment=PYTHONUNBUFFERED=1
