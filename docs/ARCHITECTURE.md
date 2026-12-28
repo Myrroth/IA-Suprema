@@ -1,24 +1,37 @@
 # Arquitetura
 
-## Interface flutuante
+## Orbe e execução em segundo plano
 
-A interface principal é o painel completo de conversa, mas a aplicação inicia diretamente
-no HUD flutuante; a janela grande permanece oculta até o botão de expansão ser acionado.
-O Toplevel do HUD apresenta apenas a última pergunta, a resposta e um status curto.
-Ele é arrastável, ajusta a altura conforme o conteúdo, limita sua posição aos limites da
-tela, faz uma transição curta de opacidade e pulsa discretamente o indicador durante
-escuta, análise e fala. Fechar o painel principal apenas o oculta e mantém a sessão de voz
-ativa; o botão de energia no HUD encerra o aplicativo.
+O atalho do KDE inicia um serviço systemd do usuário, limitado por cgroup, sem criar
+uma segunda instância se ele já estiver ativo. O serviço não é habilitado no login.
+Enquanto estiver residente, Tk mantém o loop de eventos oculto e o Vosk aguarda a
+palavra de ativação; não existe janela visível em repouso.
 
-No KDE Plasma/Wayland, a permanência acima de todas as janelas depende das regras do
-compositor e da camada XWayland usada pelo Tk. O código solicita `-topmost` e transparência
-quando disponíveis, mas a confirmação visual precisa ser feita na sessão real do usuário.
+Ao detectar “Luma”, o app abre o orbe circular e inicia o carregamento de
+`llama-server` em uma thread. A fala de comando é reconhecida localmente e a
+solicitação fica enfileirada até o modelo estar pronto. O modelo é encerrado após
+120 segundos sem atividade, desde que não haja tarefa ou autorização pendente.
+O listener de wake word continua ativo. Fechar o painel completo apenas o oculta;
+clicar no orbe abre o painel. Um segundo acionamento do atalho envia SIGUSR1 ao
+serviço ativo para abrir o painel, em vez de iniciar outro processo. “Luma, desligar”
+encerra o serviço.
+
+O orbe tem 128×128 px e é desenhado em um Canvas sem controles de janela. No X11
+ou XWayland, o módulo `window_shape.py` tenta aplicar uma máscara circular via
+XShape. Se o backend não disponibilizar XShape, o círculo continua desenhado,
+mas a janela pode conservar a área retangular invisível. A validação de recorte,
+transparência e camada superior depende da sessão real do KDE/Wayland.
+
+Apenas o detector de ativação continua em execução no estado ocioso. Portanto,
+o uso de recursos não é zero: Vosk mantém o modelo pequeno e o microfone ativos.
+O motor principal e seu modelo GGUF são carregados somente após a chamada e
+descarregados após o intervalo ocioso.
 
 ## Hardware-alvo
 CachyOS/Arch x86_64, Intel Core i5-12450H, 8 GB de RAM. GPU dedicada não é requisito; llama.cpp é iniciado com --n-gpu-layers 0.
 
 ## Componentes
-1. Tkinter: painel de conversa e HUD flutuante em paleta grafite/cinza-prata.
+1. Tkinter: painel de conversa e orbe circular oculto em repouso, em paleta grafite/cinza-prata.
 2. SupremaAgent: contexto, parser JSON, cadeia autônoma allowlisted e validação das ferramentas.
 3. ToolExecutor: ferramentas fixas, sem shell genérico; autonomia persistente configurável e acesso controlado à pasta pessoal.
 4. ConversationMemory: histórico SQLite local e fatos duradouros explícitos, injetados no contexto com orçamento de 1.200 caracteres.
@@ -32,7 +45,7 @@ Qwen3.5 2B Q4_K_M em GGUF, arquivo de 1,31 GB publicado por SoAIHQ, com SHA-256 
 llama-server --host 127.0.0.1 --port 12345 --ctx-size 2048 --threads 6 --threads-batch 4 --parallel 1 --batch-size 256 --ubatch-size 64 --n-gpu-layers 0 --cache-type-k q8_0 --cache-type-v q8_0
 
 ## Memória
-O script cria um scope systemd do usuário com MemoryHigh=3584M, MemoryMax=4G e MemorySwapMax=0. A GUI, llama-server e a voz ficam no mesmo cgroup. O aplicativo lê memory.current, memory.max e memory.peak e mostra RAM atual e pico no cabeçalho. Se cgroup v2 ou systemd do usuário não estiver disponível, a inicialização é bloqueada. O limite não inclui KDE nem outros aplicativos. MemoryMax impede ultrapassar 4 GiB, mas o kernel pode encerrar processos dentro do cgroup se houver pressão de memória; o pico real e a velocidade ainda precisam ser medidos no notebook.
+O serviço systemd do usuário aplica MemoryHigh=3584M, MemoryMax=4G e MemorySwapMax=0. A GUI, llama-server e a voz ficam no mesmo cgroup. O aplicativo lê memory.current, memory.max e memory.peak e mostra RAM atual e pico no cabeçalho. Se cgroup v2 ou systemd do usuário não estiver disponível, a inicialização é bloqueada. O limite não inclui KDE nem outros aplicativos. MemoryMax impede ultrapassar 4 GiB, mas o kernel pode encerrar processos dentro do cgroup se houver pressão de memória; o pico real e a velocidade ainda precisam ser medidos no notebook.
 
 ## Estado e próximos passos
 A voz local em português, ativação exclusiva por Luma, reconhecimento Whisper Quality,

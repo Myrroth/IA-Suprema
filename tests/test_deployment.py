@@ -15,12 +15,20 @@ class DeploymentSafetyTests(unittest.TestCase):
         installer = (ROOT / "scripts" / "install_arch.sh").read_text(encoding="utf-8")
         self.assertIn('exec bash %q "$@"', installer)
 
-    def test_launch_script_enforces_hard_memory_cap_and_no_swap(self):
+    def test_user_service_enforces_hard_memory_cap_and_no_swap(self):
+        installer = (ROOT / "scripts" / "install_arch.sh").read_text(encoding="utf-8")
+        self.assertIn("MemoryHigh=3584M", installer)
+        self.assertIn("MemoryMax=4G", installer)
+        self.assertIn("MemorySwapMax=0", installer)
+        self.assertIn("luma.service", installer)
+        self.assertIn("systemctl --user daemon-reload", installer)
+
+    def test_launch_script_starts_one_background_service_and_reopens_it(self):
         launcher = (ROOT / "scripts" / "launch.sh").read_text(encoding="utf-8")
-        self.assertIn("--property=MemoryHigh=3584M", launcher)
-        self.assertIn("--property=MemoryMax=4G", launcher)
-        self.assertIn("--property=MemorySwapMax=0", launcher)
         self.assertIn("/sys/fs/cgroup/cgroup.controllers", launcher)
+        self.assertIn("systemctl --user start --no-block luma.service", launcher)
+        self.assertIn("--kill-whom=main --signal=SIGUSR1 luma.service", launcher)
+        self.assertNotIn("systemd-run --user --scope", launcher)
 
     def test_runtime_forces_cpu_only_and_localhost(self):
         with tempfile.TemporaryDirectory() as folder:

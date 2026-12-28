@@ -13,7 +13,7 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 - Inferência local por llama.cpp, somente em 127.0.0.1.
 - Modelo inicial Qwen3.5 2B Q4_K_M (arquivo de 1,31 GB), validado por SHA-256.
 - Contexto de 16.384 tokens por padrão (ajustável até 32.768), seis threads, uma requisição paralela, lote 256 e micro-lote 64.
-- Limite cgroup: MemoryMax=4G e MemorySwapMax=0; a janela mostra RAM atual e pico acumulado.
+- Limite cgroup: MemoryMax=4G e MemorySwapMax=0; o painel completo mostra RAM atual e pico acumulado quando aberto.
 - Memória SQLite em dois níveis: histórico de conversa e fatos duradouros salvos quando você pedir explicitamente.
 - Tela **Memórias** para consultar e esquecer fatos salvos; **Limpar conversa** não apaga essas memórias.
 - Acesso persistente à pasta pessoal (~/), com controle visível para revogar esse acesso e pastas extras autorizadas separadamente.
@@ -25,20 +25,20 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 - Visão local opcional: anexos PNG/JPG/WEBP são analisados pelo Qwen3.5-2B com projetor multimodal local. Ative uma vez com `python scripts/download_vision_model.py` (aprox. 668 MB); as imagens não são guardadas no histórico.
 - Calibração de voz reproduzível: grava 19 comandos no microfone selecionado, compara os perfis Whisper por WER/CER e avalia falsos alarmes da palavra de ativação.
 - Testes unitários e GitHub Actions.
-- Interface em grafite/cinza-prata: a Luma inicia diretamente no HUD flutuante, sem abrir primeiro o painel completo. O HUD é translúcido, arrastável, mostra a pergunta e a resposta mais recentes e permite abrir o painel completo pelo botão de expansão. No KDE/Wayland, a camada sempre no topo depende também das regras do compositor.
+- Interface em grafite/cinza-prata com um orbe circular, arrastável e pulsante. A Luma fica residente em segundo plano sem abrir janela; o detector Vosk local aguarda a palavra “Luma”. O orbe aparece apenas quando chamada e um clique nele abre a conversa completa. O modelo principal é carregado sob demanda e descarregado após dois minutos sem atividade. A forma circular real usa XShape no X11/XWayland; outros backends podem apresentar apenas o desenho circular.
 
 ## Instalação futura no CachyOS
 
 1. Clone este repositório e entre na pasta.
-2. Execute `bash scripts/install_arch.sh`. Além das dependências, ele tenta baixar e validar automaticamente os três modelos de voz offline.
+2. Execute `bash scripts/install_arch.sh`. Além das dependências e dos três modelos de voz offline, ele instala o serviço `luma.service` do usuário e atualiza o atalho do KDE. O serviço não é iniciado automaticamente no login.
 3. Baixe o modelo de linguagem com `python scripts/download_model.py`.
 4. Se algum download de voz falhar, execute novamente `bash scripts/setup_voice.sh` depois de corrigir a conexão ou dependência indicada.
 5. Execute `python scripts/diagnose.py` para um diagnóstico offline.
-6. Abra Luma pelo menu de aplicativos. A voz e a autonomia contínua vêm ativadas por padrão; ambas podem ser desligadas nos controles da interface.
+6. Abra Luma pelo menu de aplicativos. Ela inicia silenciosa em segundo plano; diga “Luma” para chamar o orbe e depois faça seu pedido. Clique no orbe para abrir o chat completo. Abrir Luma pelo menu novamente enquanto o serviço estiver ativo também abre o chat. Para encerrar, diga “Luma, desligar”. A escuta local permanece ativa enquanto o serviço estiver ligado; o modelo de conversa é carregado apenas após a chamada e descarregado depois de dois minutos ocioso.
 7. Para habilitar análise de imagens, execute opcionalmente `python scripts/download_vision_model.py` e reinicie a IA.
 8. Para calibrar reconhecimento e fala com o seu microfone, execute `python scripts/voice_benchmark.py all`.
 
-O lançador exige cgroup v2 e systemd do usuário. Se não conseguir impor 4 GiB, recusa-se a iniciar sem proteção. Jogos, Godot e outros aplicativos abertos pela IA usam scopes separados e não entram no limite de memória da IA. Consulte docs/SECURITY.md, docs/ARCHITECTURE.md e docs/VOICE.md.
+O lançador exige cgroup v2 e systemd do usuário. Se não conseguir impor 4 GiB, recusa-se a iniciar sem proteção. O detector de palavra de ativação continua usando microfone e memória em segundo plano; não é consumo zero. Jogos, Godot e outros aplicativos abertos pela IA usam scopes separados e não entram no limite de memória da IA. Consulte docs/SECURITY.md, docs/ARCHITECTURE.md e docs/VOICE.md.
 
 ## Os 1.500 ciclos
 
