@@ -124,11 +124,14 @@ def configure_vosk_recognizer(recognizer) -> bool:
     setter = getattr(recognizer, "SetEndpointerDelays", None)
     if not callable(setter):
         return False
-    setter(
-        VOSK_ENDPOINT_START_MAX,
-        VOSK_ENDPOINT_SILENCE,
-        VOSK_ENDPOINT_MAX,
-    )
+    try:
+        setter(
+            VOSK_ENDPOINT_START_MAX,
+            VOSK_ENDPOINT_SILENCE,
+            VOSK_ENDPOINT_MAX,
+        )
+    except (AttributeError, TypeError, RuntimeError):
+        return False
     return True
 
 
@@ -557,7 +560,18 @@ class VoiceController:
                 }
                 if self.input_device_index is not None:
                     stream_options["input_device_index"] = self.input_device_index
-                stream = audio.open(**stream_options)
+                try:
+                    stream = audio.open(**stream_options)
+                except (OSError, ValueError) as exc:
+                    if self.input_device_index is None:
+                        raise
+                    stream_options.pop("input_device_index", None)
+                    stream = audio.open(**stream_options)
+                    self._emit(
+                        "microphone_fallback",
+                        f"O microfone escolhido não abriu ({exc}). "
+                        "A Suprema voltou ao microfone padrão do sistema.",
+                    )
                 self._running.set()
                 self._emit("listening")
                 while not self._stop.is_set():
