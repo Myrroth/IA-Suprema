@@ -99,12 +99,11 @@ def normalize_known_software_terms(text: str) -> str:
 
 def normalize_common_asr_mishearing(text: str) -> str:
     """Correct high-confidence time-question errors without rewriting prayer references."""
-    if re.search(r"\bque\s+ora[cç][aã]o\s+s[aã]o\\b", text, flags=re.IGNORECASE):
-        return re.sub(r"\bora[cç][aã]o\\b", "horas", text, count=1, flags=re.IGNORECASE)
-    if re.search(r"\bque\s+ora[cç][aã]o\s+(?:é|e)\s+agora\\b", text, flags=re.IGNORECASE):
-        return re.sub(r"\bora[cç][aã]o\\b", "hora", text, count=1, flags=re.IGNORECASE)
+    if re.search(r"\bque\s+ora[cç][aã]o\s+s[aã]o\b", text, flags=re.IGNORECASE):
+        return re.sub(r"\bora[cç][aã]o\b", "horas", text, count=1, flags=re.IGNORECASE)
+    if re.search(r"\bque\s+ora[cç][aã]o\s+(?:é|e)\s+agora\b", text, flags=re.IGNORECASE):
+        return re.sub(r"\bora[cç][aã]o\b", "hora", text, count=1, flags=re.IGNORECASE)
     return text
-
 
 def strip_asr_wake_prefix(text: str) -> str:
     """Remove only Luma's phonetic wake prefix from Whisper's transcript.
