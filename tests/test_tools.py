@@ -391,5 +391,45 @@ class ToolSecurityTests(unittest.TestCase):
         self.assertEqual(second.read_text(encoding="utf-8"), second_original)
 
 
+    def test_analyze_storage_reports_volume_folders_and_large_files(self):
+        videos = self.root / "Videos"
+        nested = videos / "Clips"
+        nested.mkdir(parents=True)
+        (nested / "large-video.bin").write_bytes(b"x" * (128 * 1024))
+        (self.root / "root-file.bin").write_bytes(b"y" * (64 * 1024))
+
+        result = self.tools.execute("analyze_storage", {"path": str(self.root)})
+
+        self.assertIn("ANÁLISE DE ARMAZENAMENTO (somente leitura)", result)
+        self.assertIn("Volume:", result)
+        self.assertIn("Videos", result)
+        self.assertIn("large-video.bin", result)
+        self.assertIn("Análise concluída.", result)
+
+    def test_analyze_storage_rejects_paths_outside_approved_roots(self):
+        outside = tempfile.TemporaryDirectory()
+        try:
+            with self.assertRaises(SafetyError):
+                self.tools.execute("analyze_storage", {"path": outside.name})
+        finally:
+            outside.cleanup()
+
+    def test_analyze_storage_does_not_follow_symlinks(self):
+        outside = tempfile.TemporaryDirectory()
+        try:
+            outside_file = Path(outside.name) / "secret-large-file.bin"
+            outside_file.write_bytes(b"z" * (256 * 1024))
+            link = self.root / "external-link"
+            link.symlink_to(Path(outside.name), target_is_directory=True)
+            (self.root / "local.txt").write_text("local", encoding="utf-8")
+
+            result = self.tools.execute("analyze_storage", {"path": str(self.root)})
+
+            self.assertNotIn("secret-large-file.bin", result)
+            self.assertIn("ANÁLISE DE ARMAZENAMENTO", result)
+        finally:
+            outside.cleanup()
+
+
 if __name__ == "__main__":
     unittest.main()
