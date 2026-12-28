@@ -67,6 +67,23 @@ class AgentFlowTests(unittest.TestCase):
         self.assertIn("Detergente", response["text"])
         self.assertNotIn("qual é seu orçamento", response["text"].lower())
 
+    def test_attached_image_is_sent_to_local_model_without_storing_base64(self):
+        agent, runtime = self.make_agent([message("A imagem mostra uma mesa.")])
+        data_url = "data:image/png;base64,ZmFrZS1pbWFnZQ=="
+        response = agent.respond(
+            "O que aparece nesta imagem?",
+            image_data_url=data_url,
+            image_name="foto.png",
+        )
+        self.assertEqual(response["kind"], "message")
+        image_message = runtime.message_batches[0][-1]
+        self.assertEqual(image_message["role"], "user")
+        self.assertIsInstance(image_message["content"], list)
+        self.assertIn("O que aparece nesta imagem?", image_message["content"][0]["text"])
+        self.assertEqual(image_message["content"][1]["image_url"]["url"], data_url)
+        history = self.memory.recent(4)
+        self.assertFalse(any(data_url in item["content"] for item in history))
+
     def test_storage_question_routes_directly_to_approved_read_only_tool(self):
         agent, runtime = self.make_agent([message("A análise terminou.")])
         pending = agent.respond(
