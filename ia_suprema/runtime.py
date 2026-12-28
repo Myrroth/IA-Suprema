@@ -7,7 +7,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
-from .config import APP_DATA_DIR, Settings
+from .config import APP_DATA_DIR, VISION_PROJECTOR, Settings
 
 class LocalModelRuntime:
     """Gerencia llama-server local; nunca expõe a API na rede."""
@@ -38,6 +38,10 @@ class LocalModelRuntime:
             "--batch-size", "256", "--ubatch-size", "64",
             "--cache-type-k", "q8_0", "--cache-type-v", "q8_0",
         ]
+        # The visual projector is optional. When installed, llama.cpp enables
+        # image input while keeping the encoder on CPU on this CPU-first setup.
+        if VISION_PROJECTOR.is_file():
+            args.extend(["--mmproj", str(VISION_PROJECTOR), "--no-mmproj-offload"])
         self.process = subprocess.Popen(
             args, stdin=subprocess.DEVNULL, stdout=self.log_handle,
             stderr=subprocess.STDOUT, close_fds=True,
