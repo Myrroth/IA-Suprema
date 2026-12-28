@@ -23,6 +23,9 @@ WAKE_PHRASES = ("ei suprema", "hey suprema", "suprema")
 CONFIRM_PHRASES = {"confirmar acao", "confirmar e executar", "confirmo a acao"}
 CANCEL_PHRASES = {"cancelar acao", "cancela acao", "cancelar", "cancela"}
 MAX_UTTERANCE_FRAMES = 600  # 60 seconds at 100 ms per frame.
+VOSK_ENDPOINT_START_MAX = 5.0
+VOSK_ENDPOINT_SILENCE = 0.75
+VOSK_ENDPOINT_MAX = 25.0
 
 # Whisper decoding profiles. "quality" favors fewer omissions on short commands;
 # the benchmark script also runs "fast" so the trade-off is measurable locally.
@@ -112,6 +115,23 @@ def is_wake_trigger(text: str) -> bool:
     return any(phrase == item or phrase.startswith(item + " ") for item in variants)
 
 
+def configure_vosk_recognizer(recognizer) -> bool:
+    """Use a longer, pause-tolerant endpoint when the installed Vosk supports it.
+
+    Older distro builds may not expose SetEndpointerDelays, so those builds
+    retain Vosk's built-in defaults rather than failing voice startup.
+    """
+    setter = getattr(recognizer, "SetEndpointerDelays", None)
+    if not callable(setter):
+        return False
+    setter(
+        VOSK_ENDPOINT_START_MAX,
+        VOSK_ENDPOINT_SILENCE,
+        VOSK_ENDPOINT_MAX,
+    )
+    return True
+
+
 def parse_voice_utterance(text: str, *, waiting_for_command: bool = False,
                           confirmation_pending: bool = False) -> tuple[str, str]:
     phrase = normalize_phrase(text)
@@ -145,8 +165,15 @@ def parse_voice_utterance(text: str, *, waiting_for_command: bool = False,
 class VoiceController:
     """Local voice I/O. Audio is never sent to a network service."""
 
-    def __init__(self, model_path: Path = VOICE_MODEL_DIR):
+    def __init__(
+        self, model_path: Path = VOICE_MODEL_DIR,
+        input_device_index: int | None = None,
+    ):
         self.model_path = Path(model_path)
+        self.input_device_index = (
+            max(0, int(input_device_index))
+            if input_device_index is not None else None
+        )
         self.events: queue.Queue[tuple[str, str]] = queue.Queue()
         self._stop = threading.Event()
         self._running = threading.Event()
@@ -172,6 +199,12 @@ class VoiceController:
 
     def set_confirmation_pending(self, pending: bool) -> None:
         self._confirmation_pending = bool(pending)
+
+    def set_input_device(self, device_index: int | None) -> None:
+        """Choose a PyAudio input device; restart the listener to apply it."""
+        self.input_device_index = (
+            max(0, int(device_index)) if device_index is not None else None
+        )
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -507,6 +540,7 @@ class VoiceController:
             SetLogLevel(-1)
             model = Model(str(self.model_path))
             recognizer = KaldiRecognizer(model, SAMPLE_RATE)
+            configure_vosk_recognizer(recognizer)
 
             waiting = False
             waiting_until = 0.0
@@ -514,13 +548,16 @@ class VoiceController:
             audio = pyaudio.PyAudio()
             stream = None
             try:
-                stream = audio.open(
-                    format=pyaudio.paInt16,
-                    channels=1,
-                    rate=SAMPLE_RATE,
-                    input=True,
-                    frames_per_buffer=1600,
-                )
+                stream_options = {
+                    "format": pyaudio.paInt16,
+                    "channels": 1,
+                    "rate": SAMPLE_RATE,
+                    "input": True,
+                    "frames_per_buffer": 1600,
+                }
+                if self.input_device_index is not None:
+                    stream_options["input_device_index"] = self.input_device_index
+                stream = audio.open(**stream_options)
                 self._running.set()
                 self._emit("listening")
                 while not self._stop.is_set():
@@ -540,23 +577,40 @@ class VoiceController:
                         phrase = result.get("text", "").strip()
                     else:
                         phrase = ""
-                        if self._speaking.is_set():
-                            # Partial recognition makes "Suprema" an immediate
-                            # interrupt command instead of waiting for the TTS
-                            # sentence to end and the microphone endpoint to close.
+                        # Check partial hypotheses during ordinary listening too,
+                        # not only while TTS is playing. This catches wake-name
+                        # variants before Vosk waits for its silence endpoint.
+                        should_check_wake = (
+                            self._speaking.is_set()
+                            or (not waiting and not self._confirmation_pending)
+                        )
+                        if should_check_wake:
                             try:
-                                partial = json.loads(recognizer.PartialResult()).get("partial", "")
+                                partial = json.loads(
+                                    recognizer.PartialResult()
+                                ).get("partial", "")
                             except (ValueError, TypeError):
                                 partial = ""
                             if is_wake_trigger(partial):
-                                self.stop_speaking()
-                                waiting = True
-                                waiting_until = time.monotonic() + 30
-                                recognizer.Reset()
-                                utterance_frames.clear()
-                                self._emit("interrupted")
-                                self._emit("wake")
-                                continue
+                                if self._speaking.is_set():
+                                    # Stop TTS immediately and discard its buffered
+                                    # audio so it cannot contaminate the command.
+                                    self.stop_speaking()
+                                    waiting = True
+                                    waiting_until = time.monotonic() + 30
+                                    recognizer.Reset()
+                                    utterance_frames.clear()
+                                    self._emit("interrupted")
+                                    self._emit("wake")
+                                    continue
+                                if not waiting:
+                                    # Keep the recognizer and audio buffer running:
+                                    # if the user said "Suprema, ..." in one breath,
+                                    # Whisper can transcribe the full phrase at the
+                                    # normal endpoint and strip the wake prefix.
+                                    waiting = True
+                                    waiting_until = time.monotonic() + 30
+                                    self._emit("wake")
 
                     if waveform_complete:
                         if phrase and self._speaking.is_set():
@@ -587,7 +641,7 @@ class VoiceController:
                                 waiting, waiting_until = True, time.monotonic() + 10
                         elif phrase:
                             action, payload = parse_voice_utterance(phrase)
-                            if action == "wake":
+                            if action == "wake" or is_wake_trigger(phrase):
                                 self._emit("wake")
                                 waiting, waiting_until = True, time.monotonic() + 30
                             elif action == "command":
