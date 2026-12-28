@@ -23,7 +23,7 @@ O Whisper base é maior que o modelo tiny anterior e pode reconhecer melhor nome
 
 ## Calibração e resultados reais
 
-A configuração ativa do Whisper usa busca por feixe de tamanho 5 e permite tentativas de recuperação quando a primeira decodificação fica incerta. O perfil rápido anterior (1/1 sem fallback) fica disponível no teste para medir a diferença de precisão e tempo. Ambos usam o mesmo modelo Whisper base, idioma pt e o mesmo vocabulário contextual; assim a comparação isola os parâmetros de decodificação.
+A configuração ativa do Whisper é escolhida pelos resultados do benchmark local. Na última avaliação de 12 frases, os perfis fast e quality acertaram 6 frases cada e tiveram o mesmo WER médio (11,86%); o fast obteve CER menor (4,24% contra 5,31%) e foi mais rápido (0,80 s contra 0,88 s). Por isso, a execução normal usa agora o perfil fast. O perfil quality continua no benchmark para comparação futura. O vocabulário contextual inclui termos que apresentaram confusão, como SSD, ocupando, compras, Documentos, pare de falar, sem fazer e mostre. O mesmo modelo Whisper base é mantido para respeitar a memória disponível.
 
 Para comparar o reconhecimento com a sua voz e o seu fone, execute:
 
@@ -31,7 +31,7 @@ Para comparar o reconhecimento com a sua voz e o seu fone, execute:
 python scripts/voice_benchmark.py all
 ```
 
-O teste grava 12 comandos, seis chamadas de ativação e três frases negativas (incluindo “minha prima”), usando o microfone selecionado no botão **Microfone**. Compara WER (erro por palavra), CER (erro por caractere), correspondência exata, tempo de transcrição, taxa de detecção, tempo até detectar a palavra e falsos alarmes do Vosk. Também gera três amostras WAV da voz feminina com parâmetros diferentes. Os arquivos e relatórios ficam em `~/.local/share/ia-suprema/voice-benchmark/`.
+O teste grava 18 comandos, seis chamadas de ativação e três frases negativas (incluindo “minha prima”), usando o microfone selecionado no botão **Microfone**. As seis frases extras repetem os termos que deram mais erros na avaliação anterior. Compara WER (erro por palavra), CER (erro por caractere), correspondência exata, tempo de transcrição, taxa de detecção, tempo até detectar a palavra e falsos alarmes do Vosk. Também gera três amostras WAV da voz feminina com parâmetros diferentes. Os arquivos e relatórios ficam em `~/.local/share/ia-suprema/voice-benchmark/`.
 
 Para repetir só as gravações, use `python scripts/voice_benchmark.py record`. Para repetir somente a avaliação, use `python scripts/voice_benchmark.py evaluate`. Para recriar as amostras de fala, use `python scripts/voice_benchmark.py tts`.
 
