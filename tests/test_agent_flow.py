@@ -184,7 +184,9 @@ class AgentFlowTests(unittest.TestCase):
         self.assertEqual(response["kind"], "message")
         self.assertTrue(first.is_dir())
         self.assertTrue(second.is_dir())
-        self.assertIn("etapas realizadas", response["text"].lower())
+        self.assertIn("As duas pastas foram criadas.", response["text"])
+        self.assertNotIn("Criar primeira pasta", response["text"])
+        self.assertNotIn("Pasta criada:", response["text"])
         self.assertEqual(runtime.calls, 3)
 
     def test_each_step_requires_separate_approval(self):

@@ -416,25 +416,15 @@ Pronto: uma lista simples, sem precisar definir preços."""
     def _run_autonomous_chain(self, first_action: dict[str, Any]) -> dict[str, Any]:
         """Run only allowlisted local actions under the user's persistent consent."""
         current = first_action
-        completed: list[tuple[str, str]] = []
         while current.get("kind") == "action":
             tool_name = current.get("tool", "")
             if tool_name not in AUTONOMOUS_TOOL_NAMES:
                 return current
-            reason = str(current.get("reason") or tool_name)
             outcome = self.execute_approved(current)
-            completed.append((reason, str(outcome.get("result", ""))))
             current = outcome.get("next", {"kind": "message", "text": "Tarefa concluída."})
+        # Tool results remain in local conversation memory for the next model
+        # step, but the normal chat shows only the final user-facing response.
         answer = str(current.get("text", "")).strip()
-        if completed:
-            summaries = []
-            for reason, result in completed:
-                compact = " ".join(result.split())
-                if len(compact) > 220:
-                    compact = compact[:217] + "..."
-                summaries.append(f"- {reason}: {compact}")
-            details = "Etapas realizadas:\n" + "\n".join(summaries)
-            answer = f"{answer}\n\n{details}" if answer else details
         return {"kind": "message", "text": answer or "Tarefa concluída."}
 
     def execute_approved(self, action: dict[str, Any]) -> dict[str, Any]:
