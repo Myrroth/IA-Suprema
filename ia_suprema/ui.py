@@ -553,8 +553,8 @@ class SupremaApp:
             )
         if answer is not None:
             clean_answer = " ".join(answer.split())
-            if len(clean_answer) > 460:
-                clean_answer = clean_answer[:457].rstrip() + "…"
+            if len(clean_answer) > 260:
+                clean_answer = clean_answer[:257].rstrip() + "…"
             self.hud_answer.configure(text=clean_answer)
         self.hud_status.configure(text=status.upper())
         try:
