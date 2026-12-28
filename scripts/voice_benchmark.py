@@ -1,0 +1,426 @@
+#!/usr/bin/env python3
+"""Local, reproducible microphone and voice-output calibration for IA Suprema.
+
+Run: python scripts/voice_benchmark.py all
+All recordings and reports stay under ~/.local/share/ia-suprema/voice-benchmark.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+import time
+import unicodedata
+import wave
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from ia_suprema.voice import (
+    ASR_MODEL_PATH,
+    VOICE_MODEL_DIR,
+    build_whisper_command,
+    is_wake_trigger,
+)
+
+SAMPLE_RATE = 16000
+FRAMES_PER_BUFFER = 1600
+SAMPLES_DIR = Path.home() / ".local/share/ia-suprema/voice-benchmark"
+COMMAND_CASES = [
+    ("command_01", "Abra o navegador."),
+    ("command_02", "Abra o Godot e carregue meu projeto."),
+    ("command_03", "Faça uma lista imaginária de compras básicas."),
+    ("command_04", "Explique a diferença entre memória RAM e armazenamento."),
+    ("command_05", "Crie uma pasta chamada estudos dentro da minha pasta Documentos."),
+    ("command_06", "Meu sistema é CachyOS com KDE Plasma e Wayland."),
+    ("command_07", "Amanhã quero estudar Python durante uma hora."),
+    ("command_08", "Pare de falar e escute meu próximo comando."),
+    ("command_09", "Verifique o que está ocupando mais espaço no SSD."),
+    ("command_10", "Pesquise informações sobre cursos técnicos de informática."),
+    ("command_11", "Abra o terminal e mostre a versão do Python."),
+    ("command_12", "Quero conversar um pouco, sem fazer nenhuma tarefa."),
+]
+WAKE_CASES = [
+    ("wake_01", "Suprema"),
+    ("wake_02", "Ei Suprema"),
+    ("wake_03", "Suprema, pode me ouvir?"),
+]
+TTS_TEXT = (
+    "Oi! Eu sou a Suprema. Posso conversar com você, abrir programas e ajudar "
+    "com suas tarefas. Quando eu estiver falando, basta dizer Suprema para me "
+    "interromper. Também vou pronunciar nomes como CachyOS, KDE Plasma, Godot "
+    "e Python."
+)
+TTS_PRESETS = [
+    ("referencia", 1.00, 0.00, 0.96),
+    ("clara", 0.95, 0.00, 1.00),
+    ("expressiva", 0.98, 0.00, 1.04),
+]
+
+
+def normalize_for_score(text: str) -> str:
+    value = unicodedata.normalize("NFKD", text.casefold())
+    value = "".join(ch for ch in value if not unicodedata.combining(ch))
+    value = "".join(ch if ch.isalnum() or ch.isspace() else " " for ch in value)
+    return " ".join(value.split())
+
+
+def edit_distance(left: list[str] | str, right: list[str] | str) -> int:
+    """Levenshtein distance using memory proportional to the shorter side."""
+    if len(left) < len(right):
+        left, right = right, left
+    previous = list(range(len(right) + 1))
+    for i, left_item in enumerate(left, 1):
+        current = [i]
+        for j, right_item in enumerate(right, 1):
+            cost = 0 if left_item == right_item else 1
+            current.append(min(
+                current[-1] + 1,
+                previous[j] + 1,
+                previous[j - 1] + cost,
+            ))
+        previous = current
+    return previous[-1]
+
+
+def score_transcript(reference: str, hypothesis: str) -> dict[str, Any]:
+    reference_norm = normalize_for_score(reference)
+    hypothesis_norm = normalize_for_score(hypothesis)
+    ref_words = reference_norm.split()
+    hyp_words = hypothesis_norm.split()
+    wer = edit_distance(ref_words, hyp_words) / max(1, len(ref_words))
+    ref_chars = reference_norm.replace(" ", "")
+    hyp_chars = hypothesis_norm.replace(" ", "")
+    cer = edit_distance(ref_chars, hyp_chars) / max(1, len(ref_chars))
+    return {
+        "wer": wer,
+        "cer": cer,
+        "exact_match": reference_norm == hypothesis_norm,
+        "reference_normalized": reference_norm,
+        "hypothesis_normalized": hypothesis_norm,
+    }
+
+
+def record_audio(path: Path, seconds: float, instruction: str, stream) -> None:
+    import pyaudio
+
+    print()
+    print(f"Fale naturalmente: {instruction}")
+    input("Pressione Enter e fale logo em seguida...")
+    frames: list[bytes] = []
+    frame_count = round(SAMPLE_RATE * seconds / FRAMES_PER_BUFFER)
+    for _ in range(frame_count):
+        frames.append(stream.read(FRAMES_PER_BUFFER, exception_on_overflow=False))
+    with wave.open(str(path), "wb") as output:
+        output.setnchannels(1)
+        output.setsampwidth(pyaudio.PyAudio().get_sample_size(pyaudio.paInt16))
+        output.setframerate(SAMPLE_RATE)
+        output.writeframes(b"".join(frames))
+    print(f"Gravação salva: {path.name}")
+
+
+def record_samples(directory: Path, *, overwrite: bool) -> None:
+    try:
+        import pyaudio
+    except ImportError as exc:
+        raise RuntimeError("PyAudio não está instalado. Execute bash scripts/install_arch.sh.") from exc
+
+    directory.mkdir(parents=True, exist_ok=True)
+    pa = pyaudio.PyAudio()
+    stream = None
+    try:
+        info = pa.get_default_input_device_info()
+        print(f"Microfone selecionado: {info.get('name', 'dispositivo padrão')}")
+        print("Use o microfone do seu fone de ouvido e fale na distância normal.")
+        stream = pa.open(
+            format=pyaudio.paInt16,
+            channels=1,
+            rate=SAMPLE_RATE,
+            input=True,
+            frames_per_buffer=FRAMES_PER_BUFFER,
+        )
+        for case_id, reference in COMMAND_CASES:
+            target = directory / f"{case_id}.wav"
+            if target.exists() and not overwrite:
+                print(f"Já existe, mantendo: {target.name}")
+                continue
+            record_audio(target, 6.0, reference, stream)
+
+        for case_id, reference in WAKE_CASES:
+            target = directory / f"{case_id}.wav"
+            if target.exists() and not overwrite:
+                print(f"Já existe, mantendo: {target.name}")
+                continue
+            record_audio(target, 2.5, reference, stream)
+    finally:
+        if stream is not None:
+            stream.stop_stream()
+            stream.close()
+        pa.terminate()
+
+
+def transcribe(path: Path, profile: str, whisper_cli: str) -> tuple[str, float]:
+    command = build_whisper_command(
+        whisper_cli, ASR_MODEL_PATH, path, profile=profile
+    )
+    started = time.perf_counter()
+    completed = subprocess.run(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=180,
+        check=False,
+    )
+    elapsed = time.perf_counter() - started
+    if completed.returncode != 0:
+        detail = completed.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(
+            f"Whisper falhou em {path.name} (código {completed.returncode}): {detail[-800:]}"
+        )
+    return completed.stdout.decode("utf-8", errors="replace").strip(), elapsed
+
+
+def evaluate_wake_word(directory: Path) -> dict[str, Any]:
+    if not VOICE_MODEL_DIR.is_dir():
+        return {"status": "skipped", "reason": "Modelo Vosk pt-BR não encontrado."}
+    try:
+        from vosk import KaldiRecognizer, Model, SetLogLevel
+    except ImportError:
+        return {"status": "skipped", "reason": "Pacote vosk não está instalado."}
+
+    SetLogLevel(-1)
+    model = Model(str(VOICE_MODEL_DIR))
+    results = []
+    for case_id, expected in WAKE_CASES:
+        path = directory / f"{case_id}.wav"
+        if not path.is_file():
+            results.append({"case": case_id, "status": "missing"})
+            continue
+        with wave.open(str(path), "rb") as source:
+            if source.getnchannels() != 1 or source.getframerate() != SAMPLE_RATE:
+                results.append({"case": case_id, "status": "invalid_audio_format"})
+                continue
+            recognizer = KaldiRecognizer(model, SAMPLE_RATE)
+            detected = False
+            while True:
+                frame = source.readframes(FRAMES_PER_BUFFER)
+                if not frame:
+                    break
+                if recognizer.AcceptWaveform(frame):
+                    phrase = json.loads(recognizer.Result()).get("text", "")
+                else:
+                    phrase = json.loads(recognizer.PartialResult()).get("partial", "")
+                detected = detected or is_wake_trigger(phrase)
+            final_text = json.loads(recognizer.FinalResult()).get("text", "")
+            detected = detected or is_wake_trigger(final_text)
+        results.append({
+            "case": case_id,
+            "expected": expected,
+            "detected": detected,
+            "vosk_text": final_text,
+        })
+    completed = [item for item in results if "detected" in item]
+    hits = sum(bool(item["detected"]) for item in completed)
+    return {
+        "status": "ok" if completed else "no_recordings",
+        "hits": hits,
+        "total": len(completed),
+        "hit_rate": hits / len(completed) if completed else None,
+        "samples": results,
+    }
+
+
+def evaluate_asr(directory: Path) -> dict[str, Any]:
+    whisper_cli = shutil.which("whisper-cli")
+    if not whisper_cli:
+        raise RuntimeError("whisper-cli não encontrado. Instale o pacote whisper-cpp.")
+    if not ASR_MODEL_PATH.is_file():
+        raise RuntimeError(f"Modelo Whisper base não encontrado: {ASR_MODEL_PATH}")
+
+    profiles = ("fast", "quality")
+    samples: dict[str, list[dict[str, Any]]] = {profile: [] for profile in profiles}
+    for case_id, reference in COMMAND_CASES:
+        path = directory / f"{case_id}.wav"
+        if not path.is_file():
+            continue
+        with wave.open(str(path), "rb") as source:
+            if source.getnchannels() != 1 or source.getframerate() != SAMPLE_RATE:
+                raise RuntimeError(
+                    f"{path.name} precisa ser WAV mono em {SAMPLE_RATE} Hz."
+                )
+        print(f"\nAvaliando {case_id}...")
+        for profile in profiles:
+            hypothesis, elapsed = transcribe(path, profile, whisper_cli)
+            metrics = score_transcript(reference, hypothesis)
+            row = {
+                "case": case_id,
+                "reference": reference,
+                "hypothesis": hypothesis,
+                "seconds": round(elapsed, 3),
+                **metrics,
+            }
+            samples[profile].append(row)
+            print(
+                f"  {profile:8s} WER {metrics['wer']:.1%} | "
+                f"CER {metrics['cer']:.1%} | {elapsed:.1f}s"
+            )
+            print(f"    Ouviu: {hypothesis or '(vazio)'}")
+
+    summaries: dict[str, Any] = {}
+    for profile in profiles:
+        rows = samples[profile]
+        summaries[profile] = {
+            "samples": len(rows),
+            "exact_matches": sum(bool(row["exact_match"]) for row in rows),
+            "mean_wer": (
+                sum(row["wer"] for row in rows) / len(rows) if rows else None
+            ),
+            "mean_cer": (
+                sum(row["cer"] for row in rows) / len(rows) if rows else None
+            ),
+            "mean_seconds": (
+                sum(row["seconds"] for row in rows) / len(rows) if rows else None
+            ),
+        }
+
+    report = {
+        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "model": str(ASR_MODEL_PATH),
+        "profiles": summaries,
+        "samples": samples,
+        "wake_word": evaluate_wake_word(directory),
+    }
+    return report
+
+
+def write_tts_samples(directory: Path) -> dict[str, Any]:
+    model_path = Path.home() / ".local/share/ia-suprema/voice/tiny-voca-ptbr.onnx"
+    if not model_path.is_file():
+        raise RuntimeError(
+            f"Modelo neural pt-BR não encontrado: {model_path}. "
+            "Execute python scripts/download_tts_model.py."
+        )
+    try:
+        import numpy as np
+        from ia_suprema.tiny_voca_ptbr import Voice
+    except ImportError as exc:
+        raise RuntimeError(f"Dependência da voz neural ausente: {exc.name}.") from exc
+
+    directory.mkdir(parents=True, exist_ok=True)
+    voice = Voice(model_path, threads=1)
+    samples = []
+    for name, speed, semitones, pitch_range in TTS_PRESETS:
+        started = time.perf_counter()
+        waveform, _ = voice.speak(
+            TTS_TEXT,
+            voice="F",
+            speed=speed,
+            semitones=semitones,
+            pitch_range=pitch_range,
+        )
+        elapsed = time.perf_counter() - started
+        waveform = np.asarray(waveform, dtype=np.float32)
+        peak = float(np.max(np.abs(waveform))) if waveform.size else 0.0
+        rms = float(np.sqrt(np.mean(np.square(waveform)))) if waveform.size else 0.0
+        target = directory / f"tts_{name}.wav"
+        pcm = (np.clip(waveform, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
+        with wave.open(str(target), "wb") as output:
+            output.setnchannels(1)
+            output.setsampwidth(2)
+            output.setframerate(voice.sample_rate)
+            output.writeframes(pcm)
+        row = {
+            "preset": name,
+            "speed": speed,
+            "semitones": semitones,
+            "pitch_range": pitch_range,
+            "duration_seconds": round(len(waveform) / voice.sample_rate, 3),
+            "generation_seconds": round(elapsed, 3),
+            "peak": round(peak, 4),
+            "rms": round(rms, 4),
+            "file": str(target),
+        }
+        samples.append(row)
+        print(
+            f"{name}: {row['duration_seconds']:.1f}s de áudio, "
+            f"gerado em {elapsed:.1f}s -> {target}"
+        )
+    return {
+        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "text": TTS_TEXT,
+        "sample_rate": voice.sample_rate,
+        "samples": samples,
+        "note": "Naturalidade deve ser avaliada ouvindo os WAVs; RMS e duração não medem qualidade subjetiva.",
+    }
+
+
+def save_report(directory: Path, name: str, report: dict[str, Any]) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / name
+    target.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return target
+
+
+def print_summary(report: dict[str, Any]) -> None:
+    print("\n=== RESULTADO DO RECONHECIMENTO ===")
+    for profile, summary in report["profiles"].items():
+        if not summary["samples"]:
+            print(f"{profile}: nenhuma gravação de comando encontrada.")
+            continue
+        print(
+            f"{profile}: {summary['exact_matches']}/{summary['samples']} exatas; "
+            f"WER médio {summary['mean_wer']:.1%}; "
+            f"CER médio {summary['mean_cer']:.1%}; "
+            f"{summary['mean_seconds']:.1f}s por áudio."
+        )
+    wake = report["wake_word"]
+    if wake.get("status") == "ok":
+        print(
+            f"Palavra de ativação (Vosk): {wake['hits']}/{wake['total']} "
+            f"({wake['hit_rate']:.1%})."
+        )
+    else:
+        print(f"Palavra de ativação: {wake.get('reason', 'sem amostras')}.")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Calibra reconhecimento e voz de saída da IA Suprema localmente."
+    )
+    parser.add_argument(
+        "mode", nargs="?", choices=("all", "record", "evaluate", "tts"),
+        default="all",
+    )
+    parser.add_argument(
+        "--directory", type=Path, default=SAMPLES_DIR,
+        help="Pasta com WAVs e relatórios.",
+    )
+    args = parser.parse_args()
+    directory = args.directory.expanduser()
+
+    try:
+        if args.mode in {"record", "all"}:
+            record_samples(directory, overwrite=args.mode == "record")
+        if args.mode in {"evaluate", "all"}:
+            report = evaluate_asr(directory)
+            print_summary(report)
+            path = save_report(directory, "asr-report.json", report)
+            print(f"\nRelatório salvo em: {path}")
+        if args.mode in {"tts", "all"}:
+            report = write_tts_samples(directory)
+            path = save_report(directory, "tts-report.json", report)
+            print(f"Relatório da voz salvo em: {path}")
+    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as exc:
+        print(f"Falha no teste: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
