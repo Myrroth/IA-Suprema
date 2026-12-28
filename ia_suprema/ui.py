@@ -71,7 +71,7 @@ class SupremaApp:
         else:
             self._append("system", "Ative o acesso à pasta pessoal ou adicione uma pasta para eu trabalhar nos seus arquivos.")
         self._append("system", "Autonomia contínua ativa." if self.settings.autonomous_mode else "Autonomia contínua desativada; as ações pedirão aprovação.")
-        root.protocol("WM_DELETE_WINDOW", self.close)
+        root.protocol("WM_DELETE_WINDOW", self.hide_main_window)
         threading.Thread(target=self._boot, daemon=True).start()
         root.after(200, self._poll_voice)
         root.after(500, self._poll_memory)
@@ -487,6 +487,12 @@ class SupremaApp:
             activeforeground=BG, relief="flat", borderwidth=0,
             padx=9, pady=2, font=("Noto Sans", 10, "bold"),
         ).pack(side="right")
+        tk.Button(
+            header, text="⏻", command=self.close,
+            bg=ALT, fg=RED, activebackground=RED,
+            activeforeground=BG, relief="flat", borderwidth=0,
+            padx=9, pady=2, font=("Noto Sans", 10, "bold"),
+        ).pack(side="right", padx=(6, 0))
 
         tk.Frame(panel, bg="#46505E", height=1).pack(fill="x", pady=(10, 9))
         self.hud_question = tk.Label(
@@ -1353,6 +1359,24 @@ class SupremaApp:
         self.chat.delete("1.0", "end")
         self.chat.configure(state="disabled")
         self._append("system", "Histórico apagado.")
+
+    def hide_main_window(self) -> None:
+        """Keep the voice assistant alive when the full chat panel is closed."""
+        try:
+            self.root.withdraw()
+        except tk.TclError:
+            return
+        if self.voice.active:
+            self._show_hud(
+                answer="Continuo ativa em segundo plano. Diga “Luma” para me chamar.",
+                status="ATIVA EM SEGUNDO PLANO",
+            )
+        else:
+            self._show_hud(
+                answer="Painel oculto. Ative a voz ao reabrir o painel para conversar sem teclado.",
+                status="PAINEL OCULTO",
+            )
+        self._schedule_hud_hide(8000)
 
     def close(self) -> None:
         self._cancel_assistant_stream()
