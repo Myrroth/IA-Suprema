@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import base64
 import json
+import mimetypes
 import queue
 import threading
 from difflib import unified_diff
@@ -38,6 +40,7 @@ class SupremaApp:
         self.tools = ToolExecutor(self.settings, self.memory)
         self.agent: SupremaAgent | None = None
         self.pending: dict | None = None
+        self.image_path: Path | None = None
         self.busy = False
         self.voice = VoiceController(VOICE_MODEL_DIR)
         self._voice_fallback_notified = False
@@ -132,6 +135,21 @@ class SupremaApp:
 
         composer = tk.Frame(self.root, bg=PANEL, padx=12, pady=12, highlightthickness=1, highlightbackground="#214A21")
         composer.pack(fill="x", padx=18, pady=(5, 16))
+        self.image_button = tk.Button(
+            composer, text="Anexar imagem", command=self.choose_image,
+            bg=ALT, fg=ACCENT, relief="flat", padx=10, pady=8,
+        )
+        self.image_button.pack(side="left", padx=(0, 8))
+        self.image_attachment_label = tk.Label(
+            composer, text="", bg=PANEL, fg=MUTED,
+            font=("Noto Sans", 8), anchor="w",
+        )
+        self.image_attachment_label.pack(side="left", padx=(0, 6))
+        self.image_clear_button = tk.Button(
+            composer, text="Remover", command=self.clear_image,
+            bg=ALT, fg=RED, relief="flat", padx=7, pady=8, state="disabled",
+        )
+        self.image_clear_button.pack(side="left", padx=(0, 8))
         self.entry = tk.Entry(composer, bg=ALT, fg=FG, insertbackground=ACCENT, relief="flat", highlightthickness=1, highlightbackground="#214A21", highlightcolor=ACCENT, font=("Noto Sans", 11))
         self.entry.pack(side="left", fill="x", expand=True, ipady=10, padx=(0, 10))
         self.entry.bind("<Return>", lambda _event: self.send())
@@ -363,25 +381,59 @@ class SupremaApp:
             bg=ALT, fg=FG, relief="flat", padx=18, pady=8,
         ).pack(side="right")
 
+    def choose_image(self) -> None:
+        if self.busy or self.pending:
+            self._append("system", "Aguarde a tarefa atual terminar antes de anexar outra imagem.")
+            return
+        selected = filedialog.askopenfilename(
+            title="Escolha uma imagem para a Suprema analisar",
+            filetypes=[
+                ("Imagens compatíveis", "*.png *.jpg *.jpeg *.webp"),
+                ("Todos os arquivos", "*"),
+            ],
+        )
+        if not selected:
+            return
+        self.image_path = Path(selected)
+        self.image_attachment_label.configure(text=self.image_path.name[:28])
+        self.image_button.configure(text="Trocar imagem")
+        self.image_clear_button.configure(state="normal")
+
+    def clear_image(self) -> None:
+        self.image_path = None
+        self.image_attachment_label.configure(text="")
+        self.image_button.configure(text="Anexar imagem")
+        self.image_clear_button.configure(state="disabled")
+
     def send(self) -> None:
         text = self.entry.get().strip()
-        if not text:
+        if not text and self.image_path is None:
             return
+        if not text:
+            text = "Descreva a imagem anexada e me diga o que você percebe nela."
         self.entry.delete(0, "end")
-        self._submit_text(text)
+        self._submit_text(text, self.image_path)
 
-    def _submit_text(self, text: str) -> None:
+    def _submit_text(self, text: str, image_path: Path | None = None) -> None:
         if self.busy or self.pending:
             self._append("system", "Termine ou autorize a ação pendente antes de enviar outra mensagem.")
             return
         if not self.agent:
             self._append("error", "O modelo ainda não está pronto. Confira a instalação e o log do llama-server.")
             return
-        self._append("user", text)
+        selected_image = image_path or self.image_path
+        if selected_image is not None and selected_image == self.image_path:
+            self.clear_image()
+        display_text = text + (f" [Imagem anexada: {selected_image.name}]" if selected_image else "")
+        self._append("user", display_text)
         self.busy = True
         self.send_button.configure(state="disabled")
         self._status("PENSANDO")
-        threading.Thread(target=self._respond_worker, args=(text,), daemon=True).start()
+        threading.Thread(
+            target=self._respond_worker,
+            args=(text, selected_image),
+            daemon=True,
+        ).start()
 
     def set_voice_autostart(self) -> None:
         self.settings.voice_autostart = bool(self.voice_autostart_var.get())
@@ -420,8 +472,11 @@ class SupremaApp:
                     else:
                         self._submit_text(payload)
                 elif event == "wake":
+                    # Não responde com outra fala: o usuário já começou a falar
+                    # e deve poder continuar sem esperar a confirmação sonora.
                     self._status("OUVINDO COMANDO", ACCENT)
-                    self.voice.speak("Pode falar.")
+                elif event == "interrupted":
+                    self._status("INTERROMPIDA • MICROFONE ATIVO", ACCENT)
                 elif event == "confirm":
                     if self.pending:
                         self.approve_action()
@@ -445,9 +500,27 @@ class SupremaApp:
         if self.root.winfo_exists():
             self.root.after(200, self._poll_voice)
 
-    def _respond_worker(self, text: str) -> None:
+    def _respond_worker(self, text: str, image_path: Path | None = None) -> None:
         try:
-            result = self.agent.respond(text)
+            image_data_url = None
+            if image_path is not None:
+                if not image_path.is_file():
+                    raise RuntimeError("A imagem selecionada não está mais disponível.")
+                mime_type, _ = mimetypes.guess_type(image_path.name)
+                if mime_type not in {"image/png", "image/jpeg", "image/webp"}:
+                    raise RuntimeError("Use uma imagem PNG, JPG ou WEBP.")
+                image_bytes = image_path.read_bytes()
+                if len(image_bytes) > 8 * 1024 * 1024:
+                    raise RuntimeError("A imagem precisa ter no máximo 8 MB.")
+                image_data_url = (
+                    f"data:{mime_type};base64,"
+                    + base64.b64encode(image_bytes).decode("ascii")
+                )
+            result = self.agent.respond(
+                text,
+                image_data_url=image_data_url,
+                image_name=image_path.name if image_path else None,
+            )
             self.root.after(0, lambda: self._show(result))
         except Exception as exc:
             message = str(exc)
