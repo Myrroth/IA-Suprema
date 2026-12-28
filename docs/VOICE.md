@@ -36,6 +36,8 @@ WER e CER são taxas de erro, não taxas de acerto. A comparação só mede o mi
 ## Fala de saída
 A voz neural tiny-voca pt-BR oferece uma voz feminina e uma masculina em um modelo ONNX de aproximadamente 21,4 MB. A Suprema usa a voz feminina por padrão. ONNX Runtime executa em CPU, sem PyTorch ou GPU. eSpeak NG continua disponível como alternativa quando o modelo neural ou suas dependências não estão disponíveis.
 
+As respostas da conversa interpretam a marcação Markdown: negrito, itálico, títulos, listas, citações e blocos de código são exibidos com estilo, sem mostrar os delimitadores. Antes da síntese, esses delimitadores são removidos do texto falado. Quando a voz está ativa, a resposta aparece progressivamente acompanhando o avanço da reprodução neural; no eSpeak NG, o avanço visual é estimado. Sem voz ativa, a resposta aparece completa imediatamente.
+
 O modelo neural é leve, mas a naturalidade ainda pode ficar abaixo de vozes neurais maiores. Ele usa eSpeak NG como frontend fonético. Versões de eSpeak diferentes da versão de treinamento podem alterar a pronúncia de alguns nomes e palavras estrangeiras. Nenhuma síntese garante pronúncia perfeita para todo nome próprio, sigla ou idioma.
 
 ## Privacidade e limites de memória
