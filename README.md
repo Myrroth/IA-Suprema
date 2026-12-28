@@ -24,7 +24,7 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 - Visão local opcional: anexos PNG/JPG/WEBP são analisados pelo Qwen3.5-2B com projetor multimodal local. Ative uma vez com `python scripts/download_vision_model.py` (aprox. 668 MB); as imagens não são guardadas no histórico.
 - Calibração de voz reproduzível: grava 19 comandos no microfone selecionado, compara os perfis Whisper por WER/CER e avalia falsos alarmes da palavra de ativação.
 - Testes unitários e GitHub Actions.
-- Interface atual em grafite/cinza-prata. O HUD flutuante com um único balão de fala, controle do mouse/teclado e pesquisa interna em fontes confiáveis estão no roteiro; ainda não estão implementados.
+- Interface em grafite/cinza-prata com HUD flutuante independente, translúcido e arrastável. A Luma aparece por cima das janelas quando é chamada, mostra a pergunta e a resposta mais recente, permite reabrir o painel completo e continua ativa ao ocultar a janela principal. No KDE/Wayland, a camada sempre no topo depende também das regras do compositor.
 
 ## Instalação futura no CachyOS
 
