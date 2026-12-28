@@ -146,8 +146,14 @@ class Voice:
             for part in pieces:
                 read(part)
 
-        for sentence in sentences(finished(text)):
+        parts = sentences(finished(text))
+        for index, sentence in enumerate(parts):
+            before = len(waves)
             read(sentence)
+            # A short inter-sentence pause makes multi-sentence replies easier
+            # to follow without changing the trained acoustic model.
+            if len(waves) > before and index < len(parts) - 1:
+                waves.append(np.zeros(round(self.sample_rate * 0.14), dtype=np.float32))
         if not waves:
             raise NothingToPronounce(f"nothing in the text could be read: {PORTUGUESE_ONLY}")
         wave = np.concatenate(waves).astype(np.float32)
