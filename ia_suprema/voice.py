@@ -1,18 +1,25 @@
 from __future__ import annotations
+
 import json
 import queue
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import unicodedata
+import wave
 from pathlib import Path
 
 VOICE_MODEL_DIR = Path.home() / ".local/share/ia-suprema/voice/vosk-model-small-pt-0.3"
+TTS_MODEL_PATH = Path.home() / ".local/share/ia-suprema/voice/tiny-voca-ptbr.onnx"
+ASR_MODEL_PATH = Path.home() / ".local/share/ia-suprema/voice/ggml-tiny.bin"
 SAMPLE_RATE = 16000
+TTS_SAMPLE_RATE = 24000
 WAKE_PHRASES = ("ei suprema", "hey suprema", "suprema")
 CONFIRM_PHRASES = {"confirmar acao", "confirmar e executar", "confirmo a acao"}
 CANCEL_PHRASES = {"cancelar acao", "cancela acao", "cancelar", "cancela"}
+MAX_UTTERANCE_FRAMES = 240  # 60 seconds at 250 ms per frame.
 
 
 def normalize_phrase(text: str) -> str:
@@ -49,7 +56,7 @@ def parse_voice_utterance(text: str, *, waiting_for_command: bool = False,
 
 
 class VoiceController:
-    """Escuta local opcional. O áudio nunca é salvo em arquivo."""
+    """Local voice I/O. Audio is never sent to a network service."""
 
     def __init__(self, model_path: Path = VOICE_MODEL_DIR):
         self.model_path = Path(model_path)
@@ -59,7 +66,14 @@ class VoiceController:
         self._confirmation_pending = False
         self._thread: threading.Thread | None = None
         self._speech_process: subprocess.Popen[bytes] | None = None
+        self._asr_process: subprocess.Popen[bytes] | None = None
         self._speech_lock = threading.Lock()
+        self._tts_lock = threading.Lock()
+        self._speech_stop = threading.Event()
+        self._speaking = threading.Event()
+        self._speech_stream = None
+        self._tts_audio = None
+        self._tts_voice = None
 
     @property
     def running(self) -> bool:
@@ -81,34 +95,145 @@ class VoiceController:
 
     def stop(self) -> None:
         self._stop.set()
+        self._speech_stop.set()
         with self._speech_lock:
             if self._speech_process and self._speech_process.poll() is None:
                 self._speech_process.terminate()
             self._speech_process = None
+            if self._asr_process and self._asr_process.poll() is None:
+                self._asr_process.terminate()
+            self._asr_process = None
+            if self._speech_stream is not None:
+                try:
+                    self._speech_stream.stop_stream()
+                    self._speech_stream.close()
+                except Exception:
+                    pass
+                self._speech_stream = None
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=2)
         self._running.clear()
+        self._speaking.clear()
 
     def speak(self, text: str) -> None:
-        executable = shutil.which("espeak-ng")
-        if not executable or not self.running:
+        if not self.running:
             return
         message = " ".join(text.split())[:700]
         if not message:
+            return
+        if TTS_MODEL_PATH.is_file():
+            self._start_neural_speech(message)
+        else:
+            self._speak_espeak(message)
+
+    def _start_neural_speech(self, message: str) -> None:
+        with self._speech_lock:
+            self._speech_stop.set()
+            if self._speech_process and self._speech_process.poll() is None:
+                self._speech_process.terminate()
+            if self._speech_stream is not None:
+                try:
+                    self._speech_stream.stop_stream()
+                    self._speech_stream.close()
+                except Exception:
+                    pass
+                self._speech_stream = None
+            self._speech_stop = threading.Event()
+            stop_event = self._speech_stop
+            self._speaking.set()
+            threading.Thread(
+                target=self._play_neural_speech,
+                args=(message, stop_event),
+                name="suprema-neural-speech",
+                daemon=True,
+            ).start()
+
+    def _play_neural_speech(self, message: str, stop_event: threading.Event) -> None:
+        audio = None
+        stream = None
+        try:
+            import numpy as np
+            import pyaudio
+            from .tiny_voca_ptbr import Voice
+
+            with self._tts_lock:
+                if self._tts_voice is None:
+                    self._tts_voice = Voice(TTS_MODEL_PATH, threads=1)
+                voice = self._tts_voice
+
+            waveform, _ = voice.speak(
+                message, voice="F", speed=1.0, semitones=0.0, pitch_range=0.96
+            )
+            if stop_event.is_set() or self._stop.is_set():
+                return
+            pcm = (np.clip(waveform, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
+            audio = pyaudio.PyAudio()
+            stream = audio.open(
+                format=pyaudio.paInt16,
+                channels=1,
+                rate=TTS_SAMPLE_RATE,
+                output=True,
+                frames_per_buffer=2048,
+            )
+            with self._speech_lock:
+                if stop_event.is_set() or self._stop.is_set():
+                    stream.close()
+                    stream = None
+                    return
+                self._speech_stream = stream
+                self._tts_audio = audio
+
+            chunk_bytes = 8192
+            for offset in range(0, len(pcm), chunk_bytes):
+                if stop_event.is_set() or self._stop.is_set():
+                    break
+                stream.write(pcm[offset:offset + chunk_bytes])
+        except Exception as exc:
+            self._emit("speech_fallback", str(exc))
+            if not stop_event.is_set() and not self._stop.is_set():
+                self._speak_espeak(message)
+        finally:
+            if stream is not None:
+                try:
+                    stream.stop_stream()
+                    stream.close()
+                except Exception:
+                    pass
+            if audio is not None:
+                try:
+                    audio.terminate()
+                except Exception:
+                    pass
+            with self._speech_lock:
+                if self._speech_stream is stream:
+                    self._speech_stream = None
+                if self._tts_audio is audio:
+                    self._tts_audio = None
+                if self._speech_stop is stop_event:
+                    self._speaking.clear()
+
+    def _speak_espeak(self, message: str) -> None:
+        executable = shutil.which("espeak-ng")
+        if not executable or not self.running or self._stop.is_set():
             return
         with self._speech_lock:
             if self._speech_process and self._speech_process.poll() is None:
                 self._speech_process.terminate()
             try:
                 process = subprocess.Popen(
-                    [executable, "-v", "pt-br", "-s", "165", "--stdin"],
+                    [executable, "-v", "pt-br", "-s", "155", "--stdin"],
                     stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 )
             except OSError:
                 return
             self._speech_process = process
-        threading.Thread(target=self._feed_speech, args=(process, message),
-                         name="suprema-speech", daemon=True).start()
+            self._speaking.set()
+        threading.Thread(
+            target=self._feed_speech,
+            args=(process, message),
+            name="suprema-speech",
+            daemon=True,
+        ).start()
 
     def _feed_speech(self, process: subprocess.Popen[bytes], message: str) -> None:
         try:
@@ -122,6 +247,75 @@ class VoiceController:
             with self._speech_lock:
                 if self._speech_process is process:
                     self._speech_process = None
+                if self._speech_process is None and self._speech_stream is None:
+                    self._speaking.clear()
+
+    def _transcribe_with_whisper(self, frames: list[bytes]) -> str:
+        executable = shutil.which("whisper-cli")
+        if not executable or not ASR_MODEL_PATH.is_file() or not frames:
+            return ""
+
+        # Do not compete with the language model when the 4 GiB cgroup is
+        # already close to its hard limit. Vosk remains the safe fallback.
+        try:
+            from .memory_monitor import read_memory_stats
+            stats = read_memory_stats()
+            if stats is not None:
+                current, limit = stats
+                if limit - current < 768 * 1024 * 1024:
+                    return ""
+        except Exception:
+            pass
+
+        shared_memory = Path("/dev/shm")
+        if not shared_memory.is_dir() or not shared_memory.exists():
+            return ""
+        temp_path: Path | None = None
+        process: subprocess.Popen[bytes] | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                prefix="ia-suprema-", suffix=".wav", dir=shared_memory, delete=False
+            ) as temporary:
+                temp_path = Path(temporary.name)
+            with wave.open(str(temp_path), "wb") as audio_file:
+                audio_file.setnchannels(1)
+                audio_file.setsampwidth(2)
+                audio_file.setframerate(SAMPLE_RATE)
+                audio_file.writeframes(b"".join(frames))
+
+            args = [
+                executable, "-m", str(ASR_MODEL_PATH), "-f", str(temp_path),
+                "-l", "pt", "-np", "-nt", "-ng", "-sns", "-nf",
+                "-t", "4", "-bo", "1", "-bs", "1", "-ml", "256",
+            ]
+            process = subprocess.Popen(
+                args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, close_fds=True,
+            )
+            with self._speech_lock:
+                self._asr_process = process
+            try:
+                output, _ = process.communicate(timeout=25)
+            except subprocess.TimeoutExpired:
+                process.terminate()
+                try:
+                    output, _ = process.communicate(timeout=2)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    output, _ = process.communicate(timeout=2)
+                return ""
+            if self._stop.is_set() or process.returncode != 0:
+                return ""
+            return output.decode("utf-8", errors="replace").strip()[:3000]
+        except (OSError, ValueError, wave.Error, subprocess.SubprocessError):
+            return ""
+        finally:
+            if process is not None:
+                with self._speech_lock:
+                    if self._asr_process is process:
+                        self._asr_process = None
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
 
     def _emit(self, event: str, payload: str = "") -> None:
         self.events.put((event, payload))
@@ -133,7 +327,7 @@ class VoiceController:
         )
         if action == "wake":
             self._emit("wake")
-            return True, time.monotonic() + 10
+            return True, time.monotonic() + 20
         if action == "command":
             self._emit("command", payload)
             return False, 0.0
@@ -141,7 +335,7 @@ class VoiceController:
             self._emit("confirm")
         elif action == "cancel":
             self._emit("cancel")
-        return waiting, time.monotonic() + 10 if waiting else 0.0
+        return waiting, time.monotonic() + 20 if waiting else 0.0
 
     def _listen(self) -> None:
         if not self.model_path.is_dir():
@@ -160,6 +354,7 @@ class VoiceController:
 
             waiting = False
             waiting_until = 0.0
+            utterance_frames: list[bytes] = []
             audio = pyaudio.PyAudio()
             stream = None
             try:
@@ -178,19 +373,51 @@ class VoiceController:
                     except OSError as exc:
                         self._emit("error", f"Falha ao capturar áudio: {exc}")
                         break
+
                     with self._speech_lock:
-                        speech_active = self._speech_process is not None and self._speech_process.poll() is None
+                        speech_active = (
+                            self._speaking.is_set()
+                            or (self._speech_process is not None and self._speech_process.poll() is None)
+                        )
                     if speech_active:
+                        utterance_frames.clear()
                         continue
+
+                    utterance_frames.append(frame)
+                    if len(utterance_frames) > MAX_UTTERANCE_FRAMES:
+                        del utterance_frames[: len(utterance_frames) - MAX_UTTERANCE_FRAMES]
+
                     if recognizer.AcceptWaveform(frame):
                         result = json.loads(recognizer.Result())
-                        phrase = result.get("text", "")
+                        phrase = result.get("text", "").strip()
                         if phrase:
-                            waiting, waiting_until = self._handle_phrase(phrase, waiting=waiting)
-                            if not waiting:
-                                recognizer.Reset()
+                            if self._confirmation_pending:
+                                waiting, waiting_until = self._handle_phrase(phrase, waiting=waiting)
+                            elif waiting:
+                                transcript = self._transcribe_with_whisper(utterance_frames) or phrase
+                                if transcript.strip():
+                                    self._emit("command", transcript.strip())
+                                waiting, waiting_until = False, 0.0
+                                self._emit("listening")
+                            else:
+                                action, payload = parse_voice_utterance(phrase)
+                                if action == "wake":
+                                    self._emit("wake")
+                                    waiting, waiting_until = True, time.monotonic() + 20
+                                elif action == "command":
+                                    transcript = self._transcribe_with_whisper(utterance_frames) or phrase
+                                    recognized_action, recognized_payload = parse_voice_utterance(transcript)
+                                    if recognized_action == "command":
+                                        self._emit("command", recognized_payload)
+                                    else:
+                                        self._emit("command", payload)
+                        recognizer.Reset()
+                        utterance_frames.clear()
+
                     if waiting and time.monotonic() > waiting_until:
                         waiting = False
+                        utterance_frames.clear()
+                        recognizer.Reset()
                         self._emit("listening")
             finally:
                 if stream is not None:
