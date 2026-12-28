@@ -33,9 +33,11 @@ class FakeRuntime:
     def __init__(self, responses):
         self.responses = list(responses)
         self.calls = 0
+        self.message_batches = []
 
     def chat(self, messages, response_format=None):
         self.calls += 1
+        self.message_batches.append(messages)
         return self.responses.pop(0)
 
 
@@ -76,6 +78,35 @@ class AgentFlowTests(unittest.TestCase):
         self.assertEqual(response["kind"], "message")
         self.assertIn("autorize uma pasta", response["text"].lower())
         self.assertEqual(runtime.calls, 0)
+
+    def test_storage_analysis_finishes_without_second_model_request(self):
+        agent, runtime = self.make_agent([message("The model should not be called.")])
+        pending = agent.respond("Analise o que está consumindo mais armazenamento.")
+        self.assertEqual(pending["kind"], "action")
+        self.assertEqual(pending["tool"], "analyze_storage")
+
+        outcome = agent.execute_approved(pending)
+
+        self.assertIn("ANÁLISE DE ARMAZENAMENTO", outcome["result"])
+        self.assertEqual(outcome["next"]["kind"], "message")
+        self.assertIn("somente leitura", outcome["next"]["text"])
+        self.assertEqual(runtime.calls, 0)
+
+    def test_tool_result_is_given_to_model_as_a_fresh_user_turn(self):
+        target = self.root / "created"
+        agent, runtime = self.make_agent([
+            action("create_directory", target),
+            message("A pasta foi criada com sucesso."),
+        ])
+        pending = agent.respond("Crie uma pasta.")
+        outcome = agent.execute_approved(pending)
+
+        self.assertEqual(outcome["next"]["kind"], "message")
+        self.assertEqual(runtime.calls, 2)
+        last_message = runtime.message_batches[-1][-1]
+        self.assertEqual(last_message["role"], "user")
+        self.assertIn("[RESULTADO DA FERRAMENTA APROVADA", last_message["content"])
+        self.assertIn("Pasta criada", last_message["content"])
 
     def test_each_step_requires_separate_approval(self):
         first = self.root / "first"
