@@ -120,7 +120,7 @@ class AgentFlowTests(unittest.TestCase):
             "Mostre o que está ocupando mais armazenamento."
         )
         self.assertEqual(response["kind"], "message")
-        self.assertIn("autorize uma pasta", response["text"].lower())
+        self.assertIn("acesso à pasta pessoal", response["text"].lower())
         self.assertEqual(runtime.calls, 0)
 
     def test_storage_analysis_finishes_without_second_model_request(self):

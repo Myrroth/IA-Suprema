@@ -646,9 +646,9 @@ class ToolExecutor:
             char for char in unicodedata.normalize("NFKD", query.casefold())
             if not unicodedata.combining(char)
         ).strip()
-        if re.search(r"\b(?:brave|breve)\b", normalized_query):
+        if re.fullmatch(r"breve", normalized_query):
             brave = shutil.which("brave")
-            if brave:
+            if brave and Path(brave).name.casefold().startswith("brave"):
                 self._spawn_external([brave], label="brave")
                 return "Abertura do Brave solicitada."
         gio = shutil.which("gio")
