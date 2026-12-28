@@ -25,7 +25,7 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 - Visão local opcional: anexos PNG/JPG/WEBP são analisados pelo Qwen3.5-2B com projetor multimodal local. Ative uma vez com `python scripts/download_vision_model.py` (aprox. 668 MB); as imagens não são guardadas no histórico.
 - Calibração de voz reproduzível: grava 19 comandos no microfone selecionado, compara os perfis Whisper por WER/CER e avalia falsos alarmes da palavra de ativação.
 - Testes unitários e GitHub Actions.
-- Interface em grafite/cinza-prata com um orbe circular, arrastável e pulsante. A Luma fica residente em segundo plano sem abrir janela; o detector Vosk de baixo custo aguarda a palavra “Luma”. O orbe aparece apenas quando chamada e um clique nele abre a conversa completa. O modelo principal é carregado sob demanda e descarregado após dois minutos sem atividade. A forma circular real usa XShape no X11/XWayland; outros backends podem apresentar apenas o desenho circular.
+- Interface em grafite/cinza-prata com um orbe circular, arrastável e pulsante. A Luma fica residente em segundo plano sem abrir janela; o detector Vosk local aguarda a palavra “Luma”. O orbe aparece apenas quando chamada e um clique nele abre a conversa completa. O modelo principal é carregado sob demanda e descarregado após dois minutos sem atividade. A forma circular real usa XShape no X11/XWayland; outros backends podem apresentar apenas o desenho circular.
 
 ## Instalação futura no CachyOS
 
