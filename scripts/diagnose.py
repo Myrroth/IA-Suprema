@@ -194,9 +194,9 @@ def build_report() -> dict[str, Any]:
         "whisper-cli encontrado." if whisper_binary else "Instale o pacote Arch 'whisper-cpp'.",
     )
     add(
-        "Modelo Whisper tiny",
+        "Modelo Whisper base",
         "ok" if ASR_MODEL_PATH.is_file() else "warning",
-        "Modelo multilíngue instalado." if ASR_MODEL_PATH.is_file()
+        "Modelo multilíngue base instalado." if ASR_MODEL_PATH.is_file()
         else "Execute scripts/download_asr_model.py.",
     )
     add(
