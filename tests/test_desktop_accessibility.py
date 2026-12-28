@@ -91,6 +91,14 @@ class DesktopAccessibilityTests(unittest.TestCase):
         self.inspect(desktop)
         self.assertEqual(text.text_reads, 0)
 
+    def test_omits_static_page_text_nodes(self):
+        heading = FakeNode("saldo bancário confidencial", "heading")
+        paragraph = FakeNode("mensagem privada", "paragraph")
+        desktop = FakeNode(role="desktop", children=[heading, paragraph])
+        result = self.inspect(desktop)
+        self.assertNotIn("saldo bancário confidencial", result)
+        self.assertNotIn("mensagem privada", result)
+
     def test_limits_tree_size_and_depth(self):
         children = [FakeNode(f"Botão {i}", "push button") for i in range(10)]
         window = FakeNode("Aplicativo", "frame", children=children)

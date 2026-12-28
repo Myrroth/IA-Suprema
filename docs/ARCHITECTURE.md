@@ -50,7 +50,19 @@ desativada e precisa ser habilitada pelo usuário. Campos de texto e senha são 
 Esse leitor não captura pixels nem envia eventos de entrada.
 
 ## Interfaces futuras
-O controle gráfico planejado combina AT-SPI (semântica dos controles) e uma sessão RemoteDesktop/ScreenCast compatível com KDE Wayland. A pesquisa interna terá uma allowlist de domínios e manterá os metadados das fontes apenas para auditoria; a conversa normal exibirá somente a síntese.
+A próxima etapa visual deve usar os portais XDG oficiais, sem simular controle por X11/XTest.
+A sessão combinada segue o fluxo RemoteDesktop `CreateSession → SelectDevices → Start`,
+que apresenta ao usuário a autorização dos dispositivos. Quando for necessário ver a tela,
+o mesmo identificador de sessão pode ser usado por ScreenCast para selecionar a origem e
+abrir o fluxo PipeWire. Para entrada, a integração preferencial é EIS via `ConnectToEIS`;
+nesse modo, os métodos de notificação D-Bus não devem ser misturados na mesma sessão.
+Persistência de uma sessão combinada de captura e controle é gerenciada pelo portal
+RemoteDesktop, com token de restauração revogável; o portal continua sendo responsável
+por abrir e encerrar a sessão. Esses passos ainda não estão implementados.
+
+A inspeção AT-SPI atual é independente dessa autorização de captura/entrada: ela só lê
+metadados de acessibilidade e não concede acesso a pixels, mouse, teclado ou área de
+transferência. A pesquisa interna terá uma allowlist de domínios e manterá os metadados das fontes apenas para auditoria; a conversa normal exibirá somente a síntese.
 
 Aplicativos externos, Konsole, arquivos e jogos Godot são iniciados por systemd-run em scopes irmãos dentro de app.slice. Assim, não herdam o MemoryMax=4G do processo da IA. Se não for possível criar o scope separado, a ferramenta recusa abrir o aplicativo em vez de colocá-lo dentro do limite da IA.
 

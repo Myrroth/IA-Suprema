@@ -15,6 +15,7 @@ MAX_OUTPUT_CHARS = 6500
 _SENSITIVE_ROLE_MARKERS = (
     "password", "text", "entry", "editable", "combo box",
     "spin button", "slider", "list item", "table cell", "tree item",
+    "static", "paragraph", "heading", "label",
 )
 _STATE_MARKERS = (
     ("STATE_SHOWING", "visível"),

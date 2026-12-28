@@ -41,7 +41,7 @@ WER e CER são taxas de erro, não taxas de acerto. A comparação só mede o mi
 Ative **Acesso visual ao desktop** no painel ou diga “Luma, ative acesso visual ao desktop”.
 Depois, pergunte “Luma, olhe minha tela e diga o que está aberto”. A primeira etapa usa
 AT-SPI em modo somente-leitura: identifica nomes de janelas e controles, funções e estados,
-mas não coleta valores digitados, conteúdo de páginas ou senhas. Para revogar a permissão,
+mas não coleta valores digitados, texto corrido de páginas ou senhas. Para revogar a permissão,
 desmarque o controle ou diga “Luma, revogue acesso visual ao desktop”. Captura de tela,
 cliques e digitação ainda não estão implementados.
 
