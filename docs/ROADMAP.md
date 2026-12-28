@@ -54,10 +54,10 @@ Treinamento LoRA depende de dados licenciados, validação separada e infraestru
 O protocolo dos ciclos e a separação entre benchmark e fine-tuning estão descritos em [docs/TRAINING.md](TRAINING.md).
 
 ## Marco 5 — Luma HUD e interface flutuante
-- [ ] Criar uma janela HUD compacta, translúcida, sempre no topo e que possa ser movida.
-- [ ] Mostrar somente o balão mais recente da Luma; opcionalmente mostrar uma linha curta com a última fala do usuário enquanto a tarefa estiver em andamento.
-- [ ] Ocultar histórico, logs, chamadas de ferramenta, chain-of-thought e estados internos na experiência normal; manter somente a resposta final e um status discreto.
-- [ ] Permitir expandir a conversa completa somente quando o usuário abrir a janela principal.
+- [x] Criar uma janela HUD compacta, translúcida, sempre no topo e que possa ser movida.
+- [x] Mostrar somente o balão mais recente da Luma; opcionalmente mostrar uma linha curta com a última fala do usuário enquanto a tarefa estiver em andamento.
+- [x] No HUD, ocultar histórico, logs, chamadas de ferramenta e estados internos; manter somente a resposta final e um status discreto.
+- [x] Permitir expandir a conversa completa pelo botão do HUD; fechar o painel principal apenas o oculta, mantendo a Luma ativa em segundo plano.
 - [x] Migrar a interface atual para uma paleta grafite/cinza-prata.
 - [ ] Refinar animações leves, contorno translúcido, sombra e indicador de escuta sem atrapalhar a janela ativa.
 
