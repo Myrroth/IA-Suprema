@@ -11,7 +11,7 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 - Interface desktop Python/Tkinter.
 - Inferência local por llama.cpp, somente em 127.0.0.1.
 - Modelo inicial Qwen3.5 2B Q4_K_M (arquivo de 1,31 GB), validado por SHA-256.
-- Contexto de 8.192 tokens por padrão (ajustável até 16.384), seis threads, uma requisição paralela, lote 256 e micro-lote 64.
+- Contexto de 16.384 tokens por padrão (ajustável até 32.768), seis threads, uma requisição paralela, lote 256 e micro-lote 64.
 - Limite cgroup: MemoryMax=4G e MemorySwapMax=0; a janela mostra RAM atual e pico acumulado.
 - Memória SQLite em dois níveis: histórico de conversa e fatos duradouros salvos somente quando você pedir e autorizar.
 - Tela **Memórias** para consultar e esquecer fatos salvos; **Limpar conversa** não apaga essas memórias.
