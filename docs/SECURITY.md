@@ -18,6 +18,19 @@ A autonomia contínua vem ativada por padrão, conforme solicitado pelo usuário
 - Renomeação/movimentação nunca sobrescrevem destino.
 - Exclusão é somente envio à lixeira por gio; não há exclusão permanente.
 
+## Acesso visual ao desktop
+A inspeção AT-SPI é opcional e começa desativada. O usuário precisa ativá-la no controle
+**Acesso visual ao desktop** ou por voz (“Luma, ative acesso visual ao desktop”).
+Quando autorizada, a Luma consulta somente nomes de janelas e controles, funções e estados
+expostos pela árvore de acessibilidade. Não lê valores de campos de texto, senhas ou conteúdo
+de páginas, e não envia cliques nem teclas. A permissão pode ser revogada pelo mesmo controle
+ou por voz (“Luma, revogue acesso visual ao desktop”). Aplicativos podem expor árvores
+incompletas ou nenhum elemento acessível.
+
+O leitor usa os pacotes opcionais `at-spi2-core` e `python-atspi` no Arch/CachyOS.
+A instalação desses pacotes não concede, por si só, permissão de controle do mouse/teclado.
+Captura de tela e envio de eventos de entrada ainda não fazem parte desta etapa.
+
 ## Aplicativos e comandos
 Não há shell genérico nem shell=True. Aplicativos externos, jogos, Godot e terminais são iniciados em scopes irmãos do systemd, separados do cgroup de 4 GiB da IA; se a separação não for possível, a inicialização do aplicativo é recusada. A allowlist de diagnósticos contém Git status/log/diff, versões do Python e Godot e uname. Abrir aplicativos usa arquivos .desktop. Abrir projetos Godot exige project.godot numa pasta aprovada. Não há sudo, instalação de pacotes, alteração de permissões ou execução de scripts gerados pelo modelo.
 

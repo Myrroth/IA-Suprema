@@ -23,6 +23,7 @@ class Settings:
     approved_roots: list[str] = field(default_factory=list)
     autonomous_mode: bool = True
     full_home_access: bool = True
+    desktop_access_enabled: bool = False
     voice_autostart: bool = True
     voice_autostart_configured: bool = False
     voice_input_device_index: int | None = None
@@ -65,6 +66,8 @@ class Settings:
             result.autonomous_mode = True
         if not isinstance(result.full_home_access, bool):
             result.full_home_access = True
+        if not isinstance(result.desktop_access_enabled, bool):
+            result.desktop_access_enabled = False
         if not isinstance(result.voice_autostart, bool):
             result.voice_autostart = True
         if not isinstance(result.voice_autostart_configured, bool):
@@ -83,7 +86,11 @@ class Settings:
         result.approved_roots = result.clean_roots(result.approved_roots)
         # Persist safe migrations so every launch uses the same settings.
         autonomy_migrated = "autonomous_mode" not in data or "full_home_access" not in data
-        if result.context_size != data.get("context_size", 2048) or voice_migrated or autonomy_migrated:
+        desktop_access_migrated = "desktop_access_enabled" not in data
+        if (
+            result.context_size != data.get("context_size", 2048)
+            or voice_migrated or autonomy_migrated or desktop_access_migrated
+        ):
             result.save()
         return result
 

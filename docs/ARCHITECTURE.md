@@ -43,6 +43,12 @@ interna com fontes confiáveis continuam no roteiro; ainda não são capacidades
 
 
 ## Processos abertos pela IA
+## Acesso visual inicial
+A inspeção somente-leitura usa o leitor opcional AT-SPI para obter nomes, funções e estados
+dos elementos que os aplicativos exportam. A configuração `desktop_access_enabled` começa
+desativada e precisa ser habilitada pelo usuário. Campos de texto e senha são omitidos.
+Esse leitor não captura pixels nem envia eventos de entrada.
+
 ## Interfaces futuras
 O controle gráfico planejado combina AT-SPI (semântica dos controles) e uma sessão RemoteDesktop/ScreenCast compatível com KDE Wayland. A pesquisa interna terá uma allowlist de domínios e manterá os metadados das fontes apenas para auditoria; a conversa normal exibirá somente a síntese.
 

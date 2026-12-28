@@ -37,6 +37,14 @@ Para repetir só as gravações, use `python scripts/voice_benchmark.py record`.
 
 WER e CER são taxas de erro, não taxas de acerto. A comparação só mede o microfone, o ambiente, as frases e o modelo do seu computador; não representa uma taxa universal. A qualidade natural da voz de saída precisa ser comparada ouvindo os três WAVs, porque duração e volume não medem naturalidade.
 
+## Inspeção visual do desktop
+Ative **Acesso visual ao desktop** no painel ou diga “Luma, ative acesso visual ao desktop”.
+Depois, pergunte “Luma, olhe minha tela e diga o que está aberto”. A primeira etapa usa
+AT-SPI em modo somente-leitura: identifica nomes de janelas e controles, funções e estados,
+mas não coleta valores digitados, conteúdo de páginas ou senhas. Para revogar a permissão,
+desmarque o controle ou diga “Luma, revogue acesso visual ao desktop”. Captura de tela,
+cliques e digitação ainda não estão implementados.
+
 ## Fala de saída
 A voz neural tiny-voca pt-BR oferece uma voz feminina e uma masculina em um modelo ONNX de aproximadamente 21,4 MB. A Luma usa a voz feminina por padrão. ONNX Runtime executa em CPU, sem PyTorch ou GPU. eSpeak NG continua disponível como alternativa quando o modelo neural ou suas dependências não estão disponíveis.
 

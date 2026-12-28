@@ -16,6 +16,51 @@ class SettingsTests(unittest.TestCase):
         self.assertTrue(settings.autonomous_mode)
         self.assertTrue(settings.full_home_access)
 
+    def test_desktop_access_defaults_to_off(self):
+        self.assertFalse(Settings().desktop_access_enabled)
+
+    def test_desktop_access_opt_in_is_persisted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            config_dir = root / "config"
+            data_dir = root / "data"
+            model_dir = data_dir / "models"
+            with (
+                patch("ia_suprema.config.APP_CONFIG_DIR", config_dir),
+                patch("ia_suprema.config.APP_DATA_DIR", data_dir),
+                patch("ia_suprema.config.MODEL_DIR", model_dir),
+            ):
+                settings = Settings(desktop_access_enabled=True)
+                settings.save()
+                self.assertTrue(Settings.load().desktop_access_enabled)
+
+    def test_missing_desktop_access_setting_migrates_to_disabled(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            config_dir = root / "config"
+            data_dir = root / "data"
+            model_dir = data_dir / "models"
+            config_dir.mkdir()
+            (config_dir / "settings.json").write_text(
+                json.dumps({
+                    "autonomous_mode": True,
+                    "full_home_access": True,
+                    "voice_autostart": True,
+                    "voice_autostart_configured": True,
+                }),
+                encoding="utf-8",
+            )
+            with (
+                patch("ia_suprema.config.APP_CONFIG_DIR", config_dir),
+                patch("ia_suprema.config.APP_DATA_DIR", data_dir),
+                patch("ia_suprema.config.MODEL_DIR", model_dir),
+            ):
+                loaded = Settings.load()
+                self.assertFalse(loaded.desktop_access_enabled)
+                self.assertIn("desktop_access_enabled", json.loads(
+                    (config_dir / "settings.json").read_text(encoding="utf-8")
+                ))
+
     def test_voice_autostart_preference_is_persisted(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

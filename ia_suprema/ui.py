@@ -80,6 +80,12 @@ class SupremaApp:
         else:
             self._append("system", "Ative o acesso à pasta pessoal ou adicione uma pasta para eu trabalhar nos seus arquivos.")
         self._append("system", "Autonomia contínua ativa." if self.settings.autonomous_mode else "Autonomia contínua desativada; as ações pedirão aprovação.")
+        if self.settings.desktop_access_enabled:
+            self._append(
+                "system",
+                "Acesso visual ao desktop ativado: leio somente nomes e estados dos controles, "
+                "sem conteúdo digitado ou cliques.",
+            )
         root.protocol("WM_DELETE_WINDOW", self.hide_main_window)
         threading.Thread(target=self._boot, daemon=True).start()
         root.after(200, self._poll_voice)
@@ -144,6 +150,17 @@ class SupremaApp:
             font=("Noto Sans", 9), relief="flat",
         )
         self.home_access_check.pack(side="left")
+        self.desktop_access_var = tk.BooleanVar(
+            value=self.settings.desktop_access_enabled
+        )
+        self.desktop_access_check = tk.Checkbutton(
+            permissions, text="Acesso visual ao desktop",
+            variable=self.desktop_access_var, command=self.set_desktop_access,
+            bg=PANEL, fg=MUTED, selectcolor=ALT,
+            activebackground=PANEL, activeforeground=FG,
+            font=("Noto Sans", 9), relief="flat",
+        )
+        self.desktop_access_check.pack(side="left", padx=(18, 0))
         tk.Button(toolbar, text="＋ Autorizar pasta", command=self.add_workspace, bg=ALT, fg=FG, relief="flat", padx=12, pady=7).pack(side="left")
         tk.Button(toolbar, text="Gerenciar acessos", command=self.manage_workspaces, bg=ALT, fg=FG, relief="flat", padx=10, pady=7).pack(side="left", padx=(8, 0))
         tk.Button(toolbar, text="Memórias", command=self.manage_memories, bg=ALT, fg=FG, relief="flat", padx=10, pady=7).pack(side="left", padx=(8, 0))
@@ -1157,6 +1174,21 @@ class SupremaApp:
         else:
             self._append("system", "Acesso à pasta pessoal revogado. Continuarei usando somente as pastas explicitamente autorizadas.")
 
+    def set_desktop_access(self) -> None:
+        self.settings.desktop_access_enabled = bool(self.desktop_access_var.get())
+        self.settings.save()
+        if self.settings.desktop_access_enabled:
+            self._append(
+                "system",
+                "Acesso visual ativado. Posso ler nomes, funções e estados expostos pelo AT-SPI; "
+                "não leio valores de campos de texto ou senhas e ainda não clico nem digito.",
+            )
+        else:
+            self._append(
+                "system",
+                "Acesso visual ao desktop revogado. Não vou consultar a árvore AT-SPI.",
+            )
+
     def set_voice_autostart(self) -> None:
         self.settings.voice_autostart = bool(self.voice_autostart_var.get())
         self.settings.voice_autostart_configured = True
@@ -1200,6 +1232,12 @@ class SupremaApp:
                     elif normalized in {"revogue acesso a pasta pessoal", "desative acesso a pasta pessoal", "desativar acesso a pasta pessoal"}:
                         self.home_access_var.set(False)
                         self.set_home_access()
+                    elif normalized in {"ative acesso visual ao desktop", "ativar acesso visual ao desktop", "ative acesso visual", "ativar acesso visual"}:
+                        self.desktop_access_var.set(True)
+                        self.set_desktop_access()
+                    elif normalized in {"revogue acesso visual ao desktop", "desative acesso visual ao desktop", "desativar acesso visual ao desktop", "pare de inspecionar o desktop"}:
+                        self.desktop_access_var.set(False)
+                        self.set_desktop_access()
                     elif normalized in {"desative a voz", "desligue o microfone", "desativar microfone", "desligar microfone", "pare de ouvir", "pare de me ouvir"}:
                         self.voice.stop()
                         self.voice_button.configure(text="Ativar voz", fg=ACCENT)
@@ -1360,6 +1398,7 @@ class SupremaApp:
         else:
             labels = {
                 "analyze_memory": "Consultar RAM e processos (somente leitura)",
+                "inspect_desktop": "Ler nomes e estados de controles do desktop (somente leitura)",
                 "analyze_storage": "Analisar armazenamento (somente leitura)",
                 "list_directory": "Listar pasta",
                 "read_file": "Ler arquivo",

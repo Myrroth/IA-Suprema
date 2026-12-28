@@ -74,6 +74,17 @@ class ToolSecurityTests(unittest.TestCase):
         with self.assertRaises(SafetyError):
             self.tools.validate("get_local_time", {"timezone": "UTC"})
 
+    def test_inspect_desktop_requires_explicit_permission(self):
+        tools = ToolExecutor(Settings(approved_roots=[], desktop_access_enabled=False))
+        with self.assertRaisesRegex(SafetyError, "Acesso visual ao desktop está desativado"):
+            tools.execute("inspect_desktop", {})
+
+    def test_inspect_desktop_returns_accessibility_snapshot_when_enabled(self):
+        with patch("ia_suprema.tools.inspect_accessible_desktop", return_value="JANELAS ATIVAS") as inspect:
+            tools = ToolExecutor(Settings(approved_roots=[], desktop_access_enabled=True))
+            self.assertEqual(tools.execute("inspect_desktop", {}), "JANELAS ATIVAS")
+        inspect.assert_called_once_with()
+
     def test_unlisted_tool_blocked(self):
         with self.assertRaises(SafetyError):
             self.tools.execute("run_shell", {"command": "echo nope"})

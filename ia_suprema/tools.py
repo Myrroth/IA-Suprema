@@ -18,6 +18,7 @@ from typing import Any
 
 from .config import APP_DATA_DIR, Settings
 from .memory_diagnostics import analyze_memory_usage
+from .desktop_accessibility import inspect_accessible_desktop
 
 
 class SafetyError(ValueError):
@@ -47,6 +48,7 @@ TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "analyze_storage", "description": "Analisa somente leitura o espaço ocupado dentro de uma pasta aprovada; mostra uso do volume, maiores pastas de primeiro nível e maiores arquivos. Não apaga nem altera nada.", "arguments": {"path": "pasta aprovada para analisar"}},
     {"name": "analyze_memory", "description": "Consulta somente leitura a RAM física, memória disponível, cache, swap e os 10 processos com maior uso de RAM. Não altera nada e não precisa de pasta aprovada.", "arguments": {}},
     {"name": "get_local_time", "description": "Consulta o relógio e a data locais do computador. Use sempre que o usuário perguntar que horas são, a hora atual ou a data de hoje.", "arguments": {}},
+    {"name": "inspect_desktop", "description": "Inspeciona somente a árvore de acessibilidade AT-SPI do desktop: nomes de janelas e controles, funções e estados. Não lê conteúdo de campos de texto/senha e não clica nem digita. Só usar quando o usuário perguntar sobre janelas, controles ou o que está aberto.", "arguments": {}},
     {"name": "read_file", "description": "Lê texto aprovado até 256 KiB e retorna SHA-256; pode ler intervalo por linha.", "arguments": {"path": "caminho", "start_line": "linha inicial opcional", "end_line": "linha final opcional"}},
     {"name": "create_directory", "description": "Cria uma pasta dentro de uma pasta aprovada.", "arguments": {"path": "caminho da nova pasta"}},
     {"name": "search_text", "description": "Busca texto em arquivos de uma pasta aprovada, ignorando diretórios de dependências.", "arguments": {"path": "pasta", "query": "texto para procurar"}},
@@ -140,6 +142,11 @@ class ToolExecutor:
             required.discard("end_line")
         if required - set(arguments) or set(arguments) - required - optional:
             raise SafetyError("Argumentos ausentes ou não permitidos.")
+        if name == "inspect_desktop" and not self.settings.desktop_access_enabled:
+            raise SafetyError(
+                "O acesso visual ao desktop está desativado. Ative 'Acesso visual ao desktop' "
+                "na interface para permitir a leitura dos nomes e estados dos controles."
+            )
         if name == "apply_text_changes":
             if set(arguments) != {"changes"}:
                 raise SafetyError("A ferramenta de alterações múltiplas aceita apenas 'changes'.")
@@ -363,6 +370,13 @@ class ToolExecutor:
             f"Agora são {now.hour:02d}h{now.minute:02d}. "
             f"Hoje é {weekday}, {now.day} de {month} de {now.year}."
         )
+
+    def _tool_inspect_desktop(self) -> str:
+        """Read only accessible window/control names and states; never send input."""
+        try:
+            return inspect_accessible_desktop()
+        except RuntimeError as exc:
+            raise SafetyError(str(exc)) from exc
 
     def _tool_analyze_memory(self) -> str:
         """Read physical RAM counters and the largest processes from Linux /proc."""

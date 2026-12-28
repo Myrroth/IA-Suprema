@@ -56,6 +56,23 @@ class AgentFlowTests(unittest.TestCase):
         runtime = FakeRuntime(responses)
         return SupremaAgent(runtime, self.memory, self.tools, max_actions_per_task=max_actions), runtime
 
+    def test_desktop_inspection_requires_explicit_access(self):
+        agent, runtime = self.make_agent([message("O modelo não deve ser chamado.")])
+        response = agent.respond("Olhe minha tela e me diga o que está aberto.")
+        self.assertEqual(response["kind"], "message")
+        self.assertIn("Acesso visual ao desktop está desativado", response["text"])
+        self.assertEqual(runtime.calls, 0)
+
+    def test_desktop_inspection_runs_read_only_tool_when_enabled(self):
+        self.tools.settings.desktop_access_enabled = True
+        agent, runtime = self.make_agent([message("Vejo uma janela do Brave com os controles acessíveis.")])
+        with patch.object(self.tools, "execute", return_value="application: Brave\\n  frame: Nova guia") as execute:
+            response = agent.respond("Olhe minha tela e me diga o que está aberto.")
+        self.assertEqual(response["kind"], "message")
+        self.assertIn("Brave", response["text"])
+        execute.assert_called_once_with("inspect_desktop", {})
+        self.assertEqual(runtime.calls, 1)
+
     def test_time_question_uses_local_clock_without_calling_language_model(self):
         agent, runtime = self.make_agent([message("O modelo não deve ser chamado.")])
         with patch.object(self.tools, "execute", return_value="Agora são 17h05. Hoje é segunda-feira, 28 de dezembro de 2026.") as execute:

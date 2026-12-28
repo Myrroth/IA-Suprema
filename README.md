@@ -21,6 +21,7 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 - Comandos de diagnóstico em allowlist fixa; nenhum shell genérico.
 - Autonomia contínua: encadeia até oito ferramentas locais permitidas sem confirmação repetida; a lixeira e outras ações fora da allowlist autônoma continuam protegidas.
 - Voz offline: Vosk detecta somente **Luma** como palavra de ativação; Whisper base multilíngue transcreve comandos em português, recebe contexto de nomes do ambiente e expressões de horário, com correções contextuais para erros conhecidos; tiny-voca pt-BR gera fala neural. eSpeak NG permanece como alternativa.
+- Inspeção visual inicial: leitura AT-SPI opcional, ativada pelo usuário, para obter nomes e estados de janelas/controles sem ler campos de texto e sem clicar ou digitar.
 - Visão local opcional: anexos PNG/JPG/WEBP são analisados pelo Qwen3.5-2B com projetor multimodal local. Ative uma vez com `python scripts/download_vision_model.py` (aprox. 668 MB); as imagens não são guardadas no histórico.
 - Calibração de voz reproduzível: grava 19 comandos no microfone selecionado, compara os perfis Whisper por WER/CER e avalia falsos alarmes da palavra de ativação.
 - Testes unitários e GitHub Actions.
