@@ -23,7 +23,7 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 - Até quatro etapas por tarefa, cada uma com autorização individual.
 - Voz offline: Vosk detecta a palavra de ativação e confirmações; Whisper base multilíngue transcreve comandos em português e recebe contexto de nomes do ambiente; tiny-voca pt-BR gera fala neural feminina ou masculina. eSpeak NG permanece como alternativa.
 - Visão local opcional: anexos PNG/JPG/WEBP são analisados pelo Qwen3.5-2B com projetor multimodal local. Ative uma vez com `python scripts/download_vision_model.py` (aprox. 668 MB); as imagens não são guardadas no histórico.
-- Calibração de voz reproduzível: grava amostras no microfone local, compara os perfis Whisper por WER/CER e gera amostras WAV de fala para avaliação auditiva.
+- Calibração de voz reproduzível: grava 18 comandos no microfone selecionado, compara os perfis Whisper por WER/CER e avalia falsos alarmes da palavra de ativação.
 - Testes unitários e GitHub Actions.
 
 ## Instalação futura no CachyOS
