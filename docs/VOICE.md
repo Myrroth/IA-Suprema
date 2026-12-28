@@ -1,20 +1,25 @@
 # Voz offline
 
 ## Como usar
-1. Instale as dependências com scripts/install_arch.sh (inclui python-pyaudio e PortAudio).
-2. Baixe o modelo de linguagem com scripts/download_model.py.
-3. Baixe o reconhecimento pt-BR com scripts/download_voice_model.py.
-4. Abra IA Suprema e clique em Ativar voz, ou marque Ouvir ao iniciar para ativar o modo mãos-livres automaticamente nas próximas sessões.
-5. Diga "Suprema" e depois faça seu pedido. Também pode falar a frase completa, por exemplo: "Suprema, abre meu jogo".
-6. Quando existir ação pendente, diga exatamente "confirmar ação" ou "cancelar ação".
+1. Instale as dependências com `bash scripts/install_arch.sh`. O script instala Vosk, Whisper.cpp, ONNX Runtime CPU e PyAudio.
+2. Baixe o reconhecedor de ativação com `python scripts/download_voice_model.py`.
+3. Baixe Whisper tiny multilíngue com `python scripts/download_asr_model.py`.
+4. Baixe a voz neural pt-BR com `python scripts/download_tts_model.py`.
+5. Abra IA Suprema e clique em Ativar voz, ou marque Ouvir ao iniciar.
+6. Diga "Suprema" e depois faça seu pedido. Também pode falar a frase completa, por exemplo: "Suprema, abre meu jogo".
+7. Quando existir ação pendente, diga exatamente "confirmar ação" ou "cancelar ação".
 
-## Privacidade
-O microfone fica desligado por padrão. O modo mãos-livres começa após clicar em Ativar voz ou após o usuário optar explicitamente por Ouvir ao iniciar; essa preferência fica salva localmente. O reconhecimento usa Vosk localmente; o áudio não é enviado à internet e não é gravado em arquivo. Para desligar, use Desativar voz ou diga "Suprema, desative a voz".
+## Reconhecimento de fala
+Vosk small pt-BR permanece ativo para detectar a palavra de ativação e as confirmações. Depois da ativação, Whisper tiny multilíngue transcreve a fala em português e entrega o texto ao agente. Se Whisper.cpp ou o modelo Whisper não estiverem instalados, a Suprema continua usando a transcrição do Vosk como alternativa.
 
-## Memória e recursos
-O modelo Vosk small pt-BR tem download em torno de 31 MB. A documentação oficial do Vosk informa aproximadamente 300 MB de RAM em execução para modelos pequenos. A IA Suprema soma esse consumo ao modelo de linguagem, ao contexto, à interface e aos buffers; todos ficam sujeitos ao limite de 4 GiB do cgroup.
-
-O modelo small de português é um compromisso entre tamanho e precisão. A documentação publica taxas de erro relativamente altas em alguns conjuntos de avaliação, então sotaque, ruído e nomes próprios podem afetar o reconhecimento. A voz não deve autorizar nada caso não reconheça uma das frases de confirmação definidas.
+Whisper.cpp é executado localmente em CPU, com o idioma fixado em português e opções para reduzir transcrições inventadas em silêncio. O arquivo WAV temporário existe somente em `/dev/shm` (memória RAM) durante a transcrição e é removido logo após. Nenhum áudio é enviado à internet ou guardado em disco.
 
 ## Fala de saída
-A primeira versão usa eSpeak NG em português brasileiro para manter o pacote pequeno e offline. A voz é sintética e menos natural que um modelo neural. Uma voz neural Piper pt-BR será avaliada depois, desde que o consumo total permaneça abaixo dos 4 GiB.
+A voz neural tiny-voca pt-BR oferece uma voz feminina e uma masculina em um modelo ONNX de aproximadamente 21,4 MB. A Suprema usa a voz feminina por padrão. ONNX Runtime executa em CPU, sem PyTorch ou GPU. eSpeak NG continua disponível como fallback quando o modelo neural ou suas dependências não estão disponíveis.
+
+O modelo neural usa eSpeak NG como frontend fonético. Versões de eSpeak diferentes da versão de treinamento podem alterar a pronúncia de alguns nomes e palavras estrangeiras. A qualidade da fala melhora em relação à voz sintética simples, mas nenhuma síntese garante pronúncia perfeita para todo nome próprio, sigla ou idioma.
+
+## Privacidade e limites de memória
+O microfone fica desligado por padrão. O modo mãos-livres só começa após clicar em Ativar voz ou optar explicitamente por Ouvir ao iniciar; a preferência fica salva localmente. O áudio é processado no computador. O Whisper pode consumir memória adicional por alguns instantes; a Suprema pula a transcrição com Whisper quando detecta menos de 768 MiB livres dentro do limite de memória da IA e recorre ao Vosk.
+
+Os componentes de voz executam no mesmo cgroup de 4 GiB da interface e do modelo de linguagem. Os modelos são baixados separadamente para evitar downloads automáticos inesperados durante a inicialização.
