@@ -21,7 +21,7 @@ systemctl --user import-environment \
 
 if systemctl --user is-active --quiet luma.service; then
   # Opening the launcher again reveals the full chat without starting a second copy.
-  systemctl --user kill --signal=SIGUSR1 luma.service
+  systemctl --user kill --kill-whom=main --signal=SIGUSR1 luma.service
 else
   # Start the resident wake-word listener and hidden Tk event loop on demand.
   systemctl --user start --no-block luma.service
