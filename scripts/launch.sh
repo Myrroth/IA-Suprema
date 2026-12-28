@@ -19,10 +19,17 @@ systemctl --user import-environment \
   DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
   DBUS_SESSION_BUS_ADDRESS 2>/dev/null || true
 
-if systemctl --user is-active --quiet luma.service; then
-  # Opening the launcher again reveals the full chat without starting a second copy.
-  systemctl --user kill --kill-whom=main --signal=SIGUSR1 luma.service
-else
-  # Start the resident wake-word listener and hidden Tk event loop on demand.
-  systemctl --user start --no-block luma.service
-fi
+unit_state="$(systemctl --user show --property=ActiveState --value luma.service 2>/dev/null || true)"
+case "$unit_state" in
+  active)
+    # Opening the launcher again reveals the full chat without starting a second copy.
+    systemctl --user kill --kill-whom=main --signal=SIGUSR1 luma.service
+    ;;
+  activating)
+    # Type=notify keeps the unit in this state until its UI and signal handler are ready.
+    ;;
+  *)
+    # Start the resident wake-word listener and hidden Tk event loop on demand.
+    systemctl --user start --no-block luma.service
+    ;;
+esac
