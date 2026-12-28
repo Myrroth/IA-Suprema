@@ -3,7 +3,7 @@ import unittest
 import zipfile
 from pathlib import Path
 from scripts.download_voice_model import find_model_dir, is_vosk_model, safe_extract
-from ia_suprema.voice import parse_voice_utterance, normalize_phrase
+from ia_suprema.voice import parse_voice_utterance, normalize_phrase, strip_asr_wake_prefix
 
 class VoiceParsingTests(unittest.TestCase):
     def test_wake_word_alone(self):
@@ -59,6 +59,25 @@ class VoiceParsingTests(unittest.TestCase):
     def test_punctuation_and_case(self):
         self.assertEqual(normalize_phrase(" SUPREMA!!! "), "suprema")
 
+
+
+    def test_strip_whisper_sua_prima_wake_mishearing(self):
+        self.assertEqual(strip_asr_wake_prefix("Sua prima, tudo bem?"), "tudo bem?")
+
+    def test_strip_whisper_supe_uma_wake_mishearing(self):
+        self.assertEqual(strip_asr_wake_prefix("Supe uma, me informe sobre CachyOS"), "me informe sobre CachyOS")
+
+    def test_strip_whisper_tu_prena_wake_mishearing(self):
+        self.assertEqual(strip_asr_wake_prefix("Tu prena, fazer uma lista de compras"), "fazer uma lista de compras")
+
+    def test_strip_whisper_spaced_wake_mishearing(self):
+        self.assertEqual(strip_asr_wake_prefix("Su pre ma, abra o Godot"), "abra o Godot")
+
+    def test_wake_only_transcript_returns_empty(self):
+        self.assertEqual(strip_asr_wake_prefix("Sua prima"), "")
+
+    def test_unrelated_command_is_not_modified(self):
+        self.assertEqual(strip_asr_wake_prefix("Faça uma lista de compras"), "Faça uma lista de compras")
 
     def test_legacy_vosk_layout_with_root_final_mdl(self):
         with tempfile.TemporaryDirectory() as temporary:
