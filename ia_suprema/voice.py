@@ -42,6 +42,9 @@ def strip_asr_wake_prefix(text: str) -> str:
         "ei sua prima", "hey sua prima", "sua prima",
         "ei supe uma", "hey supe uma", "supe uma",
         "ei super uma", "hey super uma", "super uma",
+        "tu prena", "ei tu prena", "hey tu prena",
+        "su pre ma", "ei su pre ma", "hey su pre ma",
+        "suprena", "ei suprena", "hey suprena",
     )
     for prefix in prefixes:
         if normalized == prefix:
@@ -423,13 +426,20 @@ class VoiceController:
                             if phrase:
                                 waiting, waiting_until = self._handle_phrase(phrase, waiting=waiting)
                         elif waiting:
-                            # Run Whisper even when Vosk returned no words: the
-                            # wake detector should not block the stronger recognizer.
+                            # Vosk has already detected the wake phrase. Whisper's
+                            # output may include a phonetic mishearing of "Suprema";
+                            # remove that prefix before the request reaches the agent.
                             transcript = self._transcribe_with_whisper(utterance_frames) or phrase
-                            if transcript.strip():
-                                self._emit("command", transcript.strip())
-                            waiting, waiting_until = False, 0.0
-                            self._emit("listening")
+                            cleaned = strip_asr_wake_prefix(transcript)
+                            if cleaned:
+                                self._emit("command", cleaned)
+                                waiting, waiting_until = False, 0.0
+                                self._emit("listening")
+                            else:
+                                # Empty audio or only the wake phrase is not a
+                                # command. Keep a short command window open rather
+                                # than submitting an empty or hallucinated request.
+                                waiting, waiting_until = True, time.monotonic() + 10
                         elif phrase:
                             action, payload = parse_voice_utterance(phrase)
                             if action == "wake":
