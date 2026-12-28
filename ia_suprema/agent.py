@@ -322,8 +322,8 @@ class SupremaAgent:
             # prompt budget is large enough to retain this compact snapshot.
             self.memory.add(
                 "user",
-                f"[DADOS VERIFICADOS DA FERRAMENTA: {action['tool']}]\\n"
-                f"{result[:7000]}\\n"
+                f"[DADOS VERIFICADOS DA FERRAMENTA: {action['tool']}]\n"
+                f"{result[:7000]}\n"
                 "Use somente estes dados para perguntas de acompanhamento.",
             )
             if action["tool"] == "analyze_storage":
