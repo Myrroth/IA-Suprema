@@ -20,7 +20,7 @@ TTS_MODEL_PATH = Path.home() / ".local/share/ia-suprema/voice/tiny-voca-ptbr.onn
 ASR_MODEL_PATH = Path.home() / ".local/share/ia-suprema/voice/ggml-base.bin"
 SAMPLE_RATE = 16000
 TTS_SAMPLE_RATE = 24000
-WAKE_PHRASES = ("ei luma", "hey luma", "luma", "ei suprema", "hey suprema", "suprema")
+WAKE_PHRASES = ("ei luma", "hey luma", "luma", "ei luna", "hey luna", "luna", "ei lu ma", "hey lu ma", "lu ma", "ei suprema", "hey suprema", "suprema")
 CONFIRM_PHRASES = {"confirmar acao", "confirmar e executar", "confirmo a acao"}
 CANCEL_PHRASES = {"cancelar acao", "cancela acao", "cancelar", "cancela"}
 MAX_UTTERANCE_FRAMES = 600  # 60 seconds at 100 ms per frame.
@@ -33,7 +33,7 @@ VOSK_ENDPOINT_MAX = 25.0
 # Prefer terms that the microphone benchmark showed Whisper confusing.
 WHISPER_PROMPT = (
     "CachyOS, Cachy OS, Cachy Linux, Arch Linux, Linux, KDE Plasma, Wayland, "
-    "Acer Aspire, Godot, ComfyUI, Ollama, Qwen, Python, Luma, IA Suprema, "
+    "Acer Aspire, Godot, ComfyUI, Ollama, Qwen, Python, Luma, Luna, IA Suprema, "
     "Brave, Brave Browser, navegador Brave, SSD, armazenamento, ocupando, "
     "compras, Documentos, pare de falar, sem fazer, mostre, português brasileiro."
 )
@@ -105,7 +105,7 @@ def strip_asr_wake_prefix(text: str) -> str:
     raw = text.strip()
     normalized = normalize_phrase(raw)
     prefixes = (
-        "ei luma", "hey luma", "luma", "luna", "lu ma",
+        "ei luma", "hey luma", "luma", "ei luna", "hey luna", "luna", "ei lu ma", "hey lu ma", "lu ma",
         "ei suprema", "hey suprema", "suprema",
         "ei sua prima", "hey sua prima", "sua prima",
         "ei supe uma", "hey supe uma", "supe uma",
@@ -128,7 +128,7 @@ def is_wake_trigger(text: str) -> bool:
     """Detect the activation phrase in partial Vosk results."""
     phrase = normalize_phrase(text)
     variants = (
-        "ei luma", "hey luma", "luma", "luna", "lu ma",
+        "ei luma", "hey luma", "luma", "ei luna", "hey luna", "luna", "ei lu ma", "hey lu ma", "lu ma",
         "ei suprema", "hey suprema", "suprema",
         "ei sua prima", "hey sua prima", "sua prima",
         "supe uma", "super uma", "tu prena", "su pre ma", "suprena",

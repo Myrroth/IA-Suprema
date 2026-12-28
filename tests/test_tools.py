@@ -15,6 +15,16 @@ class ToolSecurityTests(unittest.TestCase):
         tools = ToolExecutor(Settings(approved_roots=[], full_home_access=True))
         self.assertIn(Path.home().resolve(), tools._roots())
 
+    def test_nested_approved_roots_are_not_duplicated_under_home_access(self):
+        home = Path.home().resolve()
+        nested = home / "Documents"
+        if not nested.is_dir():
+            self.skipTest("A pasta Documents não existe neste ambiente de teste.")
+        tools = ToolExecutor(Settings(approved_roots=[str(nested)], full_home_access=True))
+        roots = tools._roots()
+        self.assertEqual(roots.count(home), 1)
+        self.assertNotIn(nested, roots)
+
     def test_open_application_maps_breve_to_brave_executable(self):
         with patch.object(tools_module.shutil, "which", side_effect=lambda name: "/usr/bin/brave" if name == "brave" else None):
             with patch.object(self.tools, "_spawn_external") as launch:

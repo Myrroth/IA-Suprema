@@ -31,7 +31,7 @@ Para comparar o reconhecimento com a sua voz e o seu fone, execute:
 python scripts/voice_benchmark.py all
 ```
 
-O teste grava 18 comandos, seis chamadas de ativação e três frases negativas (incluindo “minha prima”), usando o microfone selecionado no botão **Microfone**. As seis frases extras repetem os termos que deram mais erros na avaliação anterior. Compara WER (erro por palavra), CER (erro por caractere), correspondência exata, tempo de transcrição, taxa de detecção, tempo até detectar a palavra e falsos alarmes do Vosk. Também gera três amostras WAV da voz feminina com parâmetros diferentes. Os arquivos e relatórios ficam em `~/.local/share/ia-suprema/voice-benchmark/`.
+O teste grava 18 comandos, oito chamadas positivas (seis para Luma e duas para o alias Suprema) e cinco frases negativas (incluindo “minha prima”, “a lua” e “uma pergunta”), usando o microfone selecionado no botão **Microfone**. As seis frases extras repetem os termos que deram mais erros na avaliação anterior. Compara WER (erro por palavra), CER (erro por caractere), correspondência exata, tempo de transcrição, taxa de detecção, tempo até detectar a palavra e falsos alarmes do Vosk. Também gera três amostras WAV da voz feminina com parâmetros diferentes. Os arquivos e relatórios ficam em `~/.local/share/ia-suprema/voice-benchmark/`.
 
 Para repetir só as gravações, use `python scripts/voice_benchmark.py record`. Para repetir somente a avaliação, use `python scripts/voice_benchmark.py evaluate`. Para recriar as amostras de fala, use `python scripts/voice_benchmark.py tts`.
 

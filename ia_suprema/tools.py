@@ -94,7 +94,7 @@ class ToolExecutor:
         for item in self.settings.approved_roots:
             try:
                 candidate = Path(item).resolve(strict=True)
-                if candidate.is_dir():
+                if candidate.is_dir() and not any(candidate == root or candidate.is_relative_to(root) for root in roots):
                     roots.append(candidate)
             except (OSError, RuntimeError):
                 continue

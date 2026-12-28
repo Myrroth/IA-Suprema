@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local, reproducible microphone and voice-output calibration for IA Suprema.
+"""Local, reproducible microphone and voice-output calibration for Luma.
 
 Run: python scripts/voice_benchmark.py all
 All recordings and reports stay under ~/.local/share/ia-suprema/voice-benchmark.
@@ -56,23 +56,27 @@ COMMAND_CASES = [
     ("command_18", "Crie uma pasta chamada Estudos em Documentos."),
 ]
 WAKE_CASES = [
-    ("wake_01", "Suprema"),
-    ("wake_02", "Ei Suprema"),
-    ("wake_03", "Suprema, pode me ouvir?"),
-    ("wake_04", "Suprema, abra o navegador."),
-    ("wake_05", "Ei Suprema, procure informações sobre Python."),
-    ("wake_06", "Suprema, crie uma pasta chamada estudos."),
+    ("wake_luma_01", "Luma"),
+    ("wake_luma_02", "Ei Luma"),
+    ("wake_luma_03", "Luma, pode me ouvir?"),
+    ("wake_luma_04", "Luma, abra o Brave."),
+    ("wake_luma_05", "Ei Luma, procure informações sobre Python."),
+    ("wake_luma_06", "Luma, crie uma pasta chamada estudos."),
+    ("wake_legacy_01", "Suprema"),
+    ("wake_legacy_02", "Ei Suprema"),
 ]
 NEGATIVE_WAKE_CASES = [
     ("negative_wake_01", "Minha prima está chegando."),
     ("negative_wake_02", "Quero comprar um presente para minha prima."),
     ("negative_wake_03", "Abra o navegador e procure a previsão do tempo."),
+    ("negative_wake_04", "A lua está bonita esta noite."),
+    ("negative_wake_05", "Uma pergunta rápida sobre o computador."),
 ]
 TTS_TEXT = (
-    "Oi! Eu sou a Suprema. Posso conversar com você, abrir programas e ajudar "
-    "com suas tarefas. Quando eu estiver falando, basta dizer Suprema para me "
+    "Oi! Eu sou a Luma. Posso conversar com você, abrir programas e ajudar "
+    "com suas tarefas. Quando eu estiver falando, basta dizer Luma para me "
     "interromper. Também vou pronunciar nomes como CachyOS, KDE Plasma, Godot "
-    "e Python."
+    "e Brave."
 )
 TTS_PRESETS = [
     ("referencia", 1.00, 0.00, 0.96),
@@ -491,7 +495,7 @@ def print_summary(report: dict[str, Any]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Calibra reconhecimento e voz de saída da IA Suprema localmente."
+        description="Calibra reconhecimento e voz de saída da Luma localmente."
     )
     parser.add_argument(
         "mode", nargs="?", choices=("all", "record", "evaluate", "tts"),
