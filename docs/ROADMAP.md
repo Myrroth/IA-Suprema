@@ -53,15 +53,14 @@ Treinamento LoRA depende de dados licenciados, validação separada e infraestru
 
 O protocolo dos ciclos e a separação entre benchmark e fine-tuning estão descritos em [docs/TRAINING.md](TRAINING.md).
 
-## Marco 5 — Luma HUD e interface flutuante
-- [x] Criar uma janela HUD compacta, translúcida, sempre no topo e que possa ser movida.
-- [x] Iniciar diretamente no HUD flutuante, mantendo o painel completo oculto até a expansão manual.
-- [x] Mostrar somente o balão mais recente da Luma; opcionalmente mostrar uma linha curta com a última fala do usuário enquanto a tarefa estiver em andamento.
-- [x] No HUD, ocultar histórico, logs, chamadas de ferramenta e estados internos; manter somente a resposta final e um status discreto.
-- [x] Permitir expandir a conversa completa pelo botão do HUD; fechar o painel principal apenas o oculta, mantendo a Luma ativa em segundo plano.
-- [x] Migrar a interface atual para uma paleta grafite/cinza-prata.
-- [x] Adicionar transição curta de opacidade, indicador pulsante em estados ativos, altura responsiva e movimentação limitada aos limites da tela.
-- [ ] Validar a sobreposição, transparência e foco no KDE Plasma/Wayland em uma sessão real.
+## Marco 5 — Luma em segundo plano e orbe
+- [x] Criar um orbe circular compacto, arrastável e com indicador pulsante.
+- [x] Ocultar painel e orbe enquanto aguarda a palavra de ativação.
+- [x] Manter somente o detector Vosk e a captura local de áudio no estado ocioso.
+- [x] Carregar o modelo GGUF somente após a chamada e descarregá-lo após dois minutos sem atividade.
+- [x] Instalar e controlar a instância única por serviço systemd do usuário, com limite de 4 GiB.
+- [x] Reabrir o painel pelo orbe ou pelo segundo acionamento do atalho do KDE.
+- [ ] Validar forma circular, transparência, sobreposição, consumo ocioso e foco na sessão real do KDE/Wayland.
 
 ## Marco 6 — Controle visual do desktop
 - [ ] Capturar a janela ou tela solicitada localmente e interpretar seus elementos.
