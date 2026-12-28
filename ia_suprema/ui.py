@@ -530,6 +530,8 @@ class SupremaApp:
             preview = "\n".join(preview_lines)
         else:
             labels = {
+                "analyze_memory": "Consultar RAM e processos (somente leitura)",
+                "analyze_storage": "Analisar armazenamento (somente leitura)",
                 "list_directory": "Listar pasta",
                 "read_file": "Ler arquivo",
                 "create_directory": "Criar pasta",
