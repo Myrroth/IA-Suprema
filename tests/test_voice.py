@@ -30,6 +30,30 @@ class VoiceParsingTests(unittest.TestCase):
         self.assertTrue(is_wake_trigger("sua prima, abre o navegador"))
         self.assertFalse(is_wake_trigger("abre o navegador"))
 
+    def test_whisper_quality_profile_uses_beam_search_and_fallback(self):
+        from ia_suprema.voice import build_whisper_command
+        args = build_whisper_command(
+            "whisper-cli", "/models/base.bin", "/tmp/voice.wav", profile="quality"
+        )
+        self.assertIn("-bo", args)
+        self.assertEqual(args[args.index("-bo") + 1], "5")
+        self.assertEqual(args[args.index("-bs") + 1], "5")
+        self.assertNotIn("-nf", args)
+
+    def test_whisper_fast_profile_preserves_original_low_latency_settings(self):
+        from ia_suprema.voice import build_whisper_command
+        args = build_whisper_command(
+            "whisper-cli", "/models/base.bin", "/tmp/voice.wav", profile="fast"
+        )
+        self.assertEqual(args[args.index("-bo") + 1], "1")
+        self.assertEqual(args[args.index("-bs") + 1], "1")
+        self.assertIn("-nf", args)
+
+    def test_whisper_profile_rejects_unknown_name(self):
+        from ia_suprema.voice import build_whisper_command
+        with self.assertRaises(ValueError):
+            build_whisper_command("whisper-cli", "model", "sample.wav", profile="unknown")
+
     def test_waiting_command(self):
         self.assertEqual(parse_voice_utterance("Abra o Godot", waiting_for_command=True),
                          ("command", "Abra o Godot"))
