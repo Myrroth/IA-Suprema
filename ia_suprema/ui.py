@@ -47,6 +47,7 @@ class SupremaApp:
         self._voice_fallback_notified = False
         self._typing_serial = 0
         self._active_typing: tuple[int, str, str] | None = None
+        self._typing_answer: str | None = None
         self._build()
         self._append("system", "Olá! Sou a Suprema. Seus dados permanecem neste computador.")
         if self.settings.approved_roots:
@@ -194,7 +195,7 @@ class SupremaApp:
         self.chat.configure(state="disabled")
         self.chat.see("end")
 
-    def _begin_assistant_stream(self) -> tuple[int, str, str]:
+    def _begin_assistant_stream(self, answer: str) -> tuple[int, str, str]:
         self._typing_serial += 1
         serial = self._typing_serial
         start_mark = f"assistant_stream_start_{serial}"
@@ -212,6 +213,7 @@ class SupremaApp:
         self.chat.see("end")
 
         self._active_typing = (serial, start_mark, end_mark)
+        self._typing_answer = answer
         return serial, start_mark, end_mark
 
     def _render_assistant_stream(
@@ -239,6 +241,7 @@ class SupremaApp:
         if progress >= 1.0:
             self.chat.mark_unset(start_mark, end_mark)
             self._active_typing = None
+            self._typing_answer = None
 
     def _cancel_assistant_stream(self) -> None:
         self._typing_serial += 1
@@ -250,11 +253,20 @@ class SupremaApp:
         except tk.TclError:
             pass
         self._active_typing = None
+        self._typing_answer = None
+
+    def _finish_assistant_stream(self) -> None:
+        if self._active_typing is None or self._typing_answer is None:
+            return
+        serial, start_mark, end_mark = self._active_typing
+        self._render_assistant_stream(
+            serial, start_mark, end_mark, self._typing_answer, 1.0
+        )
 
     def _append_assistant_response(self, answer: str) -> None:
         if self._active_typing is not None:
             self._cancel_assistant_stream()
-        serial, start_mark, end_mark = self._begin_assistant_stream()
+        serial, start_mark, end_mark = self._begin_assistant_stream(answer)
 
         def update_progress(progress: float) -> None:
             try:
@@ -550,6 +562,7 @@ class SupremaApp:
     def toggle_voice(self) -> None:
         if self.voice.active:
             self.voice.stop()
+            self._finish_assistant_stream()
             self.voice_button.configure(text="Ativar voz", fg=ACCENT)
             self._append("system", "Microfone desligado.")
             self._status("LOCAL • PRONTA", ACCENT)
@@ -863,6 +876,7 @@ class SupremaApp:
     def clear_conversation(self) -> None:
         if not messagebox.askyesno("Limpar conversa", "Apagar o histórico local desta conversa?", parent=self.root):
             return
+        self._cancel_assistant_stream()
         self.memory.clear()
         self.chat.configure(state="normal")
         self.chat.delete("1.0", "end")
