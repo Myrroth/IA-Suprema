@@ -28,6 +28,9 @@ FG, MUTED, ACCENT, PURPLE, RED = "#ECEFF3", "#A5ADB8", "#CDD3DC", "#9BA7B7", "#F
 class SupremaApp:
     def __init__(self, root: tk.Tk):
         self.root = root
+        # Keep the full chat hidden from the first frame; Luma starts in her
+        # independent floating HUD and the expand control opens this window.
+        root.withdraw()
         root.title("Luma")
         root.geometry("980x720")
         root.minsize(740, 560)
@@ -72,6 +75,10 @@ class SupremaApp:
         self._hud_alpha_supported = True
         self._build()
         self._build_hud()
+        self._show_hud(
+            answer="Diga “Luma” para conversar.",
+            status="INICIALIZANDO",
+        )
         self._append("system", "Olá! Sou a Luma. Seus dados permanecem neste computador.")
         if self.settings.full_home_access:
             self._append("system", "Acesso à pasta pessoal habilitado.")
@@ -774,6 +781,9 @@ class SupremaApp:
             self.runtime.start()
             self.agent = SupremaAgent(self.runtime, self.memory, self.tools)
             self.root.after(0, lambda: self._status("LOCAL • PRONTA", ACCENT))
+            self.root.after(
+                0, lambda: self._set_hud_status("ASSISTENTE PRONTA")
+            )
             self.root.after(0, lambda: self._append("system", "Modelo local carregado."))
             if self.settings.voice_autostart:
                 self.root.after(0, self._activate_voice_on_startup)
@@ -1267,6 +1277,7 @@ class SupremaApp:
                     self._append("error", "Voz indisponível: " + payload)
                 elif event == "listening":
                     self._status("MICROFONE ATIVO • DIGA LUMA", ACCENT)
+                    self._set_hud_status("ESCUTA ATIVA • DIGA LUMA")
                 elif event == "microphone_fallback":
                     self._append("system", payload)
                 elif event == "speech_fallback" and not self._voice_fallback_notified:

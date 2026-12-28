@@ -55,6 +55,7 @@ O protocolo dos ciclos e a separação entre benchmark e fine-tuning estão desc
 
 ## Marco 5 — Luma HUD e interface flutuante
 - [x] Criar uma janela HUD compacta, translúcida, sempre no topo e que possa ser movida.
+- [x] Iniciar diretamente no HUD flutuante, mantendo o painel completo oculto até a expansão manual.
 - [x] Mostrar somente o balão mais recente da Luma; opcionalmente mostrar uma linha curta com a última fala do usuário enquanto a tarefa estiver em andamento.
 - [x] No HUD, ocultar histórico, logs, chamadas de ferramenta e estados internos; manter somente a resposta final e um status discreto.
 - [x] Permitir expandir a conversa completa pelo botão do HUD; fechar o painel principal apenas o oculta, mantendo a Luma ativa em segundo plano.

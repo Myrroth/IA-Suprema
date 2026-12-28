@@ -2,13 +2,13 @@
 
 ## Interface flutuante
 
-A interface principal continua sendo o painel completo de conversa. Um segundo
-Toplevel independente apresenta apenas a última pergunta, a resposta e um status curto.
-O HUD é arrastável, ajusta a altura conforme o conteúdo, limita sua posição aos limites
-da tela, faz uma transição curta de opacidade e pulsa discretamente o indicador durante
-escuta, análise e fala. O botão de expansão reabre o painel completo. Fechar o painel
-principal apenas o oculta e mantém a sessão de voz ativa; o botão de energia no HUD
-encerra o aplicativo.
+A interface principal é o painel completo de conversa, mas a aplicação inicia diretamente
+no HUD flutuante; a janela grande permanece oculta até o botão de expansão ser acionado.
+O Toplevel do HUD apresenta apenas a última pergunta, a resposta e um status curto.
+Ele é arrastável, ajusta a altura conforme o conteúdo, limita sua posição aos limites da
+tela, faz uma transição curta de opacidade e pulsa discretamente o indicador durante
+escuta, análise e fala. Fechar o painel principal apenas o oculta e mantém a sessão de voz
+ativa; o botão de energia no HUD encerra o aplicativo.
 
 No KDE Plasma/Wayland, a permanência acima de todas as janelas depende das regras do
 compositor e da camada XWayland usada pelo Tk. O código solicita `-topmost` e transparência
