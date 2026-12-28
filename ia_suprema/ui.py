@@ -3,8 +3,10 @@ from __future__ import annotations
 import base64
 import json
 import mimetypes
+import os
 import queue
 import signal
+import socket
 import threading
 import time
 from difflib import unified_diff
@@ -1724,11 +1726,32 @@ class SupremaApp:
         self.root.destroy()
 
 
+def _notify_systemd_ready() -> None:
+    """Tell a Type=notify user service that its UI and signal hooks are ready."""
+    address = os.environ.get("NOTIFY_SOCKET")
+    if not address:
+        return
+    if address.startswith("@"):
+        address = "\\0" + address[1:]
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notifier:
+            notifier.connect(address)
+            notifier.sendall(b"READY=1\\nSTATUS=Luma aguardando a palavra de ativacao")
+    except OSError:
+        # Running manually outside systemd is supported too.
+        pass
+
+
 def main() -> None:
     root = tk.Tk()
-    app = SupremaApp(root)
+    app_holder: dict[str, SupremaApp | None] = {"app": None}
+    pending_open = {"value": False}
 
     def show_panel(_signum=None, _frame=None) -> None:
+        app = app_holder["app"]
+        if app is None:
+            pending_open["value"] = True
+            return
         try:
             root.after(0, app._open_main_window)
         except tk.TclError:
@@ -1738,6 +1761,9 @@ def main() -> None:
         signal.signal(signal.SIGUSR1, show_panel)
 
     def shutdown(_signum=None, _frame=None) -> None:
+        app = app_holder["app"]
+        if app is None:
+            return
         try:
             root.after(0, app.close)
         except tk.TclError:
@@ -1745,6 +1771,12 @@ def main() -> None:
 
     for termination_signal in (signal.SIGTERM, signal.SIGINT):
         signal.signal(termination_signal, shutdown)
+
+    app = SupremaApp(root)
+    app_holder["app"] = app
+    if pending_open["value"]:
+        root.after(0, app._open_main_window)
+    _notify_systemd_ready()
     root.mainloop()
 
 
