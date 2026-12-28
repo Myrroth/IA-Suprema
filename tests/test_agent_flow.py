@@ -67,6 +67,21 @@ class AgentFlowTests(unittest.TestCase):
         self.assertEqual(runtime.calls, 0)
         self.assertEqual(agent._pending_action, pending)
 
+    def test_ram_question_routes_to_memory_diagnostics_not_storage(self):
+        agent, runtime = self.make_agent([message("Não deveria chamar o modelo.")])
+        pending = agent.respond(
+            "Verifique o quanto de memória tem e o que está consumindo tanta memória."
+        )
+        self.assertEqual(pending["kind"], "action")
+        self.assertEqual(pending["tool"], "analyze_memory")
+        self.assertEqual(pending["arguments"], {})
+        self.assertEqual(runtime.calls, 0)
+
+    def test_folder_followup_is_not_misclassified_as_memory_or_storage(self):
+        phrase = "Fale sobre essas pastas aí e interprete o que elas guardam."
+        self.assertFalse(SupremaAgent._is_memory_analysis_request(phrase))
+        self.assertFalse(SupremaAgent._is_storage_analysis_request(phrase))
+
     def test_storage_question_without_approved_folder_asks_for_permission(self):
         tools = ToolExecutor(Settings(approved_roots=[]))
         agent, runtime = self.make_agent([message("Não deveria chamar o modelo.")])
@@ -90,6 +105,24 @@ class AgentFlowTests(unittest.TestCase):
         self.assertIn("ANÁLISE DE ARMAZENAMENTO", outcome["result"])
         self.assertEqual(outcome["next"]["kind"], "message")
         self.assertIn("somente leitura", outcome["next"]["text"])
+        self.assertEqual(runtime.calls, 0)
+
+    def test_storage_report_is_preserved_for_followup_questions(self):
+        (self.root / "IA").mkdir()
+        (self.root / "IA" / "model.bin").write_bytes(b"x" * 4096)
+        agent, runtime = self.make_agent([message("A análise foi feita.")])
+        pending = agent.respond("Analise o armazenamento.")
+        outcome = agent.execute_approved(pending)
+        self.assertEqual(outcome["next"]["kind"], "message")
+
+        history = self.memory.recent(8)
+        stored_reports = [
+            item["content"] for item in history
+            if "[DADOS VERIFICADOS DA FERRAMENTA: analyze_storage]" in item["content"]
+        ]
+        self.assertEqual(len(stored_reports), 1)
+        self.assertIn("IA", stored_reports[0])
+        self.assertIn("model.bin", stored_reports[0])
         self.assertEqual(runtime.calls, 0)
 
     def test_tool_result_is_given_to_model_as_a_fresh_user_turn(self):
