@@ -409,6 +409,10 @@ class VoiceController:
                                     recognized_action, recognized_payload = parse_voice_utterance(transcript)
                                     if recognized_action == "command":
                                         self._emit("command", recognized_payload)
+                                    elif recognized_action == "ignore" and transcript.strip():
+                                        # The wake phrase was already recognized by Vosk;
+                                        # Whisper may omit it and return only the command.
+                                        self._emit("command", transcript.strip())
                                     else:
                                         self._emit("command", payload)
                         recognizer.Reset()
