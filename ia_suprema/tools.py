@@ -301,6 +301,34 @@ class ToolExecutor:
         if directories:
             lines.append("\nPastas/agrupamentos que mais ocupam espaço:")
             lines.extend(f"- {name}: {human_size(size)}" for name, size in directories)
+
+            # A shallow sample gives later explanations evidence about what a
+            # large folder contains without recursively expanding the report.
+            samples = []
+            for name, _size in directories[:8]:
+                if name == "(arquivos diretamente na pasta)":
+                    continue
+                child_folder = folder / name
+                try:
+                    with os.scandir(child_folder) as child_entries:
+                        children = sorted(
+                            child_entries,
+                            key=lambda entry: entry.name.casefold(),
+                        )[:8]
+                    child_names = []
+                    for entry in children:
+                        try:
+                            suffix = "/" if entry.is_dir(follow_symlinks=False) else ""
+                        except OSError:
+                            suffix = ""
+                        child_names.append(entry.name + suffix)
+                    samples.append(f"- {name}: {', '.join(child_names) or '(vazia)'}")
+                except OSError:
+                    samples.append(f"- {name}: conteúdo imediato indisponível.")
+            if samples:
+                lines.append("\nConteúdo imediato observado (amostra, não inventário completo):")
+                lines.extend(samples)
+
         files = sorted(largest_files, reverse=True)
         if files:
             lines.append("\nMaiores arquivos encontrados:")
