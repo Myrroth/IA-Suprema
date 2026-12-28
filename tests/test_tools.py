@@ -76,7 +76,7 @@ class ToolSecurityTests(unittest.TestCase):
 
     def test_inspect_desktop_requires_explicit_permission(self):
         tools = ToolExecutor(Settings(approved_roots=[], desktop_access_enabled=False))
-        with self.assertRaisesRegex(SafetyError, "Acesso visual ao desktop está desativado"):
+        with self.assertRaisesRegex(SafetyError, "acesso visual ao desktop está desativado"):
             tools.execute("inspect_desktop", {})
 
     def test_inspect_desktop_returns_accessibility_snapshot_when_enabled(self):

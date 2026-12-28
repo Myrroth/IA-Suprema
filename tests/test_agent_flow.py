@@ -60,11 +60,12 @@ class AgentFlowTests(unittest.TestCase):
         agent, runtime = self.make_agent([message("O modelo não deve ser chamado.")])
         response = agent.respond("Olhe minha tela e me diga o que está aberto.")
         self.assertEqual(response["kind"], "message")
-        self.assertIn("Acesso visual ao desktop está desativado", response["text"])
+        self.assertIn("acesso visual ao desktop está desativado", response["text"].casefold())
         self.assertEqual(runtime.calls, 0)
 
     def test_desktop_inspection_runs_read_only_tool_when_enabled(self):
         self.tools.settings.desktop_access_enabled = True
+        self.tools.settings.autonomous_mode = True
         agent, runtime = self.make_agent([message("Vejo uma janela do Brave com os controles acessíveis.")])
         with patch.object(self.tools, "execute", return_value="application: Brave\\n  frame: Nova guia") as execute:
             response = agent.respond("Olhe minha tela e me diga o que está aberto.")
