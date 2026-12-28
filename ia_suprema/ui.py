@@ -1341,7 +1341,13 @@ class SupremaApp:
                 event, payload = self.voice.events.get_nowait()
                 if event == "command":
                     normalized = normalize_phrase(payload)
-                    if normalized in {"encerrar luma", "desligar luma", "desligue a luma", "fechar luma", "encerrar assistente", "sair"}:
+                    if normalized in {
+                        "encerrar luma", "desligar luma", "desligue a luma",
+                        "fechar luma", "encerrar assistente", "desligar",
+                        "desliga", "desligue", "encerrar", "encerra",
+                        "encerre", "fechar", "feche", "pode desligar",
+                        "pode encerrar", "sair",
+                    }:
                         self.close()
                     elif normalized in {"ative autonomia", "ativar autonomia", "ative o modo autonomo", "ativar o modo autonomo", "execute sem pedir confirmacao"}:
                         self.autonomy_var.set(True)
