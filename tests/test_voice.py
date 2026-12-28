@@ -3,7 +3,7 @@ import unittest
 import zipfile
 from pathlib import Path
 from scripts.download_voice_model import find_model_dir, is_vosk_model, safe_extract
-from ia_suprema.voice import parse_voice_utterance, normalize_phrase, strip_asr_wake_prefix
+from ia_suprema.voice import parse_voice_utterance, normalize_phrase, strip_asr_wake_prefix, is_wake_trigger
 
 class VoiceParsingTests(unittest.TestCase):
     def test_wake_word_alone(self):
@@ -23,6 +23,12 @@ class VoiceParsingTests(unittest.TestCase):
             parse_voice_utterance("Ei Suprema, abra o projeto de programação"),
             ("command", "abra o projeto de programação"),
         )
+
+    def test_partial_wake_word_triggers_immediate_interrupt(self):
+        self.assertTrue(is_wake_trigger("suprema"))
+        self.assertTrue(is_wake_trigger("Suprema, abre o navegador"))
+        self.assertTrue(is_wake_trigger("sua prima, abre o navegador"))
+        self.assertFalse(is_wake_trigger("abre o navegador"))
 
     def test_waiting_command(self):
         self.assertEqual(parse_voice_utterance("Abra o Godot", waiting_for_command=True),
