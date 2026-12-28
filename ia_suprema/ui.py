@@ -40,6 +40,7 @@ class SupremaApp:
         self.pending: dict | None = None
         self.busy = False
         self.voice = VoiceController(VOICE_MODEL_DIR)
+        self._voice_fallback_notified = False
         self._build()
         self._append("system", "Olá! Sou a Suprema. Seus dados permanecem neste computador.")
         if self.settings.approved_roots:
@@ -432,7 +433,13 @@ class SupremaApp:
                     self._append("error", "Voz indisponível: " + payload)
                 elif event == "listening":
                     self._status("MICROFONE ATIVO • DIGA SUPREMA", ACCENT)
-                    self.voice.speak("Voz ativada. Diga Suprema para começar.")
+                elif event == "speech_fallback" and not self._voice_fallback_notified:
+                    self._voice_fallback_notified = True
+                    self._append(
+                        "system",
+                        "A voz neural não pôde ser usada nesta reprodução; a Suprema recorreu ao eSpeak NG. "
+                        + payload[:240],
+                    )
             except queue.Empty:
                 break
         if self.root.winfo_exists():
