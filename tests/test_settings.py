@@ -8,8 +8,8 @@ from ia_suprema.config import Settings
 
 
 class SettingsTests(unittest.TestCase):
-    def test_voice_autostart_defaults_to_off(self):
-        self.assertFalse(Settings().voice_autostart)
+    def test_voice_autostart_defaults_to_on(self):
+        self.assertTrue(Settings().voice_autostart)
 
     def test_voice_autostart_preference_is_persisted(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -22,10 +22,33 @@ class SettingsTests(unittest.TestCase):
                 patch("ia_suprema.config.APP_DATA_DIR", data_dir),
                 patch("ia_suprema.config.MODEL_DIR", model_dir),
             ):
-                settings = Settings(voice_autostart=True)
+                settings = Settings(voice_autostart=True, voice_autostart_configured=True)
                 settings.save()
                 loaded = Settings.load()
                 self.assertTrue(loaded.voice_autostart)
+
+    def test_legacy_voice_opt_in_default_migrates_to_hands_free_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            config_dir = root / "config"
+            data_dir = root / "data"
+            model_dir = data_dir / "models"
+            config_dir.mkdir()
+            (config_dir / "settings.json").write_text(
+                json.dumps({"voice_autostart": False}), encoding="utf-8"
+            )
+            with (
+                patch("ia_suprema.config.APP_CONFIG_DIR", config_dir),
+                patch("ia_suprema.config.APP_DATA_DIR", data_dir),
+                patch("ia_suprema.config.MODEL_DIR", model_dir),
+            ):
+                loaded = Settings.load()
+                self.assertTrue(loaded.voice_autostart)
+                self.assertTrue(loaded.voice_autostart_configured)
+                loaded.voice_autostart = False
+                loaded.voice_autostart_configured = True
+                loaded.save()
+                self.assertFalse(Settings.load().voice_autostart)
 
     def test_remove_root_revokes_and_persists_access(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -49,7 +72,7 @@ class SettingsTests(unittest.TestCase):
                 self.assertEqual(Settings.load().approved_roots, [str(home)])
                 self.assertFalse(settings.remove_root(str(projects)))
 
-    def test_invalid_voice_autostart_value_falls_back_to_off(self):
+    def test_invalid_voice_autostart_value_defaults_to_hands_free(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             config_dir = root / "config"
@@ -65,7 +88,7 @@ class SettingsTests(unittest.TestCase):
                 patch("ia_suprema.config.MODEL_DIR", model_dir),
             ):
                 loaded = Settings.load()
-                self.assertFalse(loaded.voice_autostart)
+                self.assertTrue(loaded.voice_autostart)
 
 
 if __name__ == "__main__":
