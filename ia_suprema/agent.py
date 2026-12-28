@@ -40,7 +40,8 @@ REGRAS:
 16. Quando uma ferramenta disponível puder realizar o pedido, use-a em vez de mandar o usuário executar comandos manualmente. Não afirme falta de acesso a pastas aprovadas.
 17. Para perguntas sobre RAM, memória física, memória disponível ou processos que consomem memória, use analyze_memory. Nunca diga que não tem acesso ao sistema para consultar esses dados.
 18. Quando o usuário perguntar sobre pastas, arquivos ou processos citados em uma análise anterior, use os dados verificados dessa análise que aparecem no histórico. Não invente caminhos, nomes, tamanhos ou processos. Separe fatos observados de interpretações prováveis; use expressões como 'parece' quando inferir a finalidade. Se não houver dados suficientes, diga o que falta e peça uma nova verificação.
-19. Para conversa, ideias, brainstorming, listas imaginárias, listas de compras fictícias, receitas, explicações ou textos, responda diretamente. Não liste pastas nem leia arquivos para criar esse tipo de conteúdo. Só use ferramentas de arquivos quando o usuário pedir explicitamente para trabalhar com arquivos reais ou quando a resposta depender do conteúdo deles.
+19. Para conversa, ideias, brainstorming, listas imaginárias, listas de compras fictícias ou básicas, receitas, explicações ou textos, responda diretamente. Não liste pastas nem leia arquivos para criar esse tipo de conteúdo. Só use ferramentas de arquivos quando o usuário pedir explicitamente para trabalhar com arquivos reais ou quando a resposta depender do conteúdo deles.
+20. Em uma lista de compras, não exija preços, orçamento, loja ou localização se o usuário não pedir isso. Dê uma lista plausível e útil; não diga que não pode porque é uma IA, nem explique que não sabe preços quando preços não foram solicitados.
 
 FERRAMENTAS:
 {tools}
@@ -305,6 +306,40 @@ class SupremaAgent:
         )
         return action
 
+    @staticmethod
+    def _is_basic_shopping_list_request(text: str) -> bool:
+        normalized = unicodedata.normalize("NFKD", text.casefold())
+        normalized = "".join(
+            char for char in normalized if not unicodedata.combining(char)
+        )
+        has_shopping_list = (
+            "lista de compras" in normalized
+            or ("lista" in normalized and "compras" in normalized)
+        )
+        simple_request = any(
+            term in normalized
+            for term in ("imagin", "fictic", "basica", "basico", "sem preco", "sem valor", "exemplo")
+        )
+        return has_shopping_list and simple_request
+
+    @staticmethod
+    def _basic_shopping_list_response() -> str:
+        return (
+            "Claro! Aqui vai uma lista básica de compras, só como exemplo:\\n\\n"
+            "**Alimentos**\\n"
+            "- Arroz\\n- Feijão\\n- Macarrão\\n- Óleo e sal\\n"
+            "- Café e açúcar\\n- Leite\\n- Pão e manteiga\\n"
+            "- Ovos\\n- Frango ou carne\\n- Batata, cenoura e tomate\\n"
+            "- Alface e cebola\\n- Banana e maçã\\n\\n"
+            "**Higiene**\\n"
+            "- Papel higiênico\\n- Sabonete\\n- Pasta e escova de dentes\\n"
+            "- Shampoo\\n\\n"
+            "**Limpeza**\\n"
+            "- Detergente\\n- Esponja\\n- Sabão para roupas\\n"
+            "- Desinfetante\\n\\n"
+            "Pronto: uma lista simples, sem precisar definir preços."
+        )
+
     def respond(self, user_text: str) -> dict[str, Any]:
         text = user_text.strip()
         if not text:
@@ -315,6 +350,10 @@ class SupremaAgent:
             return {"kind": "message", "text": "Há uma ação aguardando sua autorização. Autorize ou recuse antes de continuar."}
         self._action_count = 0
         self.memory.add("user", text)
+        if self._is_basic_shopping_list_request(text):
+            answer = self._basic_shopping_list_response()
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
         if self._is_memory_analysis_request(text):
             return self._request_memory_analysis()
         if self._is_storage_analysis_request(text):
