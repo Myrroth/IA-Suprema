@@ -43,11 +43,19 @@ class SupremaApp:
         self.pending: dict | None = None
         self.image_path: Path | None = None
         self.busy = False
-        self.voice = VoiceController(VOICE_MODEL_DIR)
+        self.voice = VoiceController(VOICE_MODEL_DIR, self.settings.voice_input_device_index)
         self._voice_fallback_notified = False
         self._typing_serial = 0
         self._active_typing: tuple[int, str, str] | None = None
         self._typing_answer: str | None = None
+        self._typing_display_chars = 0
+        self._typing_target_chars = 0
+        self._typing_chars_per_second = 22.0
+        self._typing_last_update = 0.0
+        self._typing_last_blink = 0.0
+        self._typing_cursor_visible = True
+        self._typing_finishing = False
+        self._typing_timer: str | None = None
         self._build()
         self._append("system", "Olá! Sou a Suprema. Seus dados permanecem neste computador.")
         if self.settings.approved_roots:
@@ -99,6 +107,7 @@ class SupremaApp:
         tk.Button(toolbar, text="＋ Autorizar pasta", command=self.add_workspace, bg=ALT, fg=FG, relief="flat", padx=12, pady=7).pack(side="left")
         tk.Button(toolbar, text="Gerenciar acessos", command=self.manage_workspaces, bg=ALT, fg=FG, relief="flat", padx=10, pady=7).pack(side="left", padx=(8, 0))
         tk.Button(toolbar, text="Memórias", command=self.manage_memories, bg=ALT, fg=FG, relief="flat", padx=10, pady=7).pack(side="left", padx=(8, 0))
+        tk.Button(toolbar, text="Microfone", command=self.manage_microphone, bg=ALT, fg=FG, relief="flat", padx=10, pady=7).pack(side="left", padx=(8, 0))
         self.roots_label = tk.Label(toolbar, text=self._roots_summary(), bg=PANEL, fg=MUTED, font=("Noto Sans", 9), anchor="w")
         self.roots_label.pack(side="left", padx=12, fill="x", expand=True)
         tk.Button(toolbar, text="Limpar conversa", command=self.clear_conversation, bg=ALT, fg=FG, relief="flat", padx=10, pady=7).pack(side="right")
@@ -131,6 +140,7 @@ class SupremaApp:
         self.chat.tag_config("md_list", lmargin1=12, lmargin2=26)
         self.chat.tag_config("md_code", font=("monospace", 9), background=ALT)
         self.chat.tag_config("md_rule", foreground="#315331")
+        self.chat.tag_config("typing_cursor", foreground=ACCENT, font=("Noto Sans", 11, "bold"))
 
         self.action_bar = tk.Frame(self.root, bg=BG, padx=18, pady=4)
         self.approve = tk.Button(
@@ -220,53 +230,151 @@ class SupremaApp:
         self, serial: int, start_mark: str, end_mark: str,
         text: str, progress: float,
     ) -> None:
-        active = self._active_typing
-        if active != (serial, start_mark, end_mark):
+        if self._active_typing != (serial, start_mark, end_mark):
             return
-
         progress = max(0.0, min(1.0, float(progress)))
-        visible_count = len(text) if progress >= 1.0 else int(len(text) * progress)
-        partial = text[:visible_count]
+        self._typing_target_chars = (
+            len(text) if progress >= 1.0 else int(len(text) * progress)
+        )
+        if progress >= 1.0:
+            self._typing_finishing = True
+        if self._typing_timer is None:
+            self._typing_last_update = time.monotonic()
+            self._typing_last_blink = self._typing_last_update
+            self._typing_timer = self.root.after(
+                35,
+                lambda: self._typing_animation_tick(
+                    serial, start_mark, end_mark, text
+                ),
+            )
+
+    def _draw_typing_frame(
+        self, start_mark: str, end_mark: str, text: str,
+        *, show_cursor: bool, complete: bool = False,
+    ) -> None:
+        partial = text[:self._typing_display_chars]
+        # Never briefly reveal half of a Markdown delimiter during animation.
+        while partial.endswith(("*", "_", "`")):
+            partial = partial[:-1]
 
         self.chat.configure(state="normal")
         self.chat.delete(start_mark, end_mark)
         self.chat.mark_set("insert", start_mark)
         self._insert_markdown(
-            partial, "assistant", streaming=progress < 1.0, index="insert"
+            partial, "assistant", streaming=not complete, index="insert"
         )
+        if show_cursor and not complete:
+            self.chat.insert("insert", "▍", ("assistant", "typing_cursor"))
         self.chat.mark_set(end_mark, "insert")
         self.chat.configure(state="disabled")
         self.chat.see("end")
 
-        if progress >= 1.0:
+    def _typing_animation_tick(
+        self, serial: int, start_mark: str, end_mark: str, text: str,
+    ) -> None:
+        self._typing_timer = None
+        if self._active_typing != (serial, start_mark, end_mark):
+            return
+
+        now = time.monotonic()
+        elapsed = max(0.0, now - self._typing_last_update)
+        self._typing_last_update = now
+
+        if self._typing_display_chars < self._typing_target_chars:
+            increment = max(1, int(self._typing_chars_per_second * elapsed))
+            self._typing_display_chars = min(
+                self._typing_target_chars,
+                self._typing_display_chars + increment,
+            )
+
+        if now - self._typing_last_blink >= 0.45:
+            self._typing_cursor_visible = not self._typing_cursor_visible
+            self._typing_last_blink = now
+
+        complete = (
+            self._typing_finishing
+            and self._typing_display_chars >= len(text)
+        )
+        self._draw_typing_frame(
+            start_mark, end_mark, text,
+            show_cursor=self._typing_cursor_visible and not complete,
+            complete=complete,
+        )
+
+        if complete:
             self.chat.mark_unset(start_mark, end_mark)
             self._active_typing = None
             self._typing_answer = None
+            self._typing_display_chars = 0
+            self._typing_target_chars = 0
+            self._typing_finishing = False
+            return
+
+        self._typing_timer = self.root.after(
+            35,
+            lambda: self._typing_animation_tick(
+                serial, start_mark, end_mark, text
+            ),
+        )
 
     def _cancel_assistant_stream(self) -> None:
         self._typing_serial += 1
+        if self._typing_timer is not None:
+            try:
+                self.root.after_cancel(self._typing_timer)
+            except tk.TclError:
+                pass
+            self._typing_timer = None
         if self._active_typing is None:
             return
         _serial, start_mark, end_mark = self._active_typing
+        answer = self._typing_answer or ""
         try:
+            self._draw_typing_frame(
+                start_mark, end_mark, answer, show_cursor=False
+            )
             self.chat.mark_unset(start_mark, end_mark)
         except tk.TclError:
             pass
         self._active_typing = None
         self._typing_answer = None
+        self._typing_display_chars = 0
+        self._typing_target_chars = 0
+        self._typing_finishing = False
 
     def _finish_assistant_stream(self) -> None:
         if self._active_typing is None or self._typing_answer is None:
             return
-        serial, start_mark, end_mark = self._active_typing
-        self._render_assistant_stream(
-            serial, start_mark, end_mark, self._typing_answer, 1.0
+        if self._typing_timer is not None:
+            try:
+                self.root.after_cancel(self._typing_timer)
+            except tk.TclError:
+                pass
+            self._typing_timer = None
+        _serial, start_mark, end_mark = self._active_typing
+        answer = self._typing_answer
+        self._typing_display_chars = len(answer)
+        self._typing_target_chars = len(answer)
+        self._typing_finishing = True
+        self._draw_typing_frame(
+            start_mark, end_mark, answer, show_cursor=False, complete=True
         )
+        self.chat.mark_unset(start_mark, end_mark)
+        self._active_typing = None
+        self._typing_answer = None
+        self._typing_display_chars = 0
+        self._typing_target_chars = 0
+        self._typing_finishing = False
 
     def _append_assistant_response(self, answer: str) -> None:
         if self._active_typing is not None:
             self._cancel_assistant_stream()
         serial, start_mark, end_mark = self._begin_assistant_stream(answer)
+        self._typing_display_chars = 0
+        self._typing_target_chars = 0
+        self._typing_chars_per_second = 22.0
+        self._typing_finishing = False
+        self._typing_cursor_visible = True
 
         def update_progress(progress: float) -> None:
             try:
@@ -281,6 +389,7 @@ class SupremaApp:
 
         started = self.voice.speak(answer, on_progress=update_progress)
         if not started:
+            self._typing_chars_per_second = 48.0
             self._render_assistant_stream(
                 serial, start_mark, end_mark, answer, 1.0
             )
