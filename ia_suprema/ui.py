@@ -837,6 +837,8 @@ class SupremaApp:
                     self._append("error", "Voz indisponível: " + payload)
                 elif event == "listening":
                     self._status("MICROFONE ATIVO • DIGA SUPREMA", ACCENT)
+                elif event == "microphone_fallback":
+                    self._append("system", payload)
                 elif event == "speech_fallback" and not self._voice_fallback_notified:
                     self._voice_fallback_notified = True
                     self._append(
@@ -1119,6 +1121,7 @@ class SupremaApp:
         self._append("system", "Histórico apagado.")
 
     def close(self) -> None:
+        self._cancel_assistant_stream()
         self.voice.stop()
         self.runtime.stop()
         self.root.destroy()
