@@ -61,6 +61,20 @@ def parse_voice_utterance(text: str, *, waiting_for_command: bool = False,
     phrase = normalize_phrase(text)
     if not phrase:
         return "ignore", ""
+
+    # The wake word always has priority, including while the assistant is
+    # speaking or waiting for an action confirmation.
+    for wake in WAKE_PHRASES:
+        if phrase == wake:
+            return "wake", ""
+        if phrase.startswith(wake + " "):
+            original_words = text.strip().split()
+            wake_word_count = len(wake.split())
+            remainder = " ".join(original_words[wake_word_count:]).strip()
+            if confirmation_pending:
+                return parse_voice_utterance(remainder, confirmation_pending=True)
+            return ("command", remainder) if remainder else ("wake", "")
+
     if confirmation_pending:
         if phrase in CONFIRM_PHRASES:
             return "confirm", ""
@@ -69,16 +83,6 @@ def parse_voice_utterance(text: str, *, waiting_for_command: bool = False,
         return "ignore", ""
     if waiting_for_command:
         return "command", text.strip()
-    for wake in WAKE_PHRASES:
-        if phrase == wake:
-            return "wake", ""
-        if phrase.startswith(wake + " "):
-            # Use normalized text only to recognize the wake phrase; keep the
-            # original words so accents and natural punctuation reach the model.
-            original_words = text.strip().split()
-            wake_word_count = len(wake.split())
-            remainder = " ".join(original_words[wake_word_count:]).strip()
-            return ("command", remainder) if remainder else ("wake", "")
     return "ignore", ""
 
 
@@ -140,6 +144,29 @@ class VoiceController:
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=2)
         self._running.clear()
+        self._speaking.clear()
+
+    def stop_speaking(self) -> None:
+        """Stop current speech playback without closing the microphone."""
+        self._speech_stop.set()
+        with self._speech_lock:
+            process = self._speech_process
+            if process is not None:
+                if process.poll() is None:
+                    try:
+                        process.terminate()
+                    except OSError:
+                        pass
+                self._speech_process = None
+
+            stream = self._speech_stream
+            if stream is not None:
+                try:
+                    stream.stop_stream()
+                    stream.close()
+                except Exception:
+                    pass
+                self._speech_stream = None
         self._speaking.clear()
 
     def speak(self, text: str) -> None:
@@ -406,15 +433,6 @@ class VoiceController:
                         self._emit("error", f"Falha ao capturar áudio: {exc}")
                         break
 
-                    with self._speech_lock:
-                        speech_active = (
-                            self._speaking.is_set()
-                            or (self._speech_process is not None and self._speech_process.poll() is None)
-                        )
-                    if speech_active:
-                        utterance_frames.clear()
-                        continue
-
                     utterance_frames.append(frame)
                     if len(utterance_frames) > MAX_UTTERANCE_FRAMES:
                         del utterance_frames[: len(utterance_frames) - MAX_UTTERANCE_FRAMES]
@@ -422,6 +440,14 @@ class VoiceController:
                     if recognizer.AcceptWaveform(frame):
                         result = json.loads(recognizer.Result())
                         phrase = result.get("text", "").strip()
+                        if phrase and self._speaking.is_set():
+                            heard_action, _ = parse_voice_utterance(
+                                phrase, confirmation_pending=self._confirmation_pending
+                            )
+                            if heard_action in {"wake", "command", "confirm", "cancel"}:
+                                self.stop_speaking()
+                                self._emit("interrupted")
+
                         if self._confirmation_pending:
                             if phrase:
                                 waiting, waiting_until = self._handle_phrase(phrase, waiting=waiting)
