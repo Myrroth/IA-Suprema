@@ -11,6 +11,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext
 
 from .agent import SupremaAgent
+from .formatting import markdown_segments
 from .config import DEFAULT_DB, Settings, VISION_PROJECTOR
 from .memory import ConversationMemory
 from .memory_monitor import read_memory_peak_bytes, read_memory_stats
@@ -44,6 +45,8 @@ class SupremaApp:
         self.busy = False
         self.voice = VoiceController(VOICE_MODEL_DIR)
         self._voice_fallback_notified = False
+        self._typing_serial = 0
+        self._active_typing: tuple[int, str, str] | None = None
         self._build()
         self._append("system", "Olá! Sou a Suprema. Seus dados permanecem neste computador.")
         if self.settings.approved_roots:
@@ -120,6 +123,13 @@ class SupremaApp:
         self.chat.pack(fill="both", expand=True)
         for tag, color in (("user", ACCENT), ("assistant", FG), ("system", MUTED), ("result", MUTED), ("action", PURPLE), ("error", RED)):
             self.chat.tag_config(tag, foreground=color)
+        self.chat.tag_config("md_bold", font=("Noto Sans", 10, "bold"))
+        self.chat.tag_config("md_italic", font=("Noto Sans", 10, "italic"))
+        self.chat.tag_config("md_heading", font=("Noto Sans", 11, "bold"), foreground=ACCENT, spacing1=5)
+        self.chat.tag_config("md_quote", foreground=MUTED, lmargin1=16, lmargin2=24)
+        self.chat.tag_config("md_list", lmargin1=12, lmargin2=26)
+        self.chat.tag_config("md_code", font=("monospace", 9), background=ALT)
+        self.chat.tag_config("md_rule", foreground="#315331")
 
         self.action_bar = tk.Frame(self.root, bg=BG, padx=18, pady=4)
         self.approve = tk.Button(
@@ -166,13 +176,102 @@ class SupremaApp:
             return "Nenhuma pasta autorizada"
         return roots[0] if len(roots) == 1 else f"{len(roots)} pastas autorizadas"
 
+    def _insert_markdown(
+        self, text: str, role: str, *, streaming: bool = False, index: str = "end"
+    ) -> None:
+        for value, style_tags in markdown_segments(text, streaming=streaming):
+            self.chat.insert(index, value, (role, *style_tags))
+
     def _append(self, role: str, text: str) -> None:
         labels = {"user": "VOCÊ", "assistant": "SUPREMA", "system": "SISTEMA", "result": "RESULTADO", "action": "CONFIRMAÇÃO NECESSÁRIA", "error": "ERRO"}
         self.chat.configure(state="normal")
         self.chat.insert("end", labels.get(role, "SUPREMA") + "\n", role)
-        self.chat.insert("end", text + "\n\n", role)
+        if role == "assistant":
+            self._insert_markdown(text, role)
+        else:
+            self.chat.insert("end", text, role)
+        self.chat.insert("end", "\n\n", role)
         self.chat.configure(state="disabled")
         self.chat.see("end")
+
+    def _begin_assistant_stream(self) -> tuple[int, str, str]:
+        self._typing_serial += 1
+        serial = self._typing_serial
+        start_mark = f"assistant_stream_start_{serial}"
+        end_mark = f"assistant_stream_end_{serial}"
+
+        self.chat.configure(state="normal")
+        self.chat.insert("end", "SUPREMA\n", "assistant")
+        body_start = self.chat.index("end-1c")
+        self.chat.mark_set(start_mark, body_start)
+        self.chat.mark_gravity(start_mark, "left")
+        self.chat.mark_set(end_mark, body_start)
+        self.chat.mark_gravity(end_mark, "left")
+        self.chat.insert("end", "\n\n", "assistant")
+        self.chat.configure(state="disabled")
+        self.chat.see("end")
+
+        self._active_typing = (serial, start_mark, end_mark)
+        return serial, start_mark, end_mark
+
+    def _render_assistant_stream(
+        self, serial: int, start_mark: str, end_mark: str,
+        text: str, progress: float,
+    ) -> None:
+        active = self._active_typing
+        if active != (serial, start_mark, end_mark):
+            return
+
+        progress = max(0.0, min(1.0, float(progress)))
+        visible_count = len(text) if progress >= 1.0 else int(len(text) * progress)
+        partial = text[:visible_count]
+
+        self.chat.configure(state="normal")
+        self.chat.delete(start_mark, end_mark)
+        self.chat.mark_set("insert", start_mark)
+        self._insert_markdown(
+            partial, "assistant", streaming=progress < 1.0, index="insert"
+        )
+        self.chat.mark_set(end_mark, "insert")
+        self.chat.configure(state="disabled")
+        self.chat.see("end")
+
+        if progress >= 1.0:
+            self.chat.mark_unset(start_mark, end_mark)
+            self._active_typing = None
+
+    def _cancel_assistant_stream(self) -> None:
+        self._typing_serial += 1
+        if self._active_typing is None:
+            return
+        _serial, start_mark, end_mark = self._active_typing
+        try:
+            self.chat.mark_unset(start_mark, end_mark)
+        except tk.TclError:
+            pass
+        self._active_typing = None
+
+    def _append_assistant_response(self, answer: str) -> None:
+        if self._active_typing is not None:
+            self._cancel_assistant_stream()
+        serial, start_mark, end_mark = self._begin_assistant_stream()
+
+        def update_progress(progress: float) -> None:
+            try:
+                self.root.after(
+                    0,
+                    lambda: self._render_assistant_stream(
+                        serial, start_mark, end_mark, answer, progress
+                    ),
+                )
+            except tk.TclError:
+                pass
+
+        started = self.voice.speak(answer, on_progress=update_progress)
+        if not started:
+            self._render_assistant_stream(
+                serial, start_mark, end_mark, answer, 1.0
+            )
 
     def _status(self, text: str, color: str = PURPLE) -> None:
         self.status.configure(text=text.upper(), fg=color)
@@ -477,6 +576,7 @@ class SupremaApp:
                     # e deve poder continuar sem esperar a confirmação sonora.
                     self._status("OUVINDO COMANDO", ACCENT)
                 elif event == "interrupted":
+                    self._cancel_assistant_stream()
                     self._status("INTERROMPIDA • MICROFONE ATIVO", ACCENT)
                 elif event == "confirm":
                     if self.pending:
@@ -688,9 +788,8 @@ class SupremaApp:
             self.voice.set_confirmation_pending(False)
             self.send_button.configure(state="normal")
             answer = result.get("text", "")
-            self._append("assistant", answer)
+            self._append_assistant_response(answer)
             self._status("LOCAL • PRONTA", ACCENT)
-            self.voice.speak(answer)
 
     def approve_action(self) -> None:
         if not self.pending or self.busy or not self.agent:
@@ -728,8 +827,7 @@ class SupremaApp:
         self.send_button.configure(state="normal")
         answer = next_step.get("text", "")
         if answer:
-            self._append("assistant", answer)
-            self.voice.speak(answer)
+            self._append_assistant_response(answer)
         self._status("LOCAL • PRONTA", ACCENT)
 
     def _finish_action_error(self, message: str) -> None:
