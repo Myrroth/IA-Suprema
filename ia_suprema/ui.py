@@ -1730,6 +1730,15 @@ def main() -> None:
 
     if hasattr(signal, "SIGUSR1"):
         signal.signal(signal.SIGUSR1, show_panel)
+
+    def shutdown(_signum=None, _frame=None) -> None:
+        try:
+            root.after(0, app.close)
+        except tk.TclError:
+            pass
+
+    for termination_signal in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(termination_signal, shutdown)
     root.mainloop()
 
 
