@@ -23,7 +23,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from ia_suprema.config import Settings
 from ia_suprema.voice import (
+    configure_vosk_recognizer,
     ASR_MODEL_PATH,
     VOICE_MODEL_DIR,
     build_whisper_command,
@@ -51,6 +53,14 @@ WAKE_CASES = [
     ("wake_01", "Suprema"),
     ("wake_02", "Ei Suprema"),
     ("wake_03", "Suprema, pode me ouvir?"),
+    ("wake_04", "Suprema, abra o navegador."),
+    ("wake_05", "Ei Suprema, procure informações sobre Python."),
+    ("wake_06", "Suprema, crie uma pasta chamada estudos."),
+]
+NEGATIVE_WAKE_CASES = [
+    ("negative_wake_01", "Minha prima está chegando."),
+    ("negative_wake_02", "Quero comprar um presente para minha prima."),
+    ("negative_wake_03", "Abra o navegador e procure a previsão do tempo."),
 ]
 TTS_TEXT = (
     "Oi! Eu sou a Suprema. Posso conversar com você, abrir programas e ajudar "
@@ -133,32 +143,51 @@ def record_samples(directory: Path, *, overwrite: bool) -> None:
         raise RuntimeError("PyAudio não está instalado. Execute bash scripts/install_arch.sh.") from exc
 
     directory.mkdir(parents=True, exist_ok=True)
+    settings = Settings.load()
     pa = pyaudio.PyAudio()
     stream = None
     try:
-        info = pa.get_default_input_device_info()
-        print(f"Microfone selecionado: {info.get('name', 'dispositivo padrão')}")
-        print("Use o microfone do seu fone de ouvido e fale na distância normal.")
-        stream = pa.open(
-            format=pyaudio.paInt16,
-            channels=1,
-            rate=SAMPLE_RATE,
-            input=True,
-            frames_per_buffer=FRAMES_PER_BUFFER,
+        device_index = settings.voice_input_device_index
+        if device_index is None:
+            info = pa.get_default_input_device_info()
+        else:
+            info = pa.get_device_info_by_index(device_index)
+        print(
+            f"Microfone selecionado: {info.get('name', 'dispositivo padrão')} "
+            f"(índice {info.get('index', 'padrão')})"
         )
+        print("Use o microfone do seu fone de ouvido e fale na distância normal.")
+        stream_options = {
+            "format": pyaudio.paInt16,
+            "channels": 1,
+            "rate": SAMPLE_RATE,
+            "input": True,
+            "frames_per_buffer": FRAMES_PER_BUFFER,
+        }
+        if device_index is not None:
+            stream_options["input_device_index"] = device_index
+        stream = pa.open(**stream_options)
+
         for case_id, reference in COMMAND_CASES:
             target = directory / f"{case_id}.wav"
             if target.exists() and not overwrite:
                 print(f"Já existe, mantendo: {target.name}")
                 continue
-            record_audio(target, 6.0, reference, stream)
+            record_audio(target, 7.0, reference, stream)
 
         for case_id, reference in WAKE_CASES:
             target = directory / f"{case_id}.wav"
             if target.exists() and not overwrite:
                 print(f"Já existe, mantendo: {target.name}")
                 continue
-            record_audio(target, 2.5, reference, stream)
+            record_audio(target, 3.5, reference, stream)
+
+        for case_id, reference in NEGATIVE_WAKE_CASES:
+            target = directory / f"{case_id}.wav"
+            if target.exists() and not overwrite:
+                print(f"Já existe, mantendo: {target.name}")
+                continue
+            record_audio(target, 4.5, reference, stream)
     finally:
         if stream is not None:
             stream.stop_stream()
@@ -199,41 +228,81 @@ def evaluate_wake_word(directory: Path) -> dict[str, Any]:
     SetLogLevel(-1)
     model = Model(str(VOICE_MODEL_DIR))
     results = []
-    for case_id, expected in WAKE_CASES:
+    cases = [(case_id, phrase, True) for case_id, phrase in WAKE_CASES]
+    cases += [(case_id, phrase, False) for case_id, phrase in NEGATIVE_WAKE_CASES]
+
+    for case_id, expected, should_detect in cases:
         path = directory / f"{case_id}.wav"
         if not path.is_file():
             results.append({"case": case_id, "status": "missing"})
             continue
         with wave.open(str(path), "rb") as source:
-            if source.getnchannels() != 1 or source.getframerate() != SAMPLE_RATE:
+            if (
+                source.getnchannels() != 1
+                or source.getsampwidth() != 2
+                or source.getframerate() != SAMPLE_RATE
+            ):
                 results.append({"case": case_id, "status": "invalid_audio_format"})
                 continue
             recognizer = KaldiRecognizer(model, SAMPLE_RATE)
-            detected = False
+            configure_vosk_recognizer(recognizer)
+            detected_at = None
+            elapsed = 0.0
+            final_text = ""
             while True:
                 frame = source.readframes(FRAMES_PER_BUFFER)
                 if not frame:
                     break
+                elapsed += len(frame) / 2 / SAMPLE_RATE
                 if recognizer.AcceptWaveform(frame):
                     phrase = json.loads(recognizer.Result()).get("text", "")
                 else:
                     phrase = json.loads(recognizer.PartialResult()).get("partial", "")
-                detected = detected or is_wake_trigger(phrase)
+                if detected_at is None and is_wake_trigger(phrase):
+                    detected_at = elapsed
             final_text = json.loads(recognizer.FinalResult()).get("text", "")
-            detected = detected or is_wake_trigger(final_text)
+            if detected_at is None and is_wake_trigger(final_text):
+                detected_at = elapsed
+
+        detected = detected_at is not None
         results.append({
             "case": case_id,
             "expected": expected,
+            "should_detect": should_detect,
             "detected": detected,
+            "correct": detected == should_detect,
+            "first_detection_seconds": (
+                round(detected_at, 3) if detected_at is not None else None
+            ),
             "vosk_text": final_text,
         })
+
     completed = [item for item in results if "detected" in item]
-    hits = sum(bool(item["detected"]) for item in completed)
+    positive = [item for item in completed if item["should_detect"]]
+    negative = [item for item in completed if not item["should_detect"]]
+    hits = sum(bool(item["detected"]) for item in positive)
+    false_positives = sum(bool(item["detected"]) for item in negative)
+    correct = sum(bool(item["correct"]) for item in completed)
+    detected_times = [
+        item["first_detection_seconds"] for item in positive
+        if item["first_detection_seconds"] is not None
+    ]
     return {
         "status": "ok" if completed else "no_recordings",
         "hits": hits,
+        "positive_total": len(positive),
+        "hit_rate": hits / len(positive) if positive else None,
+        "false_positives": false_positives,
+        "negative_total": len(negative),
+        "false_positive_rate": (
+            false_positives / len(negative) if negative else None
+        ),
+        "correct": correct,
         "total": len(completed),
-        "hit_rate": hits / len(completed) if completed else None,
+        "accuracy": correct / len(completed) if completed else None,
+        "mean_detection_seconds": (
+            sum(detected_times) / len(detected_times) if detected_times else None
+        ),
         "samples": results,
     }
 
@@ -401,9 +470,15 @@ def print_summary(report: dict[str, Any]) -> None:
     wake = report["wake_word"]
     if wake.get("status") == "ok":
         print(
-            f"Palavra de ativação (Vosk): {wake['hits']}/{wake['total']} "
-            f"({wake['hit_rate']:.1%})."
+            f"Ativação Vosk: {wake['hits']}/{wake['positive_total']} "
+            f"({wake['hit_rate']:.1%}); falsos alarmes "
+            f"{wake['false_positives']}/{wake['negative_total']}."
         )
+        if wake.get("mean_detection_seconds") is not None:
+            print(
+                f"Tempo médio até detectar a palavra: "
+                f"{wake['mean_detection_seconds']:.2f}s."
+            )
     else:
         print(f"Palavra de ativação: {wake.get('reason', 'sem amostras')}.")
 
