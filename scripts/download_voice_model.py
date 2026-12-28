@@ -85,6 +85,7 @@ def main() -> int:
     except Exception as exc:
         ARCHIVE.unlink(missing_ok=True)
         shutil.rmtree(STAGING_DIR, ignore_errors=True)
+        shutil.rmtree(MODEL_DIR, ignore_errors=True)
         print(f"Falha ao instalar o modelo de voz: {exc}", file=sys.stderr)
         return 1
 
