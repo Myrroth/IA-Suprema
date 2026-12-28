@@ -4,6 +4,7 @@ import base64
 import json
 import mimetypes
 import queue
+import signal
 import threading
 import time
 from difflib import unified_diff
@@ -20,6 +21,7 @@ from .memory_monitor import read_memory_peak_bytes, read_memory_stats
 from .runtime import LocalModelRuntime
 from .tools import ToolExecutor
 from .voice import VoiceController, VOICE_MODEL_DIR, normalize_phrase
+from .window_shape import apply_circular_window_shape
 
 BG, PANEL, ALT = "#15171C", "#1D2027", "#292E38"
 FG, MUTED, ACCENT, PURPLE, RED = "#ECEFF3", "#A5ADB8", "#CDD3DC", "#9BA7B7", "#F28B82"
@@ -48,6 +50,12 @@ class SupremaApp:
         self.pending: dict | None = None
         self.image_path: Path | None = None
         self.busy = False
+        self._model_lock = threading.RLock()
+        self._model_booting = False
+        self._model_unloading = False
+        self._reload_after_unload = False
+        self._queued_request: tuple[str, Path | None] | None = None
+        self._idle_unload_timer: str | None = None
         self.voice = VoiceController(VOICE_MODEL_DIR, self.settings.voice_input_device_index)
         self._voice_fallback_notified = False
         self._typing_serial = 0
@@ -62,12 +70,18 @@ class SupremaApp:
         self._typing_finishing = False
         self._typing_timer: str | None = None
         self.hud: tk.Toplevel | None = None
+        self._hud_canvas: tk.Canvas | None = None
         self._hud_hide_timer: str | None = None
         self._hud_drag_offset: tuple[int, int] | None = None
+        self._hud_drag_moved = False
+        self._hud_drag_origin: tuple[int, int] | None = None
         self._hud_last_question = ""
-        self._hud_position = (0, 44)
-        self._hud_border: tk.Frame | None = None
-        self.hud_indicator: tk.Label | None = None
+        self._hud_last_answer = ""
+        self._hud_position = (0, 0)
+        self._hud_status_item: int | None = None
+        self._hud_indicator_item: int | None = None
+        self._hud_outer_ring_item: int | None = None
+        self._hud_shape_applied = False
         self._hud_fade_timer: str | None = None
         self._hud_pulse_timer: str | None = None
         self._hud_pulse_active = False
@@ -75,11 +89,7 @@ class SupremaApp:
         self._hud_alpha_supported = True
         self._build()
         self._build_hud()
-        self._show_hud(
-            answer="Diga “Luma” para conversar.",
-            status="INICIALIZANDO",
-        )
-        self._append("system", "Olá! Sou a Luma. Seus dados permanecem neste computador.")
+        self._append("system", "Olá! Sou a Luma. Estou em segundo plano e só abro o orbe quando você me chama.")
         if self.settings.full_home_access:
             self._append("system", "Acesso à pasta pessoal habilitado.")
         elif self.settings.approved_roots:
@@ -94,11 +104,12 @@ class SupremaApp:
                 "sem conteúdo digitado ou cliques.",
             )
         root.protocol("WM_DELETE_WINDOW", self.hide_main_window)
-        threading.Thread(target=self._boot, daemon=True).start()
+        root.after(100, self._activate_voice_on_startup)
         root.after(200, self._poll_voice)
-        root.after(500, self._poll_memory)
 
     def _poll_memory(self) -> None:
+        if self.root.state() == "withdrawn":
+            return
         stats = read_memory_stats()
         if stats is None:
             self.memory_label.configure(text="RAM • limite não confirmado", fg=RED)
@@ -113,7 +124,7 @@ class SupremaApp:
                 text=f"RAM {used_gib:.2f} / {limit_gib:.1f} GiB{peak_text}",
                 fg=color,
             )
-        if self.root.winfo_exists():
+        if self.root.winfo_exists() and self.root.state() != "withdrawn":
             self.root.after(2000, self._poll_memory)
 
     def _build(self) -> None:
@@ -450,6 +461,7 @@ class SupremaApp:
                     )
                     if progress >= 1.0:
                         self._schedule_hud_hide(4500)
+                        self._schedule_model_idle_unload()
 
                 self.root.after(0, render)
             except tk.TclError:
@@ -465,138 +477,141 @@ class SupremaApp:
                 serial, start_mark, end_mark, answer, 1.0
             )
             self._schedule_hud_hide(10000)
+            self._schedule_model_idle_unload()
 
     def _build_hud(self) -> None:
-        """Create a compact, independent desktop overlay for the latest exchange."""
+        """Create a genuinely circular, initially hidden voice orb."""
         hud = tk.Toplevel(self.root)
         self.hud = hud
         hud.withdraw()
         hud.title("Luma")
         hud.overrideredirect(True)
-        hud.configure(bg="#667181")
+        hud.configure(bg="#10141B")
         try:
             hud.attributes("-topmost", True)
         except tk.TclError:
             pass
         try:
-            # Fade in only after the Toplevel is mapped; unsupported compositors
-            # simply show the HUD normally without opacity animation.
             hud.attributes("-alpha", 0.0)
         except tk.TclError:
             self._hud_alpha_supported = False
 
-        width, height = 440, 174
-        screen_width = self.root.winfo_screenwidth()
-        x = max(12, screen_width - width - 24)
-        self._hud_position = (x, 44)
-        hud.geometry(f"{width}x{height}+{x}+44")
+        size = 128
+        screen_width = hud.winfo_screenwidth()
+        screen_height = hud.winfo_screenheight()
+        x = max(12, screen_width - size - 36)
+        y = max(12, screen_height - size - 150)
+        self._hud_position = (x, y)
+        hud.geometry(f"{size}x{size}+{x}+{y}")
 
-        border = tk.Frame(hud, bg="#667181", padx=1, pady=1)
-        self._hud_border = border
-        border.pack(fill="both", expand=True)
-        panel = tk.Frame(border, bg=PANEL, padx=16, pady=12)
-        panel.pack(fill="both", expand=True)
-
-        header = tk.Frame(panel, bg=PANEL)
-        header.pack(fill="x")
-        self.hud_indicator = tk.Label(
-            header, text="●", bg=PANEL, fg=ACCENT,
-            font=("Noto Sans", 10, "bold"),
+        canvas = tk.Canvas(
+            hud, width=size, height=size, bg="#10141B",
+            highlightthickness=0, borderwidth=0,
         )
-        self.hud_indicator.pack(side="left", padx=(0, 7))
-        tk.Label(
-            header, text="L U M A", bg=PANEL, fg=FG,
-            font=("Noto Sans", 10, "bold"),
-        ).pack(side="left")
-        self.hud_status = tk.Label(
-            header, text="ASSISTENTE PRONTA", bg=PANEL, fg=MUTED,
-            font=("Noto Sans", 8, "bold"),
+        self._hud_canvas = canvas
+        canvas.pack(fill="both", expand=True)
+        canvas.create_oval(
+            7, 7, 121, 121, fill="#171C25",
+            outline="#687587", width=2,
         )
-        self.hud_status.pack(side="left", padx=(12, 0))
-        tk.Button(
-            header, text="↗", command=self._open_main_window,
-            bg=ALT, fg=ACCENT, activebackground=ACCENT,
-            activeforeground=BG, relief="flat", borderwidth=0,
-            padx=9, pady=2, font=("Noto Sans", 10, "bold"),
-        ).pack(side="right", padx=(6, 0))
-        tk.Button(
-            header, text="—", command=self._hide_hud,
-            bg=ALT, fg=MUTED, activebackground=ACCENT,
-            activeforeground=BG, relief="flat", borderwidth=0,
-            padx=9, pady=2, font=("Noto Sans", 10, "bold"),
-        ).pack(side="right")
-        tk.Button(
-            header, text="⏻", command=self.close,
-            bg=ALT, fg=RED, activebackground=RED,
-            activeforeground=BG, relief="flat", borderwidth=0,
-            padx=9, pady=2, font=("Noto Sans", 10, "bold"),
-        ).pack(side="right", padx=(6, 0))
-
-        tk.Frame(panel, bg="#46505E", height=1).pack(fill="x", pady=(10, 9))
-        self.hud_question = tk.Label(
-            panel, text="AGUARDANDO CHAMADA",
-            bg=PANEL, fg=MUTED, anchor="w", justify="left",
-            wraplength=398, font=("Noto Sans", 8, "bold"),
+        self._hud_outer_ring_item = canvas.create_oval(
+            13, 13, 115, 115, outline="#3B4655", width=2,
         )
-        self.hud_question.pack(fill="x")
-        self.hud_answer = tk.Label(
-            panel, text="Diga “Luma” para conversar.",
-            bg=PANEL, fg=FG, anchor="nw", justify="left",
-            wraplength=398, font=("Noto Sans", 10),
+        canvas.create_arc(
+            18, 18, 110, 110, start=35, extent=285,
+            style=tk.ARC, outline="#AEB9C8", width=2,
         )
-        self.hud_answer.pack(fill="both", expand=True, pady=(5, 0))
-
-        # Drag from the header or content without taking focus from the active app.
-        for widget in (border, panel, header, self.hud_status, self.hud_question, self.hud_answer):
-            widget.bind("<Button-1>", self._hud_start_drag)
-            widget.bind("<B1-Motion>", self._hud_drag)
+        canvas.create_oval(
+            29, 29, 99, 99, fill="#202733",
+            outline="#303B4A", width=1,
+        )
+        canvas.create_text(
+            64, 53, text="LUMA", fill="#ECEFF3",
+            font=("Noto Sans", 11, "bold"),
+        )
+        self._hud_status_item = canvas.create_text(
+            64, 75, text="EM ESPERA", fill="#A5ADB8",
+            font=("Noto Sans", 7, "bold"),
+        )
+        self._hud_indicator_item = canvas.create_oval(
+            91, 25, 101, 35, fill=ACCENT, outline="",
+        )
+        canvas.bind("<Button-1>", self._hud_start_drag)
+        canvas.bind("<B1-Motion>", self._hud_drag)
+        canvas.bind("<ButtonRelease-1>", self._hud_end_drag)
 
     def _hud_start_drag(self, event) -> None:
-        if self.hud is not None:
-            x, y = self._hud_position
-            self._hud_drag_offset = (event.x_root - x, event.y_root - y)
+        if self.hud is None:
+            return
+        x, y = self._hud_position
+        self._hud_drag_offset = (event.x_root - x, event.y_root - y)
+        self._hud_drag_origin = (event.x_root, event.y_root)
+        self._hud_drag_moved = False
 
     def _hud_drag(self, event) -> None:
         if self.hud is None or self._hud_drag_offset is None:
             return
         offset_x, offset_y = self._hud_drag_offset
+        if self._hud_drag_origin is not None:
+            start_x, start_y = self._hud_drag_origin
+            if abs(event.x_root - start_x) + abs(event.y_root - start_y) > 5:
+                self._hud_drag_moved = True
+        if not self._hud_drag_moved:
+            return
         x, y = clamp_position(
-            event.x_root - offset_x,
-            event.y_root - offset_y,
-            self.hud.winfo_width(),
-            self.hud.winfo_height(),
-            self.hud.winfo_screenwidth(),
+            event.x_root - offset_x, event.y_root - offset_y,
+            128, 128, self.hud.winfo_screenwidth(),
             self.hud.winfo_screenheight(),
         )
         self._hud_position = (x, y)
-        self.hud.geometry(f"+{x}+{y}")
+        self.hud.geometry(f"128x128+{x}+{y}")
+
+    def _hud_end_drag(self, _event) -> None:
+        moved = self._hud_drag_moved
+        self._hud_drag_offset = None
+        self._hud_drag_origin = None
+        self._hud_drag_moved = False
+        if not moved:
+            self._open_main_window()
 
     def _resize_hud(self) -> None:
-        if self.hud is None or self._hud_border is None:
+        if self.hud is None:
             return
         try:
-            self.hud.update_idletasks()
-            requested = self._hud_border.winfo_reqheight() + 2
-            height = bounded_height(requested)
-            x, y = self._hud_position
             x, y = clamp_position(
-                x, y, 440, height,
-                self.hud.winfo_screenwidth(),
-                self.hud.winfo_screenheight(),
+                self._hud_position[0], self._hud_position[1], 128, 128,
+                self.hud.winfo_screenwidth(), self.hud.winfo_screenheight(),
             )
             self._hud_position = (x, y)
-            self.hud.geometry(f"440x{height}+{x}+{y}")
+            self.hud.geometry(f"128x128+{x}+{y}")
         except tk.TclError:
             pass
 
     def _set_hud_status(self, status: str) -> None:
-        if self.hud_status is None:
+        if self._hud_canvas is None or self._hud_status_item is None:
             return
         normalized = status.upper()
-        self.hud_status.configure(text=normalized)
+        if "ERRO" in normalized:
+            label = "ERRO"
+        elif "AUTORIZAÇÃO" in normalized or "ATENÇÃO" in normalized:
+            label = "ATENÇÃO"
+        elif "OUVINDO" in normalized:
+            label = "OUVINDO"
+        elif any(token in normalized for token in ("ANALISANDO", "PENSANDO", "CARREGANDO")):
+            label = "PENSANDO"
+        elif any(token in normalized for token in ("FALANDO", "RESPONDENDO")):
+            label = "FALANDO"
+        elif "PAUSA" in normalized:
+            label = "PAUSA"
+        else:
+            label = "PRONTA"
+        self._hud_canvas.itemconfigure(self._hud_status_item, text=label)
         self._hud_pulse_active = any(
             token in normalized
-            for token in ("OUVINDO", "ANALISANDO", "PENSANDO", "RESPONDENDO", "FALANDO")
+            for token in (
+                "OUVINDO", "ANALISANDO", "PENSANDO", "RESPONDENDO",
+                "FALANDO", "CARREGANDO",
+            )
         )
         if self._hud_pulse_active:
             if self._hud_pulse_timer is None:
@@ -609,19 +624,30 @@ class SupremaApp:
                 except tk.TclError:
                     pass
                 self._hud_pulse_timer = None
-            if self.hud_indicator is not None:
-                self.hud_indicator.configure(fg=ACCENT)
+            self._set_orb_illumination(True)
+
+    def _set_orb_illumination(self, active: bool) -> None:
+        if self._hud_canvas is None:
+            return
+        color = ACCENT if active else "#75808E"
+        if self._hud_indicator_item is not None:
+            self._hud_canvas.itemconfigure(self._hud_indicator_item, fill=color)
+        if self._hud_outer_ring_item is not None:
+            self._hud_canvas.itemconfigure(
+                self._hud_outer_ring_item,
+                outline="#AEB9C8" if active else "#3B4655",
+            )
 
     def _pulse_hud_indicator(self) -> None:
         if (
             not self._hud_pulse_active
-            or self.hud_indicator is None
+            or self._hud_canvas is None
             or self.hud is None
         ):
             self._hud_pulse_timer = None
             return
         self._hud_pulse_on = not self._hud_pulse_on
-        self.hud_indicator.configure(fg=ACCENT if self._hud_pulse_on else "#75808E")
+        self._set_orb_illumination(self._hud_pulse_on)
         self._hud_pulse_timer = self.root.after(520, self._pulse_hud_indicator)
 
     def _animate_hud_alpha(self, target: float, on_complete=None) -> None:
@@ -687,11 +713,7 @@ class SupremaApp:
             except tk.TclError:
                 pass
             self._hud_pulse_timer = None
-        if self.hud_indicator is not None:
-            try:
-                self.hud_indicator.configure(fg=MUTED)
-            except tk.TclError:
-                pass
+        self._set_orb_illumination(False)
 
     def _show_hud(
         self,
@@ -709,39 +731,32 @@ class SupremaApp:
                 pass
             self._hud_hide_timer = None
         if question is not None:
-            clean_question = " ".join(question.split())
-            if len(clean_question) > 112:
-                clean_question = clean_question[:109].rstrip() + "…"
-            self._hud_last_question = clean_question
-            self.hud_question.configure(
-                text=("VOCÊ  /  " + clean_question) if clean_question else "CHAMADA RECEBIDA"
-            )
+            self._hud_last_question = " ".join(question.split())[:112]
         if answer is not None:
-            clean_answer = " ".join(answer.split())
-            if len(clean_answer) > 260:
-                clean_answer = clean_answer[:257].rstrip() + "…"
-            self.hud_answer.configure(text=clean_answer)
+            self._hud_last_answer = " ".join(answer.split())[:260]
         self._resize_hud()
         self._set_hud_status(status)
         try:
-            was_visible = self.hud.winfo_viewable()
-            if not was_visible:
+            if not self.hud.winfo_viewable():
                 if self._hud_alpha_supported:
                     try:
                         self.hud.attributes("-alpha", 0.0)
                     except tk.TclError:
                         self._hud_alpha_supported = False
                 self.hud.deiconify()
+                self.hud.update_idletasks()
+            if not self._hud_shape_applied:
+                self._hud_shape_applied = apply_circular_window_shape(
+                    int(self.hud.winfo_id()), 128
+                )
             self.hud.lift()
         except tk.TclError:
-            # A compositor may reject lift/topmost requests while still allowing
-            # the Toplevel to be displayed. Do not let that suppress the HUD.
             pass
         try:
             self.hud.attributes("-topmost", True)
         except tk.TclError:
             pass
-        self._animate_hud_alpha(0.96)
+        self._animate_hud_alpha(0.97)
 
     def _schedule_hud_hide(self, delay_ms: int = 7000) -> None:
         if self.hud is None:
@@ -770,27 +785,112 @@ class SupremaApp:
             self.root.deiconify()
             self.root.lift()
             self.root.focus_force()
+            self.root.after(100, self._poll_memory)
         except tk.TclError:
             pass
 
     def _status(self, text: str, color: str = PURPLE) -> None:
         self.status.configure(text=text.upper(), fg=color)
 
+    def _ensure_model_ready(self) -> None:
+        """Load the expensive language model only after a real Luma call."""
+        self._cancel_model_idle_unload()
+        with self._model_lock:
+            if self.agent is not None and not self._model_unloading:
+                return
+            if self._model_unloading:
+                self._reload_after_unload = True
+                return
+            if self._model_booting:
+                return
+            self._model_booting = True
+        threading.Thread(target=self._boot, name="luma-model-start", daemon=True).start()
+
     def _boot(self) -> None:
         try:
             self.runtime.start()
-            self.agent = SupremaAgent(self.runtime, self.memory, self.tools)
-            self.root.after(0, lambda: self._status("LOCAL • PRONTA", ACCENT))
-            self.root.after(
-                0, lambda: self._set_hud_status("ASSISTENTE PRONTA")
-            )
-            self.root.after(0, lambda: self._append("system", "Modelo local carregado."))
-            if self.settings.voice_autostart:
-                self.root.after(0, self._activate_voice_on_startup)
+            agent = SupremaAgent(self.runtime, self.memory, self.tools)
+            with self._model_lock:
+                self.agent = agent
+                self._model_booting = False
+            self.root.after(0, self._model_ready_ui)
         except Exception as exc:
             message = str(exc)
-            self.root.after(0, lambda: self._status("CONFIGURAÇÃO PENDENTE", RED))
-            self.root.after(0, lambda: self._append("error", message))
+            try:
+                self.runtime.stop()
+            except Exception:
+                pass
+            with self._model_lock:
+                self.agent = None
+                self._model_booting = False
+            self.root.after(0, lambda message=message: self._model_boot_failed(message))
+
+    def _model_ready_ui(self) -> None:
+        self._status("LOCAL • PRONTA", ACCENT)
+        queued = self._queued_request
+        if queued is not None:
+            self._queued_request = None
+            self._start_response_worker(*queued)
+        else:
+            self._set_hud_status("ASSISTENTE PRONTA")
+            self._schedule_model_idle_unload()
+
+    def _model_boot_failed(self, message: str) -> None:
+        self.busy = False
+        self._queued_request = None
+        self.send_button.configure(state="normal")
+        self._status("CONFIGURAÇÃO PENDENTE", RED)
+        self._append("error", message)
+        self._show_hud(answer=message, status="ERRO")
+        self._schedule_hud_hide(12000)
+
+    def _cancel_model_idle_unload(self) -> None:
+        if self._idle_unload_timer is not None:
+            try:
+                self.root.after_cancel(self._idle_unload_timer)
+            except tk.TclError:
+                pass
+            self._idle_unload_timer = None
+
+    def _schedule_model_idle_unload(self, delay_ms: int = 120000) -> None:
+        self._cancel_model_idle_unload()
+        if self.agent is None:
+            return
+        self._idle_unload_timer = self.root.after(
+            delay_ms, self._unload_model_if_idle
+        )
+
+    def _unload_model_if_idle(self) -> None:
+        self._idle_unload_timer = None
+        if self.busy or self.pending is not None or self._queued_request is not None:
+            return
+        with self._model_lock:
+            if self.agent is None or self._model_booting or self._model_unloading:
+                return
+            self.agent = None
+            self._model_unloading = True
+        threading.Thread(
+            target=self._unload_model_worker,
+            name="luma-model-unload",
+            daemon=True,
+        ).start()
+
+    def _unload_model_worker(self) -> None:
+        try:
+            self.runtime.stop()
+        finally:
+            with self._model_lock:
+                self._model_unloading = False
+                restart = self._reload_after_unload
+                self._reload_after_unload = False
+                if restart:
+                    self._model_booting = True
+            if restart:
+                threading.Thread(
+                    target=self._boot,
+                    name="luma-model-reload",
+                    daemon=True,
+                ).start()
 
     def add_workspace(self) -> None:
         selected = filedialog.askdirectory(title="Escolha uma pasta que a IA poderá acessar")
@@ -1145,9 +1245,6 @@ class SupremaApp:
         if self.busy or self.pending:
             self._append("system", "Termine ou autorize a ação pendente antes de enviar outra mensagem.")
             return
-        if not self.agent:
-            self._append("error", "O modelo ainda não está pronto. Confira a instalação e o log do llama-server.")
-            return
         selected_image = image_path or self.image_path
         if selected_image is not None and selected_image == self.image_path:
             self.clear_image()
@@ -1155,15 +1252,27 @@ class SupremaApp:
         self._append("user", display_text)
         self._show_hud(
             question=text,
-            answer="Estou ouvindo e preparando a resposta…",
-            status="ANALISANDO",
+            answer="Preparando a Luma…",
+            status="CARREGANDO",
         )
         self.busy = True
         self.send_button.configure(state="disabled")
-        self._status("PENSANDO")
+        self._status("PREPARANDO LUMA")
+        self._cancel_model_idle_unload()
+        if self.agent is None or self._model_unloading:
+            self._queued_request = (text, selected_image)
+            self._ensure_model_ready()
+            return
+        self._start_response_worker(text, selected_image)
+
+    def _start_response_worker(
+        self, text: str, image_path: Path | None = None
+    ) -> None:
+        self._cancel_model_idle_unload()
         threading.Thread(
             target=self._respond_worker,
-            args=(text, selected_image),
+            args=(text, image_path),
+            name="luma-response",
             daemon=True,
         ).start()
 
@@ -1219,6 +1328,8 @@ class SupremaApp:
             self.voice_button.configure(text="Ativar voz", fg=ACCENT)
             self._append("system", "Microfone desligado.")
             self._status("LOCAL • PRONTA", ACCENT)
+            self._hide_hud()
+            self._schedule_model_idle_unload()
             return
         self.voice.start()
         self.voice_button.configure(text="Desativar voz", fg=RED)
@@ -1230,7 +1341,9 @@ class SupremaApp:
                 event, payload = self.voice.events.get_nowait()
                 if event == "command":
                     normalized = normalize_phrase(payload)
-                    if normalized in {"ative autonomia", "ativar autonomia", "ative o modo autonomo", "ativar o modo autonomo", "execute sem pedir confirmacao"}:
+                    if normalized in {"encerrar luma", "desligar luma", "desligue a luma", "fechar luma", "encerrar assistente", "sair"}:
+                        self.close()
+                    elif normalized in {"ative autonomia", "ativar autonomia", "ative o modo autonomo", "ativar o modo autonomo", "execute sem pedir confirmacao"}:
                         self.autonomy_var.set(True)
                         self.set_autonomy_mode()
                     elif normalized in {"desative autonomia", "desativar autonomia", "desligue autonomia", "desative o modo autonomo", "desativar o modo autonomo", "pare de executar automaticamente"}:
@@ -1256,13 +1369,14 @@ class SupremaApp:
                     else:
                         self._submit_text(payload)
                 elif event == "wake":
-                    # The overlay is independent from the main chat window.
+                    self._cancel_model_idle_unload()
                     self._show_hud(
                         question="",
                         answer="Estou ouvindo você…",
                         status="OUVINDO",
                     )
                     self._status("OUVINDO COMANDO", ACCENT)
+                    self._ensure_model_ready()
                 elif event == "interrupted":
                     self._cancel_assistant_stream()
                     self._status("INTERROMPIDA • MICROFONE ATIVO", ACCENT)
@@ -1546,6 +1660,7 @@ class SupremaApp:
         self._schedule_hud_hide(12000)
         self._status("ERRO", RED)
         self.voice.speak("Ocorreu um erro.")
+        self._schedule_model_idle_unload()
 
     def reject_action(self) -> None:
         if self.pending:
@@ -1569,26 +1684,21 @@ class SupremaApp:
         self._append("system", "Histórico apagado.")
 
     def hide_main_window(self) -> None:
-        """Keep the voice assistant alive when the full chat panel is closed."""
+        """Hide the chat and orb while leaving the wake-word listener resident."""
         try:
             self.root.withdraw()
         except tk.TclError:
             return
-        if self.voice.active:
-            self._show_hud(
-                answer="Continuo ativa em segundo plano. Diga “Luma” para me chamar.",
-                status="ATIVA EM SEGUNDO PLANO",
-            )
-        else:
-            self._show_hud(
-                answer="Painel oculto. Ative a voz ao reabrir o painel para conversar sem teclado.",
-                status="PAINEL OCULTO",
-            )
-        self._schedule_hud_hide(8000)
+        self._hide_hud()
+        if not self.busy and self.pending is None:
+            self._schedule_model_idle_unload()
 
     def close(self) -> None:
         self._cancel_assistant_stream()
-        for timer in (self._hud_hide_timer, self._hud_fade_timer, self._hud_pulse_timer):
+        for timer in (
+            self._hud_hide_timer, self._hud_fade_timer,
+            self._hud_pulse_timer, self._idle_unload_timer,
+        ):
             if timer is not None:
                 try:
                     self.root.after_cancel(timer)
@@ -1597,6 +1707,7 @@ class SupremaApp:
         self._hud_hide_timer = None
         self._hud_fade_timer = None
         self._hud_pulse_timer = None
+        self._idle_unload_timer = None
         self.voice.stop()
         self.runtime.stop()
         if self.hud is not None:
@@ -1609,7 +1720,16 @@ class SupremaApp:
 
 def main() -> None:
     root = tk.Tk()
-    SupremaApp(root)
+    app = SupremaApp(root)
+
+    def show_panel(_signum=None, _frame=None) -> None:
+        try:
+            root.after(0, app._open_main_window)
+        except tk.TclError:
+            pass
+
+    if hasattr(signal, "SIGUSR1"):
+        signal.signal(signal.SIGUSR1, show_panel)
     root.mainloop()
 
 
