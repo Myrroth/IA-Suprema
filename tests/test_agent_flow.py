@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from ia_suprema.agent import SupremaAgent
@@ -54,6 +55,25 @@ class AgentFlowTests(unittest.TestCase):
     def make_agent(self, responses, max_actions=4):
         runtime = FakeRuntime(responses)
         return SupremaAgent(runtime, self.memory, self.tools, max_actions_per_task=max_actions), runtime
+
+    def test_time_question_uses_local_clock_without_calling_language_model(self):
+        agent, runtime = self.make_agent([message("O modelo não deve ser chamado.")])
+        with patch.object(self.tools, "execute", return_value="Agora são 17h05. Hoje é segunda-feira, 28 de dezembro de 2026.") as execute:
+            response = agent.respond("Que horas são?")
+        self.assertEqual(response, {
+            "kind": "message",
+            "text": "Agora são 17h05. Hoje é segunda-feira, 28 de dezembro de 2026.",
+        })
+        execute.assert_called_once_with("get_local_time", {})
+        self.assertEqual(runtime.calls, 0)
+
+    def test_misheard_time_question_also_uses_local_clock(self):
+        agent, runtime = self.make_agent([message("O modelo não deve ser chamado.")])
+        with patch.object(self.tools, "execute", return_value="Agora são 17h05. Hoje é segunda-feira, 28 de dezembro de 2026.") as execute:
+            response = agent.respond("Que oração são agora?")
+        self.assertIn("17h05", response["text"])
+        execute.assert_called_once_with("get_local_time", {})
+        self.assertEqual(runtime.calls, 0)
 
     def test_imaginary_basic_shopping_list_is_answered_without_model_or_prices(self):
         agent, runtime = self.make_agent([message("Esta resposta não deve ser usada.")])
