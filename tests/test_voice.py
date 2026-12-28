@@ -2,7 +2,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from scripts.download_voice_model import is_vosk_model, safe_extract
+from scripts.download_voice_model import find_model_dir, is_vosk_model, safe_extract
 from ia_suprema.voice import parse_voice_utterance, normalize_phrase
 
 class VoiceParsingTests(unittest.TestCase):
@@ -77,6 +77,15 @@ class VoiceParsingTests(unittest.TestCase):
             (root / "am" / "final.mdl").write_bytes(b"model")
             (root / "graph" / "HCLr.fst").write_bytes(b"graph")
             self.assertTrue(is_vosk_model(root))
+
+    def test_find_model_inside_archive_wrapper_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / ".extract"
+            model = root / "wrapper" / "vosk-model-small-pt-0.3"
+            model.mkdir(parents=True)
+            (model / "final.mdl").write_bytes(b"model")
+            (model / "HCLr.fst").write_bytes(b"graph")
+            self.assertEqual(find_model_dir(root), model)
 
     def test_incomplete_vosk_directory_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
