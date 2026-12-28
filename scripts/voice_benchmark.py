@@ -343,6 +343,20 @@ def write_tts_samples(directory: Path) -> dict[str, Any]:
             "rms": round(rms, 4),
             "file": str(target),
         }
+        whisper_cli = shutil.which("whisper-cli")
+        if whisper_cli and ASR_MODEL_PATH.is_file():
+            hypothesis, asr_seconds = transcribe(target, "quality", whisper_cli)
+            metrics = score_transcript(TTS_TEXT, hypothesis)
+            row.update({
+                "asr_hypothesis": hypothesis,
+                "asr_wer_proxy": metrics["wer"],
+                "asr_cer_proxy": metrics["cer"],
+                "asr_seconds": round(asr_seconds, 3),
+            })
+            print(
+                f"  inteligibilidade estimada pelo Whisper: "
+                f"WER {metrics['wer']:.1%}, CER {metrics['cer']:.1%}"
+            )
         samples.append(row)
         print(
             f"{name}: {row['duration_seconds']:.1f}s de áudio, "
