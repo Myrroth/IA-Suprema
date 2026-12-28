@@ -190,6 +190,57 @@ class SupremaAgent:
             and any(term in normalized for term in action_terms)
         )
 
+    @staticmethod
+    def _is_memory_analysis_request(text: str) -> bool:
+        """Detect requests about physical RAM and memory-hungry processes."""
+        normalized = unicodedata.normalize("NFKD", text.casefold())
+        normalized = "".join(
+            char for char in normalized if not unicodedata.combining(char)
+        )
+        memory_terms = (
+            "memoria ram", "uso de ram", "ram", "memoria fisica",
+            "memoria disponivel", "memoria livre", "memoria do computador",
+            "memoria do pc", "memoria ocupada", "consumo de memoria",
+            "uso de memoria", "quanto de memoria", "memoria",
+        )
+        action_terms = (
+            "consum", "ocup", "us", "anal", "verific", "identific",
+            "mostr", "descobr", "list", "process", "quanto", "total",
+            "dispon", "livr", "gast",
+        )
+        return (
+            any(term in normalized for term in memory_terms)
+            and any(term in normalized for term in action_terms)
+        )
+
+    def _request_memory_analysis(self) -> dict[str, Any]:
+        action = {
+            "kind": "action",
+            "text": "",
+            "tool": "analyze_memory",
+            "arguments": {},
+            "reason": (
+                "Consultar RAM física, memória disponível, cache, swap e os processos "
+                "que mais consomem memória. A operação é somente leitura."
+            ),
+        }
+        try:
+            self.tools.validate(action["tool"], action["arguments"])
+        except SafetyError as exc:
+            answer = f"Não posso consultar a memória do sistema: {exc}"
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
+
+        if self._action_count >= self.max_actions_per_task:
+            answer = "A tarefa atingiu o limite de ações. Peça para continuar."
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
+
+        self._action_count += 1
+        self._pending_action = action
+        self.memory.add("assistant", "Ação solicitada: diagnóstico de RAM somente leitura.")
+        return action
+
     def _request_storage_analysis(self, user_text: str) -> dict[str, Any]:
         roots = self.tools.settings.approved_roots
         if not roots:
@@ -253,6 +304,8 @@ class SupremaAgent:
             return {"kind": "message", "text": "Há uma ação aguardando sua autorização. Autorize ou recuse antes de continuar."}
         self._action_count = 0
         self.memory.add("user", text)
+        if self._is_memory_analysis_request(text):
+            return self._request_memory_analysis()
         if self._is_storage_analysis_request(text):
             return self._request_storage_analysis(text)
         return self._ask_model()
@@ -264,16 +317,22 @@ class SupremaAgent:
         self._pending_action = None
         result = self.tools.execute(action["tool"], action["arguments"])
 
-        if action["tool"] == "analyze_storage":
-            partial = "AVISO: análise parcial" in result
-            completion = (
-                "Concluí uma análise parcial do armazenamento. Alguns itens podem não "
-                "ter sido examinados por causa do limite de tempo ou de entradas. "
-                "Nada foi apagado ou modificado."
-                if partial else
-                "Concluí a análise do armazenamento. A operação foi somente leitura; "
-                "nenhum arquivo foi apagado ou modificado."
-            )
+        if action["tool"] in {"analyze_storage", "analyze_memory"}:
+            if action["tool"] == "analyze_storage":
+                partial = "AVISO: análise parcial" in result
+                completion = (
+                    "Concluí uma análise parcial do armazenamento. Alguns itens podem não "
+                    "ter sido examinados por causa do limite de tempo ou de entradas. "
+                    "Nada foi apagado ou modificado."
+                    if partial else
+                    "Concluí a análise do armazenamento. A operação foi somente leitura; "
+                    "nenhum arquivo foi apagado ou modificado."
+                )
+            else:
+                completion = (
+                    "Concluí o diagnóstico de memória. Separei a RAM total, a disponível "
+                    "e os processos com maior uso. A consulta foi somente leitura."
+                )
             self.memory.add("assistant", completion)
             self.cancel_chain()
             return {"result": result, "next": {"kind": "message", "text": completion}}
