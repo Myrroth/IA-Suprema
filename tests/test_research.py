@@ -72,7 +72,7 @@ class ResearchSafetyTests(unittest.TestCase):
         branches = '[{"name":"main","commit":{"sha":"aaaaaaaaaaaa"}},{"name":"feat/example","commit":{"sha":"bbbbbbbbbbbb"}}]'
         pr = '{"number":3,"title":"A change","state":"OPEN","url":"https://github.com/owner/repo/pull/3","headRefName":"feat/example","baseRefName":"main","mergedAt":null,"isDraft":false,"updatedAt":"2026-12-29T20:00:00Z"}'
         commits = '[{"sha":"1234567890abcdef","commit":{"message":"Recent change","author":{"date":"2026-12-29T20:00:00Z"}},"html_url":"https://github.com/owner/repo/commit/1234567890abcdef"}]'
-        with patch("ia_suprema.research._run_gh", side_effect=[repo, branches, pr, commits]) as run:
+        with patch("ia_suprema.research._run_gh", side_effect=[repo, branches, commits, pr]) as run:
             result = github_inspect_repository("owner/repo", "feat/example", "3", "5")
         self.assertIn("Branch padrão: main", result)
         self.assertIn("feat/example", result)
