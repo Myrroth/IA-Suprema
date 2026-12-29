@@ -291,7 +291,7 @@ class SupremaAgent:
 
         branch = ""
         branch_matches = re.findall(
-            r"\b(?:branch|ramo)\s+(?:de\s+)?(?:[\x60]([^\x60]+)[\x60]|'([^']+)'|\"([^\"]+)\"|([A-Za-z0-9][A-Za-z0-9._/-]*))",
+            r"\b(?:branch|ramo)\s+(?:de\s+)?(?:[\x60]([^\x60]+)[\x60]|'([^']+)'|\"([^\"]+)\"|([\w][\w./-]*))",
             text,
             re.IGNORECASE,
         )
