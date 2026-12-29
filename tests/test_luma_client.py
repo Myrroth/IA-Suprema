@@ -49,6 +49,28 @@ class LumaTaskClientTests(unittest.TestCase):
             })
             self.assertEqual(result["task"]["id"], "0123456789ab")
 
+    def test_server_ready_checks_the_loopback_coordinator(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token = Path(tmp) / "luma-internal-token"
+            token.write_text("secret-local-token", encoding="utf-8")
+            client = LumaTaskClient()
+            body = json.dumps({"ok": True, "task_service": True}).encode()
+            with patch("ia_suprema.web.luma_client.TOKEN_FILE", token), \
+                 patch("ia_suprema.web.luma_client.urllib.request.urlopen",
+                       return_value=_Response(body)) as open_url:
+                self.assertTrue(client.server_ready())
+            self.assertEqual(open_url.call_args.kwargs["timeout"], 2)
+
+    def test_server_ready_returns_false_when_coordinator_is_unavailable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token = Path(tmp) / "luma-internal-token"
+            token.write_text("secret-local-token", encoding="utf-8")
+            client = LumaTaskClient()
+            with patch("ia_suprema.web.luma_client.TOKEN_FILE", token), \
+                 patch("ia_suprema.web.luma_client.urllib.request.urlopen",
+                       side_effect=OSError("offline")):
+                self.assertFalse(client.server_ready())
+
     def test_missing_token_fails_closed_before_network_access(self):
         with tempfile.TemporaryDirectory() as tmp:
             token = Path(tmp) / "missing-token"
