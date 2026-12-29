@@ -10,7 +10,7 @@ from typing import Any
 
 
 TOKEN_FILE = Path.home() / ".config" / "ia-suprema" / "luma-internal-token"
-BASE_URL = "https://localhost:8443"
+BASE_URL = "https://127.0.0.1:8443"
 
 
 class LumaTaskClient:
