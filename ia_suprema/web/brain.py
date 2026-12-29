@@ -606,7 +606,7 @@ class BrainService:
 
         summaries: list[str] = []
         passed = True
-        with tempfile.TemporaryDirectory(prefix="luma-verify-") as temp_dir:
+        with tempfile.TemporaryDirectory(prefix="luma-verify-", dir="/var/tmp") as temp_dir:
             snapshot = Path(temp_dir) / "source"
             try:
                 shutil.copytree(
@@ -623,9 +623,8 @@ class BrainService:
             prefix = [
                 bwrap, "--die-with-parent", "--new-session", "--unshare-all",
                 "--ro-bind", "/", "/",
-                # Bind the disposable source and interpreter before hiding the
-                # host home/tmp mounts from the test process.
-                "--bind", str(snapshot), "/workspace",
+                # The venv is bound separately; host home and temp directories
+                # are hidden below, after all required immutable sources are mounted.
                 "--dir", "/luma-venv",
             ]
             use_venv = Path(sys.prefix).resolve() != Path(sys.base_prefix).resolve()
@@ -656,9 +655,11 @@ class BrainService:
                 prefix.extend(["--symlink", "/luma-base", str(base_prefix)])
             prefix.extend([
                 "--tmpfs", "/tmp",
+                "--dir", "/tmp/luma-test-home",
+                "--dir", "/tmp/luma-workspace",
+                "--bind", str(snapshot), "/tmp/luma-workspace",
                 "--dev", "/dev",
                 "--proc", "/proc",
-                "--dir", "/tmp/luma-test-home",
                 "--clearenv",
                 "--setenv", "HOME", "/tmp/luma-test-home",
                 "--setenv", "PATH", "/luma-venv/bin:/usr/bin:/bin" if use_venv else "/usr/bin:/bin",
@@ -672,7 +673,7 @@ class BrainService:
                 "--setenv", "GIT_COMMITTER_NAME", "Luma verifier",
                 "--setenv", "GIT_COMMITTER_EMAIL", "luma-verifier@localhost",
                 "--setenv", "PYTHONDONTWRITEBYTECODE", "1",
-                "--chdir", "/workspace",
+                "--chdir", "/tmp/luma-workspace",
             ])
 
             for label, command, timeout in commands:
