@@ -7,7 +7,8 @@ O Cérebro é a infraestrutura de memória, pesquisa e execução da **Luma**. N
 - A interface web em `/luma` instancia a mesma classe `SupremaAgent` usada pelo aplicativo desktop.
 - As duas interfaces usam `LocalModelRuntime` e se conectam ao servidor llama.cpp local em `127.0.0.1:12345`. Se o servidor já estiver saudável, a segunda interface se conecta a ele em vez de iniciar um segundo modelo.
 - Histórico recente e fatos são consultados no mesmo `memory.sqlite3`; as conversas feitas no desktop e na interface web alimentam o contexto das próximas respostas.
-- O painel `/brain` é a área operacional: fatos, tarefas, eventos, aprovações, diffs e worktrees.
+- Ambas as interfaces usam o mesmo `BrainService`: a Luma web chama-o diretamente, e a Luma desktop usa uma ponte HTTPS em `https://localhost:8443`, autenticada por token em `~/.config/ia-suprema/luma-internal-token` (arquivo modo 0600 e diretório modo 0700). A API interna aceita somente conexões loopback.
+- O painel `/brain` é a área operacional: fatos, tarefas, eventos, aprovações, diffs e worktrees. Novas tarefas só podem ser iniciadas pela conversa da Luma; o console não envia tarefas diretamente aos agentes.
 - As sessões PTY de CLIs continuam sendo terminais interativos independentes. Elas não recebem mensagens automaticamente; o botão de copiar contexto é uma ponte manual.
 
 O runtime é carregado sob demanda quando a Luma recebe a primeira mensagem na interface web. O serviço web e os seus processos filhos ficam limitados a 4 GiB de RAM e sem swap pela unidade systemd instalada pelo script atualizado.
