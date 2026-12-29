@@ -1,4 +1,8 @@
-"""Small, display-independent helpers for the floating Luma HUD."""
+
+"""Geometry helpers for Luma's floating desktop HUD."""
+
+HUD_WIDTH = 760
+HUD_HEIGHT = 460
 
 
 def clamp_position(
