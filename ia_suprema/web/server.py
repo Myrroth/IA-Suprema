@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import secrets
@@ -52,6 +53,26 @@ def ensure_password_file(reset: bool = False) -> str | None:
     return password
 
 
+def ensure_internal_token() -> str:
+    """Create a per-user token for the desktop-to-web loopback bridge."""
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(CONFIG_DIR, 0o700)
+    token_file = CONFIG_DIR / "luma-internal-token"
+    try:
+        token = token_file.read_text(encoding="utf-8").strip()
+        if 40 <= len(token) <= 256:
+            os.chmod(token_file, 0o600)
+            return token
+    except OSError:
+        pass
+    token = secrets.token_urlsafe(48)
+    temporary = token_file.with_suffix(".tmp")
+    temporary.write_text(token, encoding="utf-8")
+    os.chmod(temporary, 0o600)
+    temporary.replace(token_file)
+    return token
+
+
 def verify_password(password: str) -> bool:
     try:
         record = json.loads(AUTH_FILE.read_text(encoding="utf-8"))
@@ -71,6 +92,11 @@ class LoginPayload(BaseModel):
 class StartPayload(BaseModel):
     workspace: str | None = Field(default=None, max_length=2048)
     model: str | None = Field(default=None, max_length=160)
+
+
+class BrainTaskPayload(BaseModel):
+    prompt: str = Field(min_length=1, max_length=12000)
+    agent_id: str = Field(default="auto", max_length=32)
 
 
 class BrainMemoryPayload(BaseModel):
@@ -94,6 +120,7 @@ def create_app(manager: AgentManager | None = None) -> FastAPI:
     app = FastAPI(title="IA-Suprema Web", docs_url=None, redoc_url=None)
     app.state.manager = manager or AgentManager()
     app.state.brain = BrainService(app.state.manager)
+    app.state.internal_token = ensure_internal_token()
     from .luma import LumaWebService
     app.state.luma = LumaWebService(app.state.manager, app.state.brain)
     app.state.sessions: dict[str, float] = {}
@@ -116,6 +143,16 @@ def create_app(manager: AgentManager | None = None) -> FastAPI:
             raise HTTPException(status_code=403, detail="Acesso permitido somente pela máquina ou rede local.")
         if not valid_session(request.cookies.get(SESSION_COOKIE)):
             raise HTTPException(status_code=401, detail="Faça login para continuar.")
+
+    async def require_internal(request: Request) -> None:
+        address = request.client.host if request.client else ""
+        try:
+            loopback = ipaddress.ip_address(address.split("%", 1)[0]).is_loopback
+        except ValueError:
+            loopback = False
+        supplied = request.headers.get("X-Luma-Internal-Token", "")
+        if not loopback or not hmac.compare_digest(supplied, app.state.internal_token):
+            raise HTTPException(status_code=403, detail="Ponte interna não autorizada.")
 
     @app.middleware("http")
     async def local_network_only(request: Request, call_next):
@@ -187,6 +224,34 @@ def create_app(manager: AgentManager | None = None) -> FastAPI:
     @app.get("/luma", dependencies=[Depends(require_login)])
     async def luma_page():
         return FileResponse(STATIC_DIR / "luma.html")
+
+    @app.get("/api/internal/luma/status", dependencies=[Depends(require_internal)])
+    async def internal_luma_status():
+        return {
+            "ok": True,
+            "workspace": str(app.state.manager.workspace),
+            "task_service": True,
+        }
+
+    @app.post("/api/internal/luma/tasks", dependencies=[Depends(require_internal)])
+    async def internal_luma_submit(payload: BrainTaskPayload):
+        try:
+            return await app.state.brain.submit(
+                payload.prompt, payload.agent_id, str(app.state.manager.workspace)
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (RuntimeError, OSError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.get("/api/internal/luma/tasks/{task_id}", dependencies=[Depends(require_internal)])
+    async def internal_luma_task(task_id: str):
+        task = app.state.brain.public_task(task_id)
+        if not task:
+            raise HTTPException(status_code=404, detail="Tarefa não encontrada.")
+        task["diff"] = task["diff"][:16000]
+        task["result"] = task["result"][:10000]
+        return {"task": task}
 
     @app.get("/api/luma/status", dependencies=[Depends(require_login)])
     async def luma_status():
