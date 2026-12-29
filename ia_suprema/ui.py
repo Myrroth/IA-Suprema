@@ -19,7 +19,6 @@ from .formatting import markdown_segments
 from .hud import HUD_HEIGHT, HUD_WIDTH, clamp_position
 from .config import DEFAULT_DB, Settings, VISION_PROJECTOR
 from .memory import ConversationMemory
-from .memory_monitor import read_memory_peak_bytes, read_memory_stats
 from .runtime import LocalModelRuntime
 from .tools import ToolExecutor
 from .voice import VoiceController, VOICE_MODEL_DIR, normalize_phrase
@@ -94,26 +93,6 @@ class LumaApp:
         root.protocol("WM_DELETE_WINDOW", self.hide_main_window)
         root.after(100, self._activate_voice_on_startup)
         root.after(200, self._poll_voice)
-
-    def _poll_memory(self) -> None:
-        if self.root.state() == "withdrawn":
-            return
-        stats = read_memory_stats()
-        if stats is None:
-            self.memory_label.configure(text="RAM • limite não confirmado", fg=RED)
-        else:
-            used, limit = stats
-            used_gib = used / (1024 ** 3)
-            limit_gib = limit / (1024 ** 3)
-            peak = read_memory_peak_bytes()
-            peak_text = f" • pico {peak / (1024 ** 3):.2f}" if peak is not None else ""
-            color = RED if used >= limit * 0.9 else ACCENT
-            self.memory_label.configure(
-                text=f"RAM {used_gib:.2f} / {limit_gib:.1f} GiB{peak_text}",
-                fg=color,
-            )
-        if self.root.winfo_exists() and self.root.state() != "withdrawn":
-            self.root.after(2000, self._poll_memory)
 
     def _build(self) -> None:
         """Prepare settings state; the floating HUD is the only visible interface."""
@@ -353,7 +332,7 @@ class LumaApp:
 
     def _build_hud(self) -> None:
         """Build Luma's single frameless, always-on-top desktop HUD."""
-        hud = tk.Toplevel(self.hud or self.root)
+        hud = tk.Toplevel(self.root)
         self.hud = hud
         hud.withdraw()
         hud.title("Luma")
