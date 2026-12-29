@@ -272,11 +272,15 @@ class ToolExecutor:
             try:
                 expected_worktree = Path(task["worktree"]).resolve(strict=True)
                 actual_worktree = worktree.resolve(strict=True)
-                actual_worktree.relative_to((Path(task["workspace"]).resolve() / ".suprema-worktrees").resolve())
+                expected_root = (Path(task["workspace"]).resolve() / ".suprema-worktrees").resolve()
             except (KeyError, OSError, ValueError, TypeError) as exc:
-                raise SafetyError("O caminho não é o worktree isolado registrado para esta tarefa.") from exc
+                raise SafetyError("O worktree registrado para esta tarefa é inválido.") from exc
             if actual_worktree != expected_worktree:
                 raise SafetyError("Use exatamente o worktree registrado para a tarefa revisada.")
+            try:
+                actual_worktree.relative_to(expected_root)
+            except ValueError as exc:
+                raise SafetyError("O worktree registrado precisa permanecer dentro de .suprema-worktrees.") from exc
         if name == "github_create_pr":
             if not re.fullmatch(r"ia-suprema/[A-Za-z0-9._/-]{1,100}", arguments["head"]) or ".." in arguments["head"]:
                 raise SafetyError("Só é permitido criar PR a partir de branches ia-suprema/*.")
