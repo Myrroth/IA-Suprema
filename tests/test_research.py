@@ -5,7 +5,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from ia_suprema.research import (
-    _SearchParser, _ensure_no_publish_secrets, _validate_public_url, github_create_pr, github_read_file, github_push_branch,
+    _SearchParser, _ensure_no_publish_secrets, _validate_public_url,
+    github_create_pr, github_inspect_repository, github_list_commits,
+    github_read_file, github_push_branch,
 )
 
 
@@ -55,6 +57,29 @@ class ResearchSafetyTests(unittest.TestCase):
         self.assertIn("print('hi')", result)
         run.assert_called_once()
         self.assertIn("repos/owner/repo/contents/src/a.py?ref=main", run.call_args.args[0][1])
+
+    def test_remote_commit_listing_uses_requested_branch_and_formats_links(self):
+        payload = '[{"sha":"1234567890abcdef","commit":{"message":"Fix GitHub route\\n\\nDetails","author":{"date":"2026-12-29T20:00:00Z"}},"html_url":"https://github.com/owner/repo/commit/1234567890abcdef"}]'
+        with patch("ia_suprema.research._run_gh", return_value=payload) as run:
+            result = github_list_commits("owner/repo", "feat/example", "3")
+        self.assertIn("1234567", result)
+        self.assertIn("Fix GitHub route", result)
+        self.assertIn("https://github.com/owner/repo/commit/1234567890abcdef", result)
+        self.assertIn("sha=feat%2Fexample", run.call_args.args[0][1])
+
+    def test_combined_github_inspection_reports_default_branch_branches_pr_and_commits(self):
+        repo = '{"nameWithOwner":"owner/repo","url":"https://github.com/owner/repo","isPrivate":false,"defaultBranchRef":{"name":"main"}}'
+        branches = '[{"name":"main","commit":{"sha":"aaaaaaaaaaaa"}},{"name":"feat/example","commit":{"sha":"bbbbbbbbbbbb"}}]'
+        pr = '{"number":3,"title":"A change","state":"OPEN","url":"https://github.com/owner/repo/pull/3","headRefName":"feat/example","baseRefName":"main","mergedAt":null,"isDraft":false,"updatedAt":"2026-12-29T20:00:00Z"}'
+        commits = '[{"sha":"1234567890abcdef","commit":{"message":"Recent change","author":{"date":"2026-12-29T20:00:00Z"}},"html_url":"https://github.com/owner/repo/commit/1234567890abcdef"}]'
+        with patch("ia_suprema.research._run_gh", side_effect=[repo, branches, pr, commits]) as run:
+            result = github_inspect_repository("owner/repo", "feat/example", "3", "5")
+        self.assertIn("Branch padrão: main", result)
+        self.assertIn("feat/example", result)
+        self.assertIn("PR #3", result)
+        self.assertIn("· OPEN", result)
+        self.assertIn("Recent change", result)
+        self.assertEqual(run.call_count, 4)
 
     def test_push_commits_only_the_reviewed_task_worktree_before_upload(self):
         with tempfile.TemporaryDirectory() as tmp:
