@@ -80,7 +80,7 @@ class BrainTaskPayload(BaseModel):
 
 class BrainMemoryPayload(BaseModel):
     key: str = Field(min_length=1, max_length=80)
-    value: str = Field(min_length=1, max_length=2000)
+    value: str = Field(min_length=1, max_length=600)
 
 
 class BrainPermissionPayload(BaseModel):
@@ -190,6 +190,10 @@ def create_app(manager: AgentManager | None = None) -> FastAPI:
     @app.get("/api/brain/memory", dependencies=[Depends(require_login)])
     async def brain_memory():
         return {"memories": app.state.brain.store.facts()}
+
+    @app.get("/api/brain/context", dependencies=[Depends(require_login)])
+    async def brain_context():
+        return {"context": app.state.brain.store.context(), "memories": len(app.state.brain.store.facts())}
 
     @app.post("/api/brain/memory", dependencies=[Depends(require_login)])
     async def brain_remember(payload: BrainMemoryPayload):
