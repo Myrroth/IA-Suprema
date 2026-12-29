@@ -101,7 +101,7 @@ O painel web usa a Luma como inteligência central pela rota `/luma`, instancian
 
 O roteador tenta usar o primeiro modelo do Ollama local para selecionar entre executáveis ACP detectados (Goose, Copilot, Kiro, Antigravity) e Codex App Server. Para CLIs abertas em sessões PTY independentes, o usuário pode copiar o bloco de contexto pelo painel e colá-lo após concluir o login; não há injeção automática em terminais interativos. Quando o modelo não está disponível, usa fallback determinístico. Um semáforo limita a execução simultânea a uma tarefa por padrão; a fila aceita até oito registros.
 
-Cada tarefa opera em um Git worktree e branch próprios. Pedidos de permissão suportados são mostrados ao usuário, aceitos apenas uma vez ou recusados, com expiração. Após o resultado, o serviço registra diff e `git diff --check`. A integração nunca é automática: exige conclusão, checagem aprovada, HEAD principal inalterado e workspace sem alterações locais; conflito causa abort. O worktree é isolamento de código/branch, **não** sandbox do sistema operacional. Os agentes conservam as permissões e os controles de segurança dos seus próprios CLIs.
+Cada tarefa opera em um Git worktree e branch próprios. Pedidos de permissão suportados são mostrados ao usuário, aceitos apenas uma vez ou recusados, com expiração. Após o resultado, o serviço executa os testes independentes do próprio IA-Suprema (`compileall`, `bash -n`, `unittest discover`) e `git diff --check`; o diff é capturado depois dos testes. A integração local nunca é automática: exige verificação aprovada, HEAD principal inalterado e workspace sem alterações locais; conflito causa abort. Para publicar no GitHub, a Luma precisa de autorização e de uma tarefa concluída/verificada; o commit é criado no worktree da tarefa, depois de uma verificação de arquivos/segredos, e só a branch `ia-suprema/*` é enviada. O worktree é isolamento de código/branch, **não** sandbox do sistema operacional. Os agentes conservam as permissões e os controles de segurança dos seus próprios CLIs.
 
 A versão atual não treina nem altera os pesos do modelo. Sessões PTY comuns continuam independentes e recebem contexto somente por cópia manual. A interoperabilidade com os protocolos e a operação ponta a ponta precisam ser validadas com as versões de CLI, logins e hardware reais.
 
@@ -119,7 +119,8 @@ tarefas, eventos e revisão. A Luma web pode delegar tarefas aos agentes ACP/Cod
 worktrees isolados, acompanhar resultados, pesquisar a web e consultar o GitHub via GitHub
 CLI autenticado. Publicação de branches e criação de PRs pedem autorização; merge continua
 manual. O serviço web também aplica MemoryHigh=3584M, MemoryMax=4G e MemorySwapMax=0
-quando instalado pelo script atualizado.
+quando instalado pelo script atualizado. Um lock serializa a inicialização do llama-server;
+o HUD desktop não o descarrega enquanto o coordenador web da Luma estiver disponível.
 
 Autoaperfeiçoamento significa mudanças verificáveis no software: investigar, abrir branch,
 implementar, testar, revisar diff e esperar autorização para integrar. Isso não altera os
