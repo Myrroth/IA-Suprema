@@ -51,7 +51,7 @@ Quando o usuário pedir uma melhoria da IA-Suprema, Luma pode:
 1. Investigar a deficiência e consultar documentação ou código.
 2. Definir critérios de aceitação e testes.
 3. Delegar a implementação em um worktree e branch `ia-suprema/*`.
-4. Acompanhar os eventos e revisar o resultado e o diff. Para o próprio IA-Suprema, o servidor executa depois do agente `compileall`, `bash -n` em scripts e a suíte `unittest`; também valida `git diff --check` após os testes.
+4. Acompanhar os eventos e revisar o resultado e o diff. Para o próprio IA-Suprema, o servidor executa depois do agente `compileall`, `bash -n` em scripts e a suíte `unittest` dentro do Bubblewrap: uma cópia descartável do projeto, home e diretórios de sessão ocultos, ambiente limpo e rede desativada. Também valida `git diff --check` no worktree original.
 5. Apresentar o resultado, limitações, evidências dos testes e branch para revisão.
 6. Só permitir integração quando a verificação independente passar; aguardar autorização explícita antes de integrar no workspace principal ou publicar no GitHub.
 
@@ -87,5 +87,6 @@ O token fica em `~/.config/ia-suprema/luma-internal-token`, com diretório 0700 
 - GitHub requer `gh` instalado, autenticado e autorizado para o repositório.
 - O handshake ACP/Codex App Server, os pedidos de permissão e o fluxo ponta a ponta precisam ser exercitados no CachyOS com as versões instaladas.
 - CI valida sintaxe e testes unitários, mas não prova a integração com o modelo, o hardware, o navegador ou as contas externas.
+- O pacote `bubblewrap` é necessário para validar o próprio IA-Suprema; sem ele, a verificação falha de forma fechada e a tarefa não pode ser integrada nem publicada.
 - Os testes automáticos padronizados estão configurados para o próprio IA-Suprema. Para outros repositórios, a Luma usa o resultado do agente e `git diff --check`, sem presumir um comando de teste universal.
 - A Luma não faz merge remoto automático, não treina pesos e não se autoaltera em segundo plano.
