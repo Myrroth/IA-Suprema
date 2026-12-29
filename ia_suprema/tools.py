@@ -73,7 +73,7 @@ TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "github_list_prs", "description": "Lista pull requests de um repositório GitHub.", "arguments": {"repo": "proprietario/repositorio", "state": "open, closed, merged ou all", "limit": "quantidade de 1 a 30"}},
     {"name": "github_list_branches", "description": "Lista branches remotas de um repositório GitHub.", "arguments": {"repo": "proprietario/repositorio", "limit": "quantidade de 1 a 50"}},
     {"name": "github_read_file", "description": "Lê um arquivo do repositório remoto GitHub sem alterar nada.", "arguments": {"repo": "proprietario/repositorio", "path": "caminho do arquivo", "ref": "branch, tag ou SHA; vazio usa branch padrão"}},
-    {"name": "github_push_branch", "description": "Publica uma branch local de tarefa ia-suprema/* para origin. É uma operação remota de escrita e sempre exige autorização.", "arguments": {"path": "caminho do clone local", "branch": "branch local ia-suprema/*", "repo": "proprietario/repositorio"}},
+    {"name": "github_push_branch", "description": "Publica as alterações de uma tarefa Luma concluída e verificada: cria commit no worktree isolado e envia apenas a branch ia-suprema/* para origin. Sempre exige autorização.", "arguments": {"path": "caminho exato do worktree da tarefa", "branch": "branch ia-suprema/* da tarefa", "repo": "proprietario/repositorio", "task_id": "identificador da tarefa concluída e verificada"}},
     {"name": "github_create_pr", "description": "Cria um pull request a partir de branch ia-suprema/* já publicada. Não faz merge. Sempre exige autorização.", "arguments": {"repo": "proprietario/repositorio", "head": "branch ia-suprema/* publicada", "base": "branch de destino", "title": "título do PR", "body": "descrição do PR"}},
     {"name": "delegate_code_task", "description": "Entrega uma tarefa de programação a um agente auxiliar em um worktree e branch isolados. Use para desenvolver, testar e propor melhorias; nunca faz merge automaticamente. Sempre exige autorização.", "arguments": {"prompt": "instruções e critérios de conclusão", "agent_id": "auto, codex, goose, copilot, kiro ou antigravity"}},
     {"name": "get_delegated_task", "description": "Consulta o estado, resultado, eventos e diff de uma tarefa delegada anteriormente.", "arguments": {"task_id": "identificador retornado ao criar a tarefa"}},
@@ -257,9 +257,26 @@ class ToolExecutor:
             if self.task_reader is None:
                 raise SafetyError("O acompanhamento de tarefas está disponível na central web da Luma.")
         if name == "github_push_branch":
-            self.resolve_path(arguments["path"], must_exist=True)
+            worktree = self.resolve_path(arguments["path"], must_exist=True)
             if not re.fullmatch(r"ia-suprema/[A-Za-z0-9._/-]{1,100}", arguments["branch"]) or ".." in arguments["branch"]:
                 raise SafetyError("Só é permitido publicar branches ia-suprema/*.")
+            if not re.fullmatch(r"[a-f0-9]{12}", arguments["task_id"]):
+                raise SafetyError("Identificador da tarefa inválido.")
+            if self.task_reader is None:
+                raise SafetyError("A publicação depende da tarefa concluída no Cérebro central.")
+            task = self.task_reader(arguments["task_id"])
+            if not task or task.get("state") != "completed" or task.get("diff_check") != "passed":
+                raise SafetyError("Só é possível publicar uma tarefa concluída e aprovada pela verificação independente.")
+            if task.get("branch") != arguments["branch"]:
+                raise SafetyError("A branch não corresponde à tarefa informada.")
+            try:
+                expected_worktree = Path(task["worktree"]).resolve(strict=True)
+                actual_worktree = worktree.resolve(strict=True)
+                actual_worktree.relative_to((Path(task["workspace"]).resolve() / ".suprema-worktrees").resolve())
+            except (KeyError, OSError, ValueError, TypeError) as exc:
+                raise SafetyError("O caminho não é o worktree isolado registrado para esta tarefa.") from exc
+            if actual_worktree != expected_worktree:
+                raise SafetyError("Use exatamente o worktree registrado para a tarefa revisada.")
         if name == "github_create_pr":
             if not re.fullmatch(r"ia-suprema/[A-Za-z0-9._/-]{1,100}", arguments["head"]) or ".." in arguments["head"]:
                 raise SafetyError("Só é permitido criar PR a partir de branches ia-suprema/*.")
@@ -313,7 +330,7 @@ class ToolExecutor:
         except (ValueError, RuntimeError) as exc:
             raise SafetyError(str(exc)) from exc
 
-    def _tool_github_push_branch(self, path: str, branch: str, repo: str) -> str:
+    def _tool_github_push_branch(self, path: str, branch: str, repo: str, task_id: str) -> str:
         from .research import github_push_branch
         try:
             root = self.resolve_path(path, must_exist=True)
