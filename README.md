@@ -64,3 +64,8 @@ bash scripts/run_web.sh
 Na primeira execução, guarde a senha inicial mostrada no terminal. Abra o endereço HTTPS .local exibido pelo servidor. Para iniciar com o KDE depois de validar o funcionamento, execute **bash scripts/install_web_service.sh**.
 
 O protótipo usa as CLIs e os logins oficiais; não armazena credenciais de fornecedores. Ele oferece sessões interativas pelo navegador, ainda não um chat ACP unificado ou delegação automática entre agentes. Limita por padrão duas sessões simultâneas e restringe o workspace à raiz do repositório. Consulte [docs/WEB_SERVER.md](docs/WEB_SERVER.md) para requisitos, segurança, acesso à rede local e próximos marcos.
+
+
+## Cérebro compartilhado e delegação
+
+A branch de desenvolvimento do servidor web também adiciona a página **Cérebro** (`/brain`): memória explícita SQLite, roteamento com Ollama local, delegação por ACP/Codex App Server, histórico, pedidos de permissão pontuais e revisão Git em worktrees antes de integrar. O acesso é feito pelo menu da central web. Leia [docs/BRAIN.md](docs/BRAIN.md) antes de usar: worktrees não são sandbox do sistema operacional, os CLIs conservam suas permissões, e a compatibilidade dos protocolos deve ser testada no equipamento real. A memória compartilhada deste módulo ainda é separada da memória desktop Luma; não há fine-tuning automático.
