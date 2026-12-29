@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#090d18">
-  <title>IA-Suprema · Central</title>
+  <title>IA-Suprema · Luma</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
@@ -49,7 +49,7 @@
       <nav class="side-nav">
         <p class="nav-label">ESPAÇO DE TRABALHO</p>
         <a class="nav-item selected" href="#overview"><span class="nav-icon">◈</span> Visão geral</a>
-        <a class="nav-item" href="#agents"><span class="nav-icon">⟡</span> Agentes <span id="agentNavCount" class="nav-count">0</span></a>
+        <a class="nav-item" href="#agents"><span class="nav-icon">⟡</span> Terminais auxiliares <span id="agentNavCount" class="nav-count">0</span></a>
         <a class="nav-item" href="#sessions"><span class="nav-icon">▤</span> Sessões</a>
         <div class="nav-separator"></div>
         <p class="nav-label">SISTEMA</p>
@@ -71,7 +71,7 @@
 
     <main class="main-content">
       <header class="topbar">
-        <div class="breadcrumbs"><span>SUPREMA</span><i>/</i><b>Central de agentes</b></div>
+        <div class="breadcrumbs"><span>SUPREMA</span><i>/</i><b>Ferramentas auxiliares da Luma</b></div>
         <div class="top-actions">
           <span class="secure-pill"><span class="status-dot"></span> LOCAL + HTTPS</span>
           <button id="refreshButton" class="icon-button" title="Atualizar estado">⟳</button>
@@ -90,7 +90,7 @@
 
       <section class="stats-grid">
         <article class="stat-card">
-          <div class="stat-top"><span>Agentes detectados</span><span class="stat-icon cyan">⟡</span></div>
+          <div class="stat-top"><span>CLIs auxiliares detectadas</span><span class="stat-icon cyan">⟡</span></div>
           <strong id="statInstalled">0<span>/9</span></strong>
           <small>CLIs disponíveis neste sistema</small>
         </article>
@@ -113,7 +113,7 @@
 
       <section id="agents" class="section-block">
         <div class="section-title-row">
-          <div><p class="eyebrow">SEU TIME DIGITAL</p><h2>Agentes disponíveis <span class="title-count" id="agentCount">09</span></h2><p class="section-subtitle">Inicie uma sessão no navegador. O primeiro login é feito no terminal oficial de cada ferramenta.</p></div>
+          <div><p class="eyebrow">FERRAMENTAS DA LUMA</p><h2>Terminais auxiliares <span class="title-count" id="agentCount">09</span></h2><p class="section-subtitle">Uso manual e avançado das CLIs. Para pedir pesquisas, respostas ou tarefas, converse primeiro com a Luma.</p></div>
           <div class="filter-wrap"><span>⌕</span><input id="agentSearch" type="search" placeholder="Buscar agente..."></div>
         </div>
         <div id="agentGrid" class="agent-grid">
@@ -141,13 +141,13 @@
         <div class="section-title-row compact">
           <div><p class="eyebrow">ATIVIDADE</p><h2>Sessões recentes</h2><p class="section-subtitle">Acompanhe e reabra as sessões iniciadas pelo servidor.</p></div>
         </div>
-        <div id="sessionsList" class="sessions-list"><div class="empty-state">Nenhuma sessão iniciada. Escolha um agente acima para começar.</div></div>
+        <div id="sessionsList" class="sessions-list"><div class="empty-state">Nenhum terminal auxiliar aberto. Abra a conversa principal da Luma para delegar uma tarefa.</div></div>
       </section>
 
       <section id="architecture" class="info-grid">
         <article class="info-card">
-          <div class="info-symbol">⌘</div><p class="eyebrow">COMO FUNCIONA</p><h3>Um painel. Vários agentes.</h3>
-          <p>O servidor inicia as CLIs oficiais em sessões de terminal no seu computador. Cada agente mantém sua própria conta, autenticação e limites de uso.</p>
+          <div class="info-symbol">⌘</div><p class="eyebrow">COMO FUNCIONA</p><h3>Luma coordena. Agentes auxiliam.</h3>
+          <p>A Luma é a inteligência principal e decide quando delegar. Esta área abre CLIs oficiais em terminais locais para login, diagnóstico ou uso manual avançado. Cada ferramenta mantém sua própria conta e limites de uso.</p>
         </article>
         <article id="security" class="info-card">
           <div class="info-symbol shield">◇</div><p class="eyebrow">CONTROLE E SEGURANÇA</p><h3>Seu computador, suas regras.</h3>
