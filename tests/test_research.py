@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from ia_suprema.research import (
-    _SearchParser, _validate_public_url, github_create_pr, github_read_file, github_push_branch,
+    _SearchParser, _ensure_no_publish_secrets, _validate_public_url, github_create_pr, github_read_file, github_push_branch,
 )
 
 
@@ -86,6 +86,31 @@ class ResearchSafetyTests(unittest.TestCase):
             self.assertTrue(any(args == ["push", "-u", "origin", branch] for _, args, _ in calls))
             run.assert_called_once()
             self.assertIn("diff", run.call_args.args[0])
+
+    def test_publish_secret_scanner_blocks_env_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".env.local").write_text("PRIVATE_VALUE=not-for-git\\n", encoding="utf-8")
+            with patch("ia_suprema.research._run_git", side_effect=["", ".env.local"]):
+                with self.assertRaisesRegex(ValueError, "potencialmente sensível"):
+                    _ensure_no_publish_secrets(root)
+
+    def test_publish_secret_scanner_blocks_embedded_github_tokens(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "settings.py").write_text(
+                'GITHUB_TOKEN = "ghp_' + "A" * 30 + '"\\n', encoding="utf-8"
+            )
+            with patch("ia_suprema.research._run_git", side_effect=["settings.py", ""]):
+                with self.assertRaisesRegex(ValueError, "credencial detectada"):
+                    _ensure_no_publish_secrets(root)
+
+    def test_publish_secret_scanner_allows_env_example_template(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".env.example").write_text("API_URL=https://example.invalid\\n", encoding="utf-8")
+            with patch("ia_suprema.research._run_git", side_effect=["", ".env.example"]):
+                _ensure_no_publish_secrets(root)
 
     def test_push_rejects_a_worktree_on_the_wrong_branch(self):
         with tempfile.TemporaryDirectory() as tmp:
