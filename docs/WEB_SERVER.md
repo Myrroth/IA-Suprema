@@ -17,7 +17,7 @@ O servidor web adiciona uma central de controle ao aplicativo local Luma sem sub
 
 ## Cérebro integrado e limites de escopo
 
-O painel mantém os terminais interativos e agora inclui a página **Cérebro** (`/brain`). Ela guarda fatos e resumos de tarefas em SQLite, roteia tarefas pelo Ollama local (com fallback previsível), delega por ACP para Goose/Copilot/Kiro/Antigravity e por Codex App Server, registra eventos e permissões pontuais e cria worktrees para revisão. O cérebro ainda não transmite uma única conversa em tempo real a todos os agentes nem sincroniza automaticamente a memória da Luma com sessões PTY independentes. Consulte [docs/BRAIN.md](BRAIN.md) para o fluxo e os limites.
+O painel mantém os terminais interativos e agora inclui a página **Cérebro** (`/brain`). Ela guarda fatos no mesmo `memory.sqlite3` usado pela Luma, importa uma única vez o antigo `brain.sqlite3` sem apagá-lo e inclui fatos comuns e resumos de tarefas no contexto das delegações. Para sessões PTY independentes, há um botão para copiar o contexto e colá-lo manualmente após o login. O histórico bruto de conversas da Luma não é compartilhado automaticamente. O cérebro ainda não transmite uma única conversa em tempo real a todos os agentes. Consulte [docs/BRAIN.md](BRAIN.md) para o fluxo e os limites.
 
 Claude Code exige uma assinatura ou outro acesso que inclua o produto. Devin, Codex, Copilot, Antigravity e Kiro têm cotas e condições próprias. Instalar uma CLI não concede um plano pago nem remove limites do fornecedor.
 
