@@ -93,8 +93,8 @@ class TaskPublicationMergeTests(unittest.TestCase):
             subprocess.run(["git", "-C", str(root), "init"], capture_output=True, check=True)
             subprocess.run(["git", "-C", str(root), "config", "user.name", "Test"], check=True)
             subprocess.run(["git", "-C", str(root), "config", "user.email", "test@example.invalid"], check=True)
-            (root / ".gitignore").write_text(".suprema-worktrees/\\n", encoding="utf-8")
-            (root / "README.md").write_text("base\\n", encoding="utf-8")
+            (root / ".gitignore").write_text(".suprema-worktrees/\n", encoding="utf-8")
+            (root / "README.md").write_text("base\n", encoding="utf-8")
             subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
             subprocess.run(["git", "-C", str(root), "commit", "-m", "base"], capture_output=True, check=True)
             base = subprocess.run(
@@ -110,7 +110,7 @@ class TaskPublicationMergeTests(unittest.TestCase):
                 "git", "-C", str(root), "worktree", "add", "-b",
                 branch, str(worktree), base,
             ], capture_output=True, check=True)
-            (worktree / "feature.txt").write_text("reviewed feature\\n", encoding="utf-8")
+            (worktree / "feature.txt").write_text("reviewed feature\n", encoding="utf-8")
             subprocess.run(["git", "-C", str(worktree), "add", "-A"], check=True)
             subprocess.run([
                 "git", "-C", str(worktree), "-c", "user.name=IA-Suprema",
@@ -129,7 +129,7 @@ class TaskPublicationMergeTests(unittest.TestCase):
 
             result = service.merge_task(task_id)
             self.assertEqual(result["state"], "merged")
-            self.assertEqual((root / "feature.txt").read_text(encoding="utf-8"), "reviewed feature\\n")
+            self.assertEqual((root / "feature.txt").read_text(encoding="utf-8"), "reviewed feature\n")
 
 
 class TaskVerificationTests(unittest.TestCase):
