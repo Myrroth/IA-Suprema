@@ -87,10 +87,20 @@ class BrainPermissionPayload(BaseModel):
     option_id: str = Field(min_length=1, max_length=160)
 
 
+class LumaChatPayload(BaseModel):
+    message: str = Field(min_length=1, max_length=3000)
+
+
+class LumaActionPayload(BaseModel):
+    approved: bool
+
+
 def create_app(manager: AgentManager | None = None) -> FastAPI:
     app = FastAPI(title="IA-Suprema Web", docs_url=None, redoc_url=None)
     app.state.manager = manager or AgentManager()
     app.state.brain = BrainService(app.state.manager)
+    from .luma import LumaWebService
+    app.state.luma = LumaWebService(app.state.manager, app.state.brain)
     app.state.sessions: dict[str, float] = {}
     app.state.login_failures: dict[str, tuple[int, float]] = {}
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -178,6 +188,38 @@ def create_app(manager: AgentManager | None = None) -> FastAPI:
     @app.get("/api/sessions", dependencies=[Depends(require_login)])
     async def sessions():
         return {"sessions": app.state.manager.public_sessions()}
+
+    @app.get("/luma", dependencies=[Depends(require_login)])
+    async def luma_page():
+        return FileResponse(STATIC_DIR / "luma.html")
+
+    @app.get("/api/luma/status", dependencies=[Depends(require_login)])
+    async def luma_status():
+        return await asyncio.to_thread(app.state.luma.status)
+
+    @app.get("/api/luma/history", dependencies=[Depends(require_login)])
+    async def luma_history():
+        return {"messages": await asyncio.to_thread(app.state.luma.history, 30)}
+
+    @app.post("/api/luma/chat", dependencies=[Depends(require_login)])
+    async def luma_chat(payload: LumaChatPayload):
+        app.state.luma.bind_event_loop(asyncio.get_running_loop())
+        try:
+            return await asyncio.to_thread(app.state.luma.respond, payload.message)
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=str(exc)[:1200]) from exc
+
+    @app.post("/api/luma/action", dependencies=[Depends(require_login)])
+    async def luma_action(payload: LumaActionPayload):
+        app.state.luma.bind_event_loop(asyncio.get_running_loop())
+        try:
+            if payload.approved:
+                return await asyncio.to_thread(app.state.luma.approve_pending)
+            return await asyncio.to_thread(app.state.luma.reject_pending)
+        except SafetyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=str(exc)[:1200]) from exc
 
     @app.get("/brain", dependencies=[Depends(require_login)])
     async def brain_page():
