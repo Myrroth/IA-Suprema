@@ -13,6 +13,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from ..config import APP_DATA_DIR, DEFAULT_DB
+
 ACP = {
     "goose": ("goose", "acp"),
     "copilot": ("copilot", "--acp", "--stdio"),
@@ -43,6 +45,9 @@ class SharedMemoryStore:
                 CREATE TABLE IF NOT EXISTS facts(
                     key TEXT PRIMARY KEY, value TEXT NOT NULL,
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS brain_migrations(
+                    source TEXT PRIMARY KEY, migrated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
                 CREATE TABLE IF NOT EXISTS tasks(
                     id TEXT PRIMARY KEY, state TEXT NOT NULL, agent_id TEXT NOT NULL,
@@ -87,12 +92,81 @@ class SharedMemoryStore:
     def remember(self, key: str, value: str) -> None:
         key = " ".join(key.strip().split()).casefold()
         value = value.strip()
-        if not key or len(key) > 80 or not value or len(value) > 2000:
-            raise ValueError("Use uma chave de até 80 caracteres e um valor de 1 a 2.000 caracteres.")
+        if not key or len(key) > 80 or not value or len(value) > 600:
+            raise ValueError("Use uma chave de até 80 caracteres e um valor de 1 a 600 caracteres.")
         with self._connect() as db:
             db.execute("""INSERT INTO facts(key,value) VALUES(?,?)
                 ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP""",
                 (key, value))
+
+    def migrate_legacy(self, source: Path) -> bool:
+        """Importa uma única vez o banco antigo do cérebro, mantendo-o intacto."""
+        source = Path(source).expanduser()
+        if not source.is_file() or source.resolve() == self.database.resolve():
+            return False
+        source_key = str(source.resolve())
+        connection = sqlite3.connect(self.database, timeout=10)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout=10000")
+        try:
+            connection.execute("ATTACH DATABASE ? AS legacy", (str(source),))
+            connection.execute("BEGIN IMMEDIATE")
+            migrated = connection.execute(
+                "SELECT 1 FROM brain_migrations WHERE source=?", (source_key,)
+            ).fetchone()
+            if migrated:
+                connection.rollback()
+                return False
+            tables = {row[0] for row in connection.execute(
+                "SELECT name FROM legacy.sqlite_master WHERE type='table'"
+            )}
+            if "facts" in tables:
+                rows = connection.execute(
+                    "SELECT key,value,updated_at FROM legacy.facts"
+                ).fetchall()
+                for row in rows:
+                    connection.execute("""
+                        INSERT INTO facts(key,value,updated_at) VALUES(?,?,?)
+                        ON CONFLICT(key) DO UPDATE SET
+                            value=excluded.value,updated_at=excluded.updated_at
+                        WHERE excluded.updated_at > facts.updated_at
+                    """, (row["key"], row["value"], row["updated_at"]))
+            if "tasks" in tables:
+                connection.execute("INSERT OR IGNORE INTO tasks SELECT * FROM legacy.tasks")
+            if "task_events" in tables:
+                connection.execute("""
+                    INSERT INTO task_events(task_id,kind,payload,created_at)
+                    SELECT old.task_id,old.kind,old.payload,old.created_at
+                    FROM legacy.task_events AS old
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM task_events AS current
+                        WHERE current.task_id=old.task_id
+                          AND current.kind=old.kind
+                          AND current.payload=old.payload
+                          AND current.created_at=old.created_at
+                    )
+                """)
+            if "permissions" in tables:
+                connection.execute("""
+                    INSERT OR IGNORE INTO permissions
+                    (id,task_id,provider,method,payload,state,created_at)
+                    SELECT id,task_id,provider,method,payload,state,created_at
+                    FROM legacy.permissions
+                """)
+            connection.execute(
+                "INSERT INTO brain_migrations(source) VALUES(?)", (source_key,)
+            )
+            connection.commit()
+            return True
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            try:
+                connection.execute("DETACH DATABASE legacy")
+            except sqlite3.Error:
+                pass
+            connection.close()
 
     def forget(self, key: str) -> bool:
         with self._connect() as db:
@@ -334,8 +408,11 @@ class BrainService:
 
     def __init__(self, manager, database: Path | None = None, max_parallel: int = 1):
         self.manager = manager
-        path = database or (Path.home()/".local/share/ia-suprema/brain.sqlite3")
+        use_shared_default = database is None
+        path = Path(database) if database is not None else DEFAULT_DB
         self.store = SharedMemoryStore(path)
+        if use_shared_default:
+            self.store.migrate_legacy(APP_DATA_DIR / "brain.sqlite3")
         self.semaphore = asyncio.Semaphore(max(1,min(2,max_parallel)))
         self.running: dict[str,asyncio.Task] = {}
         self.pending: dict[str,tuple[str,asyncio.Future,dict]] = {}
