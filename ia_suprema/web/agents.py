@@ -52,7 +52,7 @@ AGENTS: tuple[AgentSpec, ...] = (
         "npm install -g @github/copilot",
         "https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli",
         "Use /login no terminal para autenticar."),
-    AgentSpec("kiro", "Amazon Kiro", "kiro-cli", ("chat",), "Coding",
+    AgentSpec("kiro", "Amazon Kiro", "kiro-cli", (), "Coding",
         "Agente de programação da AWS com modo interativo e suporte ACP.",
         "Consulte https://kiro.dev/docs/cli/",
         "https://kiro.dev/docs/cli/reference/cli-commands/",
