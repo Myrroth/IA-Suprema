@@ -73,12 +73,6 @@ class StartPayload(BaseModel):
     model: str | None = Field(default=None, max_length=160)
 
 
-class BrainTaskPayload(BaseModel):
-    prompt: str = Field(min_length=1, max_length=12000)
-    agent_id: str = Field(default="auto", max_length=32)
-    workspace: str | None = Field(default=None, max_length=2048)
-
-
 class BrainMemoryPayload(BaseModel):
     key: str = Field(min_length=1, max_length=80)
     value: str = Field(min_length=1, max_length=600)
@@ -252,13 +246,6 @@ def create_app(manager: AgentManager | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Memória não encontrada.")
         return {"ok": True}
 
-    @app.post("/api/brain/route", dependencies=[Depends(require_login)])
-    async def brain_route(payload: BrainTaskPayload):
-        try:
-            return await asyncio.to_thread(app.state.brain.route_preview, payload.prompt)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
     @app.get("/api/brain/tasks", dependencies=[Depends(require_login)])
     async def brain_tasks():
         items = []
@@ -269,15 +256,6 @@ def create_app(manager: AgentManager | None = None) -> FastAPI:
                 task["result"] = task["result"][:5000]
                 items.append(task)
         return {"tasks": items}
-
-    @app.post("/api/brain/tasks", dependencies=[Depends(require_login)])
-    async def brain_submit(payload: BrainTaskPayload):
-        try:
-            return await app.state.brain.submit(payload.prompt, payload.agent_id, payload.workspace)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except (RuntimeError, OSError) as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.get("/api/brain/tasks/{task_id}", dependencies=[Depends(require_login)])
     async def brain_task(task_id: str):
