@@ -234,6 +234,50 @@ def github_read_file(repo: str, path: str, ref: str = "") -> str:
     return f"ARQUIVO REMOTO: {repo}/{path} ({item.get('html_url','')})\n{content[:14000]}"
 
 
+_SENSITIVE_PATH = re.compile(
+    r"(^|/)(?:\\.env(?:\\.(?!example$|sample$|template$)[^/]+)?|"
+    r".*\\.(?:pem|key|p12|pfx|jks|keystore)|id_rsa|id_ed25519|"
+    r"credentials?(?:\\.json)?|secrets?\\.(?:json|ya?ml))$",
+    re.IGNORECASE,
+)
+_SECRET_CONTENT_PATTERNS = (
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+    re.compile(r"\\b(?:ghp_|github_pat_|gho_|ghu_|ghs_)[A-Za-z0-9_]{20,}\\b"),
+    re.compile(
+        r"""(?im)\\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|secret)\\b\\s*[:=]\\s*['"]?[A-Za-z0-9_./+=-]{12,}"""
+    ),
+)
+
+
+def _ensure_no_publish_secrets(worktree: Path) -> None:
+    """Refuse to publish common credential files or obvious embedded secrets."""
+    tracked = _run_git(worktree, ["diff", "HEAD", "--name-only"])
+    untracked = _run_git(worktree, ["ls-files", "--others", "--exclude-standard"])
+    candidates = sorted(set(item for item in (tracked + "\\n" + untracked).splitlines() if item))
+    for relative in candidates:
+        normalized = relative.replace("\\\\", "/")
+        if _SENSITIVE_PATH.search(normalized):
+            raise ValueError(f"Publicação bloqueada: arquivo potencialmente sensível ({relative}).")
+        candidate = (worktree / relative).resolve(strict=False)
+        try:
+            candidate.relative_to(worktree.resolve())
+        except ValueError as exc:
+            raise ValueError(f"Publicação bloqueada: arquivo fora do worktree ({relative}).") from exc
+        if candidate.is_symlink():
+            raise ValueError(f"Publicação bloqueada: link simbólico em alteração ({relative}).")
+        if not candidate.is_file():
+            continue
+        if candidate.stat().st_size > 2 * 1024 * 1024:
+            raise ValueError(f"Publicação bloqueada: arquivo grande demais para inspeção segura ({relative}).")
+        try:
+            content = candidate.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        for pattern in _SECRET_CONTENT_PATTERNS:
+            if pattern.search(content):
+                raise ValueError(f"Publicação bloqueada: possível credencial detectada em {relative}.")
+
+
 def github_push_branch(path: str, branch: str, repo: str) -> str:
     repo = _repo_name(repo)
     if not re.fullmatch(r"ia-suprema/[A-Za-z0-9._/-]{1,100}", branch or "") or ".." in branch:
@@ -251,6 +295,7 @@ def github_push_branch(path: str, branch: str, repo: str) -> str:
     remote = _run_git(top_path, ["remote", "get-url", "origin"])
     if repo.casefold() not in remote.casefold().replace(".git", ""):
         raise ValueError("O remote origin não corresponde ao repositório informado.")
+    _ensure_no_publish_secrets(top_path)
 
     # Agent CLIs leave their changes uncommitted. Stage and commit only inside
     # the verified task worktree so pushing the branch actually publishes the
