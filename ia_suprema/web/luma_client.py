@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+import json
+import ssl
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+
+TOKEN_FILE = Path.home() / ".config" / "ia-suprema" / "luma-internal-token"
+BASE_URL = "https://localhost:8443"
+
+
+class LumaTaskClient:
+    """Local authenticated bridge from desktop Luma to the web BrainService."""
+
+    @property
+    def available(self) -> bool:
+        return TOKEN_FILE.is_file()
+
+    def _request(self, path: str, *, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        try:
+            token = TOKEN_FILE.read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            raise RuntimeError("A ponte local com o Cérebro não está configurada. Inicie o servidor web da Luma.") from exc
+        if not token or len(token) > 256:
+            raise RuntimeError("O token interno local da Luma está inválido.")
+        url = BASE_URL + path
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+        request = urllib.request.Request(
+            url,
+            data=data,
+            headers={
+                "X-Luma-Internal-Token": token,
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
+            method="POST" if data is not None else "GET",
+        )
+        try:
+            context = ssl.create_default_context()
+            with urllib.request.urlopen(request, timeout=120, context=context) as response:
+                result = json.loads(response.read(1_000_000).decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            try:
+                detail = json.loads(exc.read().decode("utf-8")).get("detail", "")
+            except (OSError, ValueError, AttributeError):
+                detail = ""
+            if exc.code in {401, 403}:
+                raise RuntimeError("A autenticação local da Luma foi recusada. Reinicie o serviço web para renovar a ponte.") from exc
+            raise RuntimeError(str(detail or f"Servidor da Luma respondeu HTTP {exc.code}")[:800]) from exc
+        except (OSError, ValueError, urllib.error.URLError) as exc:
+            raise RuntimeError(
+                "Não foi possível alcançar o Cérebro central. Confirme que ia-suprema-web está ativo "
+                "e que o certificado local está confiável."
+            ) from exc
+        if not isinstance(result, dict):
+            raise RuntimeError("Resposta inválida do Cérebro central.")
+        return result
+
+    def submit(self, prompt: str, agent_id: str = "auto") -> dict[str, Any]:
+        return self._request(
+            "/api/internal/luma/tasks",
+            payload={"prompt": prompt, "agent_id": agent_id},
+        )
+
+    def get_task(self, task_id: str) -> dict[str, Any] | None:
+        if not task_id or len(task_id) != 12:
+            raise ValueError("Identificador de tarefa inválido.")
+        result = self._request("/api/internal/luma/tasks/" + urllib.parse.quote(task_id, safe=""))
+        task = result.get("task")
+        return task if isinstance(task, dict) else None
