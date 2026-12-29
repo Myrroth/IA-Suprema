@@ -654,13 +654,19 @@ class BrainService:
         worktree=Path(task["worktree"]).resolve()
         allowed=(root/".suprema-worktrees").resolve()
         worktree.relative_to(allowed)
-        _git(worktree,"add","-A")
-        staged=subprocess.run(["git","-C",str(worktree),"diff","--cached","--quiet"],capture_output=True)
-        if staged.returncode==0:
-            raise ValueError("A tarefa não produziu alterações.")
-        subprocess.run(["git","-C",str(worktree),"-c","user.name=IA-Suprema","-c",
-            "user.email=ia-suprema@localhost","commit","-m","IA-Suprema task "+tid],
-            capture_output=True,text=True,timeout=60,check=True)
+        ahead = int(_git(root, "rev-list", "--count", task["base_sha"] + ".." + task["branch"]))
+        if ahead == 0:
+            _git(worktree,"add","-A")
+            staged=subprocess.run(["git","-C",str(worktree),"diff","--cached","--quiet"],capture_output=True)
+            if staged.returncode==0:
+                raise ValueError("A tarefa não produziu alterações.")
+            if staged.returncode != 1:
+                raise RuntimeError("Não foi possível verificar as alterações preparadas.")
+            subprocess.run(["git","-C",str(worktree),"-c","user.name=IA-Suprema","-c",
+                "user.email=ia-suprema@localhost","commit","-m","IA-Suprema task "+tid],
+                capture_output=True,text=True,timeout=60,check=True)
+        elif _git(worktree, "status", "--porcelain"):
+            raise ValueError("O worktree mudou depois do commit revisado; execute novamente a verificação antes de integrar.")
         try:
             _git(root,"merge","--no-ff","--no-edit",task["branch"],timeout=60)
         except Exception:
