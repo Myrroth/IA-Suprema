@@ -132,7 +132,7 @@ class ToolExecutor:
             return "; ".join(details)
         remote = result.stdout.strip() if result.returncode == 0 else ""
         match = re.search(
-            r"github\\.com[:/]([^/]+)/([^/]+?)(?:\\.git)?$",
+            r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?$",
             remote, re.IGNORECASE,
         )
         if match:
