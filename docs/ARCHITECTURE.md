@@ -2,8 +2,9 @@
 
 ## Orbe e execução em segundo plano
 
-O atalho do KDE inicia um serviço systemd do usuário, limitado por cgroup, sem criar
-uma segunda instância se ele já estiver ativo. O serviço não é habilitado no login.
+O serviço systemd do usuário é habilitado no login e inicia após a sessão gráfica ficar
+disponível, limitado por cgroup, sem criar uma segunda instância se já estiver ativo.
+O atalho do KDE também pode iniciar o serviço sob demanda ou revelar o painel.
 Enquanto estiver residente, Tk mantém o loop de eventos oculto e o Vosk aguarda a
 palavra de ativação; não existe janela visível em repouso.
 
