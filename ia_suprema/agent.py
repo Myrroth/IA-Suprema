@@ -62,7 +62,7 @@ RESPONSE_SCHEMA = {
     "properties": {
         "kind": {"type": "string", "enum": ["message", "action"]},
         "text": {"type": "string"},
-        "tool": {"type": "string"},
+        "tool": {"type": "string", "enum": [""] + [item["name"] for item in TOOL_CATALOG]},
         "arguments": {"type": "object"},
         "reason": {"type": "string"},
     },
@@ -137,6 +137,22 @@ class SupremaAgent:
         self._action_count = 0
         self._pending_action: dict[str, Any] | None = None
 
+    def _response_format(self) -> dict[str, Any]:
+        allowed = [
+            item["name"] for item in TOOL_CATALOG
+            if (item["name"] != "inspect_desktop" or self.tools.settings.desktop_access_enabled)
+            and (item["name"] not in {"delegate_code_task", "get_delegated_task"}
+                 or self.tools.task_submitter is not None)
+        ]
+        schema = {
+            **RESPONSE_SCHEMA,
+            "properties": {
+                **RESPONSE_SCHEMA["properties"],
+                "tool": {"type": "string", "enum": ["", *allowed]},
+            },
+        }
+        return {"type": "json_schema", "schema": schema}
+
     def _system_message(self) -> str:
         roots = [str(root) for root in self.tools._roots()] or ["(nenhuma pasta disponível)"]
         available_tools = [
@@ -177,7 +193,7 @@ class SupremaAgent:
                     }
                     break
         payload = parse_assistant_payload(
-            self.runtime.chat(messages, response_format=RESPONSE_FORMAT)
+            self.runtime.chat(messages, response_format=self._response_format())
         )
         if payload["kind"] == "action":
             try:
