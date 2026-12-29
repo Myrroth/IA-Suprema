@@ -24,7 +24,9 @@ button{border:1px solid #3e6877;background:#163243;color:#dffbff;border-radius:8
 <aside class="stack">
 <section class="panel"><h2>Memória compartilhada</h2><p>Fatos que você salvar aqui serão incluídos no contexto das tarefas delegadas.</p>
 <form id="memoryForm"><div class="field"><label for="memKey">Chave</label><input id="memKey" maxlength="80" placeholder="projeto atual" required></div>
-<div class="field"><label for="memValue">Informação</label><textarea id="memValue" maxlength="2000" placeholder="O que a IA deve manter em contexto..." required></textarea></div><button type="submit">Salvar memória</button></form>
+<div class="field"><label for="memValue">Informação</label><textarea id="memValue" maxlength="600" placeholder="O que a IA deve manter em contexto..." required></textarea></div><button type="submit">Salvar memória</button></form>
+<div class="actions"><button type="button" id="copyContext">Copiar contexto para terminal</button></div>
+<p>Em sessões PTY independentes, copie este contexto e cole somente quando o agente já estiver autenticado e pronto para receber mensagens.</p>
 <div id="memories" class="muted">Carregando memórias…</div></section>
 <section class="panel"><h2>Agentes com protocolo</h2><p>Somente CLIs com ACP ou Codex App Server são roteáveis nesta versão.</p><div id="agents">Verificando…</div></section>
 <section class="panel warning"><strong>Atenção: worktree não é sandbox.</strong><p>O Git worktree isola arquivos e branch, não as permissões do sistema operacional. Cada CLI mantém seus próprios acessos. Deixe os modos de aprovação/sandbox do agente habilitados. Aprovações desta central valem uma vez e expiram após 10 minutos.</p></section>
@@ -55,6 +57,7 @@ async function loadTasks(){const data=await api("/api/brain/tasks");const box=$(
 $("memoryForm").addEventListener("submit",async e=>{e.preventDefault();try{await api("/api/brain/memory",{method:"POST",body:JSON.stringify({key:$("memKey").value,value:$("memValue").value})});$("memKey").value="";$("memValue").value="";say("Memória salva.");await loadMemory()}catch(err){say(err.message)}});
 $("preview").addEventListener("click",async()=>{try{const data=await api("/api/brain/route",{method:"POST",body:JSON.stringify({prompt:$("prompt").value,agent_id:"auto"})});$("route").textContent="Agente sugerido: "+data.agent_id+" — "+data.reason}catch(e){say(e.message)}});
 $("taskForm").addEventListener("submit",async e=>{e.preventDefault();try{const data=await api("/api/brain/tasks",{method:"POST",body:JSON.stringify({prompt:$("prompt").value,agent_id:$("agent").value})});$("prompt").value="";say("Tarefa registrada: "+data.task.id);await loadTasks()}catch(err){say(err.message)}});
+$("copyContext").addEventListener("click",async()=>{try{const data=await api("/api/brain/context");await navigator.clipboard.writeText(data.context);say("Contexto compartilhado copiado. Cole na sessão PTY depois que o agente estiver pronto.")}catch(e){say("Não foi possível copiar automaticamente. Confira a permissão de área de transferência do navegador.")}});
 $("refresh").addEventListener("click",()=>loadTasks().catch(e=>say(e.message)));
 async function refreshAll(){try{await Promise.all([loadMemory(),loadAgents(),loadTasks()])}catch(e){say(e.message)}}
 refreshAll();setInterval(()=>loadTasks().catch(()=>{}),2500);
