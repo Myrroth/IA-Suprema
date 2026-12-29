@@ -43,7 +43,7 @@ class LumaApp:
         root.option_add("*Listbox.selectBackground", ACCENT)
 
         self.settings = Settings.load()
-        self.runtime = LocalModelRuntime(self.settings)
+        self.runtime = LocalModelRuntime(self.settings, attach_existing=True)
         self.memory = ConversationMemory(DEFAULT_DB)
         self.tools = ToolExecutor(self.settings, self.memory)
         self.agent: SupremaAgent | None = None
