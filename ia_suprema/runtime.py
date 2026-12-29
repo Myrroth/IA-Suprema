@@ -1,4 +1,5 @@
 from __future__ import annotations
+import fcntl
 import json
 import shutil
 import subprocess
@@ -22,48 +23,52 @@ class LocalModelRuntime:
     def start(self, startup_timeout: int = 180) -> None:
         if self.process and self.process.poll() is None and self.ready():
             return
-        # Desktop Luma and the HTTPS service must share one local llama-server.
-        # Attach before checking local model files or binaries: the other
-        # interface may already have loaded the model and owns that process.
-        if self.attach_existing and self.ready():
-            self._attached_to_external = True
-            return
-        self._attached_to_external = False
-        model = Path(self.settings.model_path).expanduser()
-        if not model.is_file():
-            raise RuntimeError(f"Modelo não encontrado: {model}. Execute scripts/download_model.py.")
-        binary = shutil.which(self.settings.server_binary)
-        if not binary:
-            raise RuntimeError("llama-server não encontrado. Execute bash scripts/install_arch.sh.")
         APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
-        log_path = APP_DATA_DIR / "llama-server.log"
-        self.log_handle = log_path.open("ab")
-        args = [
-            binary, "--model", str(model), "--host", "127.0.0.1",
-            "--port", str(self.settings.port), "--ctx-size", str(self.settings.context_size),
-            "--threads", str(self.settings.threads),
-            "--threads-batch", str(min(4, self.settings.threads)),
-            "--parallel", "1", "--n-gpu-layers", "0",
-            "--batch-size", "256", "--ubatch-size", "64",
-            "--cache-type-k", "q8_0", "--cache-type-v", "q8_0",
-        ]
-        # The visual projector is optional. When installed, llama.cpp enables
-        # image input while keeping the encoder on CPU on this CPU-first setup.
-        if VISION_PROJECTOR.is_file():
-            args.extend(["--mmproj", str(VISION_PROJECTOR), "--no-mmproj-offload"])
-        self.process = subprocess.Popen(
-            args, stdin=subprocess.DEVNULL, stdout=self.log_handle,
-            stderr=subprocess.STDOUT, close_fds=True,
-        )
-        deadline = time.monotonic() + startup_timeout
-        while time.monotonic() < deadline:
-            if self.process.poll() is not None:
-                raise RuntimeError(f"llama-server encerrou. Consulte {log_path}.")
-            if self.ready():
+        lock_path = APP_DATA_DIR / "llama-server.start.lock"
+        # Serialize startup across the desktop and web processes. A second
+        # caller waits for the first model to become healthy, then attaches.
+        with lock_path.open("a+b") as startup_lock:
+            fcntl.flock(startup_lock.fileno(), fcntl.LOCK_EX)
+            if self.process and self.process.poll() is None and self.ready():
                 return
-            time.sleep(1)
-        self.stop()
-        raise RuntimeError(f"Tempo limite ao carregar o modelo. Consulte {log_path}.")
+            if self.attach_existing and self.ready():
+                self._attached_to_external = True
+                return
+            self._attached_to_external = False
+            model = Path(self.settings.model_path).expanduser()
+            if not model.is_file():
+                raise RuntimeError(f"Modelo não encontrado: {model}. Execute scripts/download_model.py.")
+            binary = shutil.which(self.settings.server_binary)
+            if not binary:
+                raise RuntimeError("llama-server não encontrado. Execute bash scripts/install_arch.sh.")
+            log_path = APP_DATA_DIR / "llama-server.log"
+            self.log_handle = log_path.open("ab")
+            args = [
+                binary, "--model", str(model), "--host", "127.0.0.1",
+                "--port", str(self.settings.port), "--ctx-size", str(self.settings.context_size),
+                "--threads", str(self.settings.threads),
+                "--threads-batch", str(min(4, self.settings.threads)),
+                "--parallel", "1", "--n-gpu-layers", "0",
+                "--batch-size", "256", "--ubatch-size", "64",
+                "--cache-type-k", "q8_0", "--cache-type-v", "q8_0",
+            ]
+            # The visual projector is optional. When installed, llama.cpp enables
+            # image input while keeping the encoder on CPU on this CPU-first setup.
+            if VISION_PROJECTOR.is_file():
+                args.extend(["--mmproj", str(VISION_PROJECTOR), "--no-mmproj-offload"])
+            self.process = subprocess.Popen(
+                args, stdin=subprocess.DEVNULL, stdout=self.log_handle,
+                stderr=subprocess.STDOUT, close_fds=True,
+            )
+            deadline = time.monotonic() + startup_timeout
+            while time.monotonic() < deadline:
+                if self.process.poll() is not None:
+                    raise RuntimeError(f"llama-server encerrou. Consulte {log_path}.")
+                if self.ready():
+                    return
+                time.sleep(1)
+            self.stop()
+            raise RuntimeError(f"Tempo limite ao carregar o modelo. Consulte {log_path}.")
 
     def ready(self) -> bool:
         try:
