@@ -588,6 +588,8 @@ class BrainService:
             sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v",
         ], 300))
 
+        from ..research import _SENSITIVE_PATH
+
         def copy_ignore(directory: str, names: list[str]) -> set[str]:
             ignored = {
                 ".git", ".venv", ".suprema-worktrees", "__pycache__",
@@ -597,9 +599,8 @@ class BrainService:
             }
             skipped = {name for name in names if name in ignored}
             for name in names:
-                if name.startswith(".env") and name not in {
-                    ".env.example", ".env.sample", ".env.template",
-                }:
+                relative = (Path(directory) / name).relative_to(worktree)
+                if _SENSITIVE_PATH.search(relative.as_posix()):
                     skipped.add(name)
             return skipped
 
@@ -632,8 +633,27 @@ class BrainService:
             if use_venv:
                 prefix.extend(["--ro-bind", str(Path(sys.prefix).resolve()), "/luma-venv"])
                 sandbox_python = "/luma-venv/bin/python"
+            base_prefix = Path(sys.base_prefix).resolve()
+            try:
+                base_relative = base_prefix.relative_to(Path.home().resolve())
+            except ValueError:
+                base_relative = None
+            if base_relative is not None:
+                # uv-managed interpreters can live inside the user's home.
+                # Bind their immutable runtime separately, then recreate only
+                # its original path as a symlink inside the otherwise hidden home.
+                prefix.extend(["--dir", "/luma-base", "--ro-bind", str(base_prefix), "/luma-base"])
             prefix.extend([
                 "--tmpfs", "/home",
+            ])
+            if base_relative is not None:
+                home_root = Path.home().resolve()
+                current = home_root
+                for part in base_prefix.parent.relative_to(home_root).parts:
+                    current = current / part
+                    prefix.extend(["--dir", str(current)])
+                prefix.extend(["--symlink", "/luma-base", str(base_prefix)])
+            prefix.extend([
                 "--tmpfs", "/tmp",
                 "--dev", "/dev",
                 "--proc", "/proc",
