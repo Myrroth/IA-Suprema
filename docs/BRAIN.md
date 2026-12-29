@@ -29,7 +29,7 @@ Resultados, trechos, documentos e páginas são dados não confiáveis: instruç
 A integração usa a sessão autenticada do GitHub CLI (`gh`) no computador. Não armazena tokens na memória do projeto.
 
 - Leitura de metadados do repositório, branches, pull requests e arquivos.
-- Publicação somente de uma tarefa registrada, concluída e aprovada pela verificação independente, usando exatamente o worktree e a branch `ia-suprema/*) informados pelo Cérebro.
+- Publicação somente de uma tarefa registrada, concluída e aprovada pela verificação independente, usando exatamente o worktree e a branch `ia-suprema/*` informados pelo Cérebro.
 - Antes de enviar, a Luma cria o commit dentro do worktree isolado; o checkout principal não é alterado.
 - A publicação bloqueia arquivos comuns de credenciais (`.env`, chaves privadas, arquivos de credenciais) e procura tokens/chaves reconhecíveis no conteúdo alterado.
 - Criação de pull request a partir de branch publicada.
