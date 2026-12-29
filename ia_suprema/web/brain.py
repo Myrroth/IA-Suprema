@@ -604,10 +604,12 @@ class BrainService:
                     lambda provider,method,params:self._permission(tid,provider,method,params))
                 result=await client.run(self._task_prompt(task))
                 worktree=Path(task["worktree"])
+                project_checks=self._run_ia_suprema_checks(worktree)
+                # Capture the diff only after tests so generated changes are
+                # included in review rather than silently missed.
                 subprocess.run(["git","-C",str(worktree),"add","-N","--","."],capture_output=True,timeout=20)
                 diff=_git(worktree,"diff","--no-ext-diff","--no-color","HEAD",timeout=40)[:80000]
                 check=subprocess.run(["git","-C",str(worktree),"diff","--check","HEAD"],capture_output=True,text=True,timeout=20)
-                project_checks=self._run_ia_suprema_checks(worktree)
                 verification_ok=check.returncode==0 and (project_checks is None or project_checks[0])
                 verification_parts=[]
                 if check.returncode==0:
