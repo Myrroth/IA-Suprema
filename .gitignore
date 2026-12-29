@@ -235,3 +235,6 @@ evals/results/
 *.key
 *.crt
 .suprema-local/
+
+# Worktrees temporários para tarefas delegadas do cérebro IA-Suprema
+.suprema-worktrees/
