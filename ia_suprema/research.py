@@ -220,6 +220,119 @@ def github_list_branches(repo: str, limit: str = "20") -> str:
     return "\n".join(f"{item['name']} · {item['commit']['sha'][:12]}" for item in items) or "Nenhuma branch retornada."
 
 
+def github_list_commits(repo: str, branch: str = "", limit: str = "5") -> str:
+    """List recent commits on a remote GitHub branch using the authenticated CLI."""
+    repo = _repo_name(repo)
+    count = max(1, min(20, int(limit)))
+    selected_branch = branch.strip()
+    if not selected_branch:
+        raw_repo = _run_gh(["repo", "view", repo, "--json", "defaultBranchRef"])
+        repo_data = json.loads(raw_repo)
+        selected_branch = (repo_data.get("defaultBranchRef") or {}).get("name", "")
+    if not selected_branch or len(selected_branch) > 200:
+        raise ValueError("Informe uma branch GitHub válida.")
+    query = urllib.parse.urlencode({"sha": selected_branch, "per_page": count})
+    raw = _run_gh(["api", f"repos/{repo}/commits?{query}"])
+    items = json.loads(raw)
+    if not items:
+        return f"Nenhum commit encontrado em {repo}:{selected_branch}."
+    lines = [f"Commits recentes de {repo} · branch {selected_branch}:"]
+    for item in items:
+        commit = item.get("commit") or {}
+        author = commit.get("author") or {}
+        message = (commit.get("message") or "(sem mensagem)").splitlines()[0]
+        sha = str(item.get("sha", ""))[:7]
+        date = author.get("date") or (commit.get("committer") or {}).get("date") or "data indisponível"
+        url = item.get("html_url") or ""
+        lines.append(f"- [{sha}]({url}) · {date} · {message}")
+    return "\n".join(lines)
+
+
+def github_pull_request(repo: str, pr_number: str) -> str:
+    """Read one pull request and distinguish open, closed, and merged states."""
+    repo = _repo_name(repo)
+    number = str(pr_number).strip()
+    if not re.fullmatch(r"[1-9][0-9]{0,8}", number):
+        raise ValueError("Número de pull request inválido.")
+    raw = _run_gh([
+        "pr", "view", number, "--repo", repo, "--json",
+        "number,title,state,url,headRefName,baseRefName,mergedAt,isDraft,updatedAt",
+    ])
+    item = json.loads(raw)
+    merged_at = item.get("mergedAt")
+    state = "MERGED" if merged_at else str(item.get("state", "UNKNOWN")).upper()
+    return (
+        f"PR #{item.get('number', number)} · {item.get('title', '(sem título)')} · {state}\n"
+        f"Origem: {item.get('headRefName', '(indefinida)')} → destino: {item.get('baseRefName', '(indefinida)')}\n"
+        f"Atualizado: {item.get('updatedAt') or '(data indisponível)'}\n"
+        f"URL: {item.get('url') or ''}"
+    )
+
+
+def github_inspect_repository(
+    repo: str, branch: str = "", pr_number: str = "", limit: str = "5"
+) -> str:
+    """Build a verified read-only report with repository, branches, optional PR and commits."""
+    repo = _repo_name(repo)
+    count = max(1, min(20, int(limit)))
+    raw_repo = _run_gh([
+        "repo", "view", repo, "--json",
+        "nameWithOwner,description,url,isPrivate,defaultBranchRef",
+    ])
+    data = json.loads(raw_repo)
+    default_branch = (data.get("defaultBranchRef") or {}).get("name", "")
+    if not default_branch:
+        raise RuntimeError("O GitHub não retornou a branch padrão do repositório.")
+    selected_branch = branch.strip() or default_branch
+
+    raw_branches = _run_gh(["api", f"repos/{repo}/branches?per_page=50"])
+    branches = json.loads(raw_branches)
+    if not isinstance(branches, list):
+        raise RuntimeError("O GitHub retornou uma lista de branches inválida.")
+    branch_lines = []
+    for item in branches:
+        name = str(item.get("name", ""))
+        sha = str((item.get("commit") or {}).get("sha", ""))[:7]
+        if name:
+            branch_url = f"https://github.com/{repo}/tree/{urllib.parse.quote(name, safe='/')}"
+            branch_lines.append(f"- [{name}]({branch_url}) · {sha}")
+
+    raw_commits = _run_gh([
+        "api",
+        f"repos/{repo}/commits?{urllib.parse.urlencode({'sha': selected_branch, 'per_page': count})}",
+    ])
+    commits = json.loads(raw_commits)
+    if not isinstance(commits, list):
+        raise RuntimeError("O GitHub retornou uma lista de commits inválida.")
+    commit_lines = []
+    for item in commits:
+        commit = item.get("commit") or {}
+        author = commit.get("author") or {}
+        message = (commit.get("message") or "(sem mensagem)").splitlines()[0]
+        sha = str(item.get("sha", ""))[:7]
+        date = author.get("date") or (commit.get("committer") or {}).get("date") or "data indisponível"
+        url = item.get("html_url") or ""
+        commit_lines.append(f"- [{sha}]({url}) · {date} · {message}")
+
+    lines = [
+        f"## Repositório: {data.get('nameWithOwner', repo)}",
+        f"- URL: {data.get('url') or f'https://github.com/{repo}'}",
+        f"- Branch padrão: {default_branch}",
+        f"- Privado: {'sim' if data.get('isPrivate') else 'não'}",
+        "",
+        "## Branches disponíveis",
+        *(branch_lines or ["- Nenhuma branch retornada."]),
+    ]
+    if pr_number.strip():
+        lines.extend(["", "## Pull request solicitado", github_pull_request(repo, pr_number)])
+    lines.extend([
+        "",
+        f"## Últimos {len(commit_lines)} commits de {selected_branch}",
+        *(commit_lines or ["- Nenhum commit encontrado."]),
+    ])
+    return "\n".join(lines)[:12000]
+
+
 def github_read_file(repo: str, path: str, ref: str = "") -> str:
     repo = _repo_name(repo)
     if not path or len(path) > 500 or path.startswith("/") or ".." in path.split("/"):
