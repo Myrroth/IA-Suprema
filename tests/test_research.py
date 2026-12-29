@@ -1,8 +1,11 @@
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from ia_suprema.research import (
-    _SearchParser, _validate_public_url, github_create_pr, github_read_file,
+    _SearchParser, _validate_public_url, github_create_pr, github_read_file, github_push_branch,
 )
 
 
@@ -52,6 +55,57 @@ class ResearchSafetyTests(unittest.TestCase):
         self.assertIn("print('hi')", result)
         run.assert_called_once()
         self.assertIn("repos/owner/repo/contents/src/a.py?ref=main", run.call_args.args[0][1])
+
+    def test_push_commits_only_the_reviewed_task_worktree_before_upload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            worktree = root / ".suprema-worktrees" / "0123456789ab"
+            worktree.mkdir(parents=True)
+            (root / ".git").mkdir()
+            branch = "ia-suprema/task-0123456789ab"
+            calls = []
+
+            def fake_git(path, args, timeout=25):
+                calls.append((Path(path), args, timeout))
+                if args == ["rev-parse", "--show-toplevel"]:
+                    return str(worktree)
+                if args == ["branch", "--show-current"]:
+                    return branch
+                if args == ["remote", "get-url", "origin"]:
+                    return "https://github.com/owner/repo.git"
+                return ""
+
+            with patch("ia_suprema.research._run_git", side_effect=fake_git), \
+                 patch("ia_suprema.research.subprocess.run", return_value=SimpleNamespace(
+                     returncode=1, stdout="", stderr="",
+                 )) as run:
+                result = github_push_branch(str(worktree), branch, "owner/repo")
+
+            self.assertIn("Branch publicada", result)
+            self.assertTrue(any(args[:2] == ["-c", "user.name=IA-Suprema"] for _, args, _ in calls))
+            self.assertTrue(any(args == ["push", "-u", "origin", branch] for _, args, _ in calls))
+            run.assert_called_once()
+            self.assertIn("diff", run.call_args.args[0])
+
+    def test_push_rejects_a_worktree_on_the_wrong_branch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            worktree = root / ".suprema-worktrees" / "0123456789ab"
+            worktree.mkdir(parents=True)
+            (root / ".git").mkdir()
+
+            def fake_git(path, args, timeout=25):
+                if args == ["rev-parse", "--show-toplevel"]:
+                    return str(worktree)
+                if args == ["branch", "--show-current"]:
+                    return "ia-suprema/another-task"
+                return ""
+
+            with patch("ia_suprema.research._run_git", side_effect=fake_git):
+                with self.assertRaisesRegex(ValueError, "não corresponde"):
+                    github_push_branch(
+                        str(worktree), "ia-suprema/task-0123456789ab", "owner/repo"
+                    )
 
     def test_pull_request_creation_only_accepts_task_branches(self):
         with self.assertRaises(ValueError):
