@@ -150,6 +150,47 @@ class AgentFlowTests(unittest.TestCase):
         self.assertEqual(pending["arguments"], {})
         self.assertEqual(runtime.calls, 0)
 
+    def test_explicit_github_report_routes_to_combined_github_tool_not_ram(self):
+        agent, runtime = self.make_agent([message("O modelo não deveria ser chamado.")])
+        request = (
+            "Consulte o repositório \`Myrroth/IA-Suprema\` no GitHub. Mostre a branch padrão, "
+            "as branches disponíveis, o estado do Pull Request #3 e os últimos commits da "
+            "branch \`feat/web-control-prototype\`. Não invente resultados."
+        )
+        pending = agent.respond(request)
+        self.assertEqual(pending["kind"], "action")
+        self.assertEqual(pending["tool"], "github_inspect_repository")
+        self.assertEqual(pending["arguments"], {
+            "repo": "Myrroth/IA-Suprema",
+            "branch": "feat/web-control-prototype",
+            "pr_number": "3",
+            "limit": "5",
+        })
+        self.assertEqual(runtime.calls, 0)
+        self.assertFalse(SupremaAgent._is_memory_analysis_request(request))
+
+    def test_autonomous_github_report_returns_verified_result_without_second_model_call(self):
+        tools = ToolExecutor(Settings(approved_roots=[str(self.root)], autonomous_mode=True, full_home_access=False))
+        agent, runtime = self.make_agent([message("O modelo não deveria ser chamado.")])
+        agent.tools = tools
+        tools.memory = self.memory
+        report = "## Repositório\nBranch padrão: main\nPR #3: OPEN\nCommit: abc1234"
+        with patch.object(tools, "execute", return_value=report) as execute:
+            response = agent.respond(
+                "Consulte Myrroth/IA-Suprema no GitHub e mostre o PR #3 e os commits."
+            )
+        self.assertEqual(response, {"kind": "message", "text": report})
+        execute.assert_called_once_with("github_inspect_repository", {
+            "repo": "Myrroth/IA-Suprema", "branch": "", "pr_number": "3", "limit": "5",
+        })
+        self.assertEqual(runtime.calls, 0)
+
+    def test_general_github_conversation_is_not_misrouted_to_repository_inspection(self):
+        agent, runtime = self.make_agent([message("GitHub é uma plataforma de hospedagem de código.")])
+        response = agent.respond("O que é GitHub?")
+        self.assertEqual(response["kind"], "message")
+        self.assertEqual(runtime.calls, 1)
+
     def test_folder_followup_is_not_misclassified_as_memory_or_storage(self):
         phrase = "Fale sobre essas pastas aí e interprete o que elas guardam."
         self.assertFalse(SupremaAgent._is_memory_analysis_request(phrase))
