@@ -84,6 +84,56 @@ class SharedMemoryTests(unittest.TestCase):
             self.assertEqual(SharedMemoryStore(db).task("t1")["state"], "failed")
 
 
+class TaskVerificationTests(unittest.TestCase):
+    def _worktree(self, root):
+        worktree = Path(root) / "worktree"
+        (worktree / "ia_suprema").mkdir(parents=True)
+        (worktree / "ia_suprema" / "agent.py").write_text("# Luma\\n", encoding="utf-8")
+        (worktree / "tests").mkdir()
+        (worktree / ".github" / "workflows").mkdir(parents=True)
+        (worktree / ".github" / "workflows" / "tests.yml").write_text("name: tests\\n", encoding="utf-8")
+        (worktree / "scripts").mkdir()
+        (worktree / "scripts" / "check.sh").write_text("#!/bin/bash\\n", encoding="utf-8")
+        return worktree
+
+    def test_ia_suprema_task_runs_compile_shell_and_unit_checks(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            worktree = self._worktree(tmp)
+            service = BrainService(FakeManager(tmp), database=Path(tmp) / "brain.sqlite3")
+            with patch("ia_suprema.web.brain.subprocess.run", return_value=SimpleNamespace(
+                returncode=0, stdout="Ran 4 tests\\nOK", stderr="",
+            )) as run:
+                passed, summary = service._run_ia_suprema_checks(worktree)
+            self.assertTrue(passed)
+            self.assertIn("Compilação Python: PASSOU", summary)
+            self.assertIn("Sintaxe shell: check.sh: PASSOU", summary)
+            self.assertIn("Testes unitários: PASSOU", summary)
+            self.assertEqual(run.call_count, 3)
+
+    def test_ia_suprema_task_verification_blocks_failed_tests(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            worktree = self._worktree(tmp)
+            service = BrainService(FakeManager(tmp), database=Path(tmp) / "brain.sqlite3")
+            outcomes = [
+                SimpleNamespace(returncode=0, stdout="", stderr=""),
+                SimpleNamespace(returncode=0, stdout="", stderr=""),
+                SimpleNamespace(returncode=1, stdout="FAILED (failures=1)", stderr=""),
+            ]
+            with patch("ia_suprema.web.brain.subprocess.run", side_effect=outcomes):
+                passed, summary = service._run_ia_suprema_checks(worktree)
+            self.assertFalse(passed)
+            self.assertIn("Testes unitários: FALHOU", summary)
+
+    def test_other_projects_are_not_run_with_assumed_test_commands(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            service = BrainService(FakeManager(tmp), database=Path(tmp) / "brain.sqlite3")
+            self.assertIsNone(service._run_ia_suprema_checks(Path(tmp)))
+
+
 class RoutingTests(unittest.TestCase):
     def test_fallback_prefers_goose(self):
         with tempfile.TemporaryDirectory() as tmp:
