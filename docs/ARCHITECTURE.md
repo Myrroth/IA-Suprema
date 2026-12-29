@@ -75,7 +75,10 @@ por abrir e encerrar a sessão. Esses passos ainda não estão implementados.
 
 A inspeção AT-SPI atual é independente dessa autorização de captura/entrada: ela só lê
 metadados de acessibilidade e não concede acesso a pixels, mouse, teclado ou área de
-transferência. A pesquisa interna terá uma allowlist de domínios e manterá os metadados das fontes apenas para auditoria; a conversa normal exibirá somente a síntese.
+transferência. A Luma web já oferece pesquisa DuckDuckGo e leitura de páginas públicas via
+`web_search` e `web_fetch`. A validação de URL rejeita endereços locais/privados e
+redirecionamentos para destinos não públicos; os conteúdos recuperados são dados não
+confiáveis e a Luma deve apresentar links para as fontes consultadas.
 
 Aplicativos externos, Konsole, arquivos e jogos Godot são iniciados por systemd-run em scopes irmãos dentro de app.slice. Assim, não herdam o MemoryMax=4G do processo da IA. Se não for possível criar o scope separado, a ferramenta recusa abrir o aplicativo em vez de colocá-lo dentro do limite da IA.
 
@@ -101,3 +104,24 @@ O roteador tenta usar o primeiro modelo do Ollama local para selecionar entre ex
 Cada tarefa opera em um Git worktree e branch próprios. Pedidos de permissão suportados são mostrados ao usuário, aceitos apenas uma vez ou recusados, com expiração. Após o resultado, o serviço registra diff e `git diff --check`. A integração nunca é automática: exige conclusão, checagem aprovada, HEAD principal inalterado e workspace sem alterações locais; conflito causa abort. O worktree é isolamento de código/branch, **não** sandbox do sistema operacional. Os agentes conservam as permissões e os controles de segurança dos seus próprios CLIs.
 
 A versão atual não treina ou altera os pesos do modelo e não compartilha contexto com sessões PTY comuns nem com a memória desktop Luma. A interoperabilidade com os protocolos precisa ser validada com as versões de CLI no equipamento real.
+
+
+## Luma como inteligência central no painel web
+
+A rota autenticada `/luma` instancia a mesma `SupremaAgent`, `Settings`, `ConversationMemory`,
+`ToolExecutor` e `LocalModelRuntime` da Luma desktop. Ambas usam o mesmo llama-server
+loopback em `127.0.0.1:12345`: o runtime conecta-se a uma instância saudável já existente
+em vez de carregar um segundo modelo. Histórico recente e fatos ficam no mesmo SQLite.
+A conversa mantém o limite de contexto definido pela Luma.
+
+O console `/brain` não é um segundo agente. É a infraestrutura operacional para fatos,
+tarefas, eventos e revisão. A Luma web pode delegar tarefas aos agentes ACP/Codex em
+worktrees isolados, acompanhar resultados, pesquisar a web e consultar o GitHub via GitHub
+CLI autenticado. Publicação de branches e criação de PRs pedem autorização; merge continua
+manual. O serviço web também aplica MemoryHigh=3584M, MemoryMax=4G e MemorySwapMax=0
+quando instalado pelo script atualizado.
+
+Autoaperfeiçoamento significa mudanças verificáveis no software: investigar, abrir branch,
+implementar, testar, revisar diff e esperar autorização para integrar. Isso não altera os
+pesos do modelo e não permite enfraquecer as proteções. Worktrees continuam sendo
+isolamento de branch/arquivos, não sandbox do sistema operacional.
