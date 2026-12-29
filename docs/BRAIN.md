@@ -4,9 +4,9 @@ O módulo `ia_suprema.web.brain` adiciona a primeira camada de orquestração re
 
 ## O que está implementado
 
-- Memória explícita em SQLite em `~/.local/share/ia-suprema/brain.sqlite3`. As pastas são criadas com permissão restrita e o arquivo recebe modo 0600.
+- Memória explícita em SQLite em `~/.local/share/ia-suprema/memory.sqlite3`. As pastas são criadas com permissão restrita e o arquivo recebe modo 0600.
 - Fatos com chave/valor que podem ser criados e removidos pelo usuário na página Cérebro.
-- Contexto compartilhado: os fatos salvos e resumos recentes de tarefas concluídas são injetados no prompt dos novos trabalhos.
+- Contexto compartilhado: os fatos salvos pela ferramenta `remember_fact` da Luma e pela página Cérebro ficam na mesma tabela e são injetados no prompt das novas tarefas; resumos recentes de tarefas concluídas também são incluídos. O histórico bruto das conversas da Luma não é compartilhado automaticamente.
 - Roteamento automático: tenta consultar o modelo Ollama local para escolher entre os agentes com protocolo detectado. Se Ollama estiver desligado, indisponível ou retornar um ID inválido, usa a ordem fixa Goose, Codex, Copilot, Kiro e Antigravity.
 - Conectores por stdio: ACP para Goose, GitHub Copilot CLI, Kiro CLI e Antigravity; Codex App Server para Codex.
 - Tarefas persistentes, eventos, saída incremental, resultado final e diff de revisão.
@@ -32,7 +32,7 @@ O módulo `ia_suprema.web.brain` adiciona a primeira camada de orquestração re
 - O conector fala ACP ou Codex App Server. Devin, Aider, sessões PTY interativas genéricas e Ollama direto não são agentes delegáveis por este roteador nesta versão. Eles continuam no painel de terminais/modelos.
 - Detectar o executável não significa que o login está concluído, que a conta tem acesso, que existe cota disponível ou que o produto está habilitado. Cada CLI continua sob os termos e limites do fornecedor.
 - A comunicação de protocolo está coberta por testes unitários de memória, roteamento, permissões e recuperação; a compatibilidade de handshake precisa ser confirmada com cada CLI e versão no computador real.
-- A memória deste módulo **não** é sincronizada automaticamente com a memória SQLite do HUD Luma nem com sessões PTY independentes. Somente as tarefas criadas nesta página recebem esse contexto.
+- A memória deste módulo **não** é sincronizada automaticamente com a memória SQLite do HUD Luma nem com sessões PTY independentes. As tarefas delegadas pela página Cérebro recebem fatos comuns. As sessões PTY comuns não recebem contexto automaticamente; a interface oferece o botão **Copiar contexto para terminal**, para colar manualmente depois que o CLI estiver autenticado e pronto. Conversas brutas da Luma permanecem privadas na sessão local.
 - Guardar fatos e resumos não altera pesos do modelo. Fine-tuning, ciclos de avaliação e autoaperfeiçoamento supervisionado continuam etapas futuras.
 - O roteador Ollama usa o primeiro modelo listado por `ollama list`; mantenha um modelo local adequado instalado e o serviço Ollama ativo para roteamento sem API externa.
 - A execução em worktree não garante isolamento de rede, processos ou sistema de arquivos. Evite prompts que peçam operações administrativas, acesso a segredos ou ações externas sensíveis.
