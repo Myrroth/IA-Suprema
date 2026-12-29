@@ -16,6 +16,7 @@ class LocalModelRuntime:
         self.process: subprocess.Popen[bytes] | None = None
         self.log_handle = None
         self.base_url = f"http://127.0.0.1:{settings.port}"
+        self._attached_to_external = False
 
     def start(self, startup_timeout: int = 180) -> None:
         model = Path(self.settings.model_path).expanduser()
@@ -26,6 +27,13 @@ class LocalModelRuntime:
             raise RuntimeError("llama-server não encontrado. Execute bash scripts/install_arch.sh.")
         if self.process and self.process.poll() is None and self.ready():
             return
+        # Desktop Luma and the HTTPS service must share one local llama-server.
+        # Attach to an already healthy loopback server instead of starting a
+        # second model process on the same port or consuming another RAM budget.
+        if self.ready():
+            self._attached_to_external = True
+            return
+        self._attached_to_external = False
         APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
         log_path = APP_DATA_DIR / "llama-server.log"
         self.log_handle = log_path.open("ab")
@@ -107,6 +115,11 @@ class LocalModelRuntime:
         return content.strip()
 
     def stop(self) -> None:
+        if self._attached_to_external:
+            # This instance did not start the shared model; it must not kill a
+            # process that may still be serving the other Luma interface.
+            self._attached_to_external = False
+            return
         if self.process and self.process.poll() is None:
             self.process.terminate()
             try:
