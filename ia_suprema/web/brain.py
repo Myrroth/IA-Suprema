@@ -665,10 +665,10 @@ class BrainService:
                         text=True, timeout=timeout, check=False,
                     )
                     ok = result.returncode == 0
-                    detail = (result.stdout + "\\n" + result.stderr).strip()
+                    detail = (result.stdout + "\n" + result.stderr).strip()
                     summaries.append(
                         f"{label}: {'PASSOU' if ok else 'FALHOU'}"
-                        + (("\\n" + detail[-3500:]) if detail else "")
+                        + (("\n" + detail[-3500:]) if detail else "")
                     )
                 except (OSError, subprocess.TimeoutExpired) as exc:
                     ok = False
@@ -676,7 +676,7 @@ class BrainService:
                 if not ok:
                     passed = False
 
-        return passed, "\\n\\n".join(summaries)[:12000]
+        return passed, "\n\n".join(summaries)[:12000]
 
     async def _run_task(self, tid):
         async with self.semaphore:
