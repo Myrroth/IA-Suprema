@@ -15,7 +15,7 @@ O servidor web adiciona uma central de controle ao aplicativo local Luma sem sub
 - Limite padrão de duas sessões simultâneas, ajustável entre uma e três.
 - A autenticação dos provedores continua sendo feita pelas próprias CLIs; nenhuma senha ou chave de API de fornecedor é copiada para a configuração da Suprema.
 
-## O que ainda não faz
+## Cérebro integrado e limites de escopo
 
 O painel mantém os terminais interativos e agora inclui a página **Cérebro** (`/brain`). Ela guarda fatos e resumos de tarefas em SQLite, roteia tarefas pelo Ollama local (com fallback previsível), delega por ACP para Goose/Copilot/Kiro/Antigravity e por Codex App Server, registra eventos e permissões pontuais e cria worktrees para revisão. O cérebro ainda não transmite uma única conversa em tempo real a todos os agentes nem sincroniza automaticamente a memória da Luma com sessões PTY independentes. Consulte [docs/BRAIN.md](BRAIN.md) para o fluxo e os limites.
 
