@@ -258,13 +258,14 @@ def _ensure_no_publish_secrets(worktree: Path) -> None:
         normalized = relative.replace("\\", "/")
         if _SENSITIVE_PATH.search(normalized):
             raise ValueError(f"Publicação bloqueada: arquivo potencialmente sensível ({relative}).")
-        candidate = (worktree / relative).resolve(strict=False)
+        raw_candidate = worktree / relative
+        if raw_candidate.is_symlink():
+            raise ValueError(f"Publicação bloqueada: link simbólico em alteração ({relative}).")
+        candidate = raw_candidate.resolve(strict=False)
         try:
             candidate.relative_to(worktree.resolve())
         except ValueError as exc:
             raise ValueError(f"Publicação bloqueada: arquivo fora do worktree ({relative}).") from exc
-        if candidate.is_symlink():
-            raise ValueError(f"Publicação bloqueada: link simbólico em alteração ({relative}).")
         if not candidate.is_file():
             continue
         if candidate.stat().st_size > 2 * 1024 * 1024:
