@@ -126,7 +126,7 @@ class ToolSecurityTests(unittest.TestCase):
     def test_project_context_detects_github_origin_without_exposing_credentials(self):
         from types import SimpleNamespace
         from unittest.mock import patch
-        remote = "https://x-access-token:secret-value@github.com/Myrroth/IA-Suprema.git\\n"
+        remote = "https://x-access-token:secret-value@github.com/Myrroth/IA-Suprema.git\n"
         with patch("ia_suprema.tools.subprocess.run", return_value=SimpleNamespace(
             returncode=0, stdout=remote, stderr="",
         )):
