@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .agents import AgentManager, is_lan_or_local
+from .brain import BrainService
 
 
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -71,9 +72,25 @@ class StartPayload(BaseModel):
     model: str | None = Field(default=None, max_length=160)
 
 
+class BrainTaskPayload(BaseModel):
+    prompt: str = Field(min_length=1, max_length=12000)
+    agent_id: str = Field(default="auto", max_length=32)
+    workspace: str | None = Field(default=None, max_length=2048)
+
+
+class BrainMemoryPayload(BaseModel):
+    key: str = Field(min_length=1, max_length=80)
+    value: str = Field(min_length=1, max_length=2000)
+
+
+class BrainPermissionPayload(BaseModel):
+    option_id: str = Field(min_length=1, max_length=160)
+
+
 def create_app(manager: AgentManager | None = None) -> FastAPI:
     app = FastAPI(title="IA-Suprema Web", docs_url=None, redoc_url=None)
     app.state.manager = manager or AgentManager()
+    app.state.brain = BrainService(app.state.manager)
     app.state.sessions: dict[str, float] = {}
     app.state.login_failures: dict[str, tuple[int, float]] = {}
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -161,6 +178,93 @@ def create_app(manager: AgentManager | None = None) -> FastAPI:
     @app.get("/api/sessions", dependencies=[Depends(require_login)])
     async def sessions():
         return {"sessions": app.state.manager.public_sessions()}
+
+    @app.get("/brain", dependencies=[Depends(require_login)])
+    async def brain_page():
+        return FileResponse(STATIC_DIR / "brain.html")
+
+    @app.get("/api/brain/agents", dependencies=[Depends(require_login)])
+    async def brain_agents():
+        return {"agents": app.state.brain.catalog()}
+
+    @app.get("/api/brain/memory", dependencies=[Depends(require_login)])
+    async def brain_memory():
+        return {"memories": app.state.brain.store.facts()}
+
+    @app.post("/api/brain/memory", dependencies=[Depends(require_login)])
+    async def brain_remember(payload: BrainMemoryPayload):
+        try:
+            app.state.brain.store.remember(payload.key, payload.value)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, "memories": app.state.brain.store.facts()}
+
+    @app.delete("/api/brain/memory/{key}", dependencies=[Depends(require_login)])
+    async def brain_forget(key: str):
+        if not app.state.brain.store.forget(key):
+            raise HTTPException(status_code=404, detail="Memória não encontrada.")
+        return {"ok": True}
+
+    @app.post("/api/brain/route", dependencies=[Depends(require_login)])
+    async def brain_route(payload: BrainTaskPayload):
+        try:
+            return await asyncio.to_thread(app.state.brain.route_preview, payload.prompt)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/brain/tasks", dependencies=[Depends(require_login)])
+    async def brain_tasks():
+        items = []
+        for stored in app.state.brain.store.tasks(limit=30):
+            task = app.state.brain.public_task(stored["id"])
+            if task:
+                task["diff"] = task["diff"][:30000]
+                task["result"] = task["result"][:5000]
+                items.append(task)
+        return {"tasks": items}
+
+    @app.post("/api/brain/tasks", dependencies=[Depends(require_login)])
+    async def brain_submit(payload: BrainTaskPayload):
+        try:
+            return await app.state.brain.submit(payload.prompt, payload.agent_id, payload.workspace)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (RuntimeError, OSError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.get("/api/brain/tasks/{task_id}", dependencies=[Depends(require_login)])
+    async def brain_task(task_id: str):
+        task = app.state.brain.public_task(task_id)
+        if not task:
+            raise HTTPException(status_code=404, detail="Tarefa não encontrada.")
+        return {"task": task}
+
+    @app.post("/api/brain/tasks/{task_id}/permissions/{permission_id}", dependencies=[Depends(require_login)])
+    async def brain_resolve_permission(task_id: str, permission_id: str, payload: BrainPermissionPayload):
+        try:
+            app.state.brain.resolve_permission(task_id, permission_id, payload.option_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"ok": True}
+
+    @app.post("/api/brain/tasks/{task_id}/merge", dependencies=[Depends(require_login)])
+    async def brain_merge(task_id: str):
+        try:
+            return {"task": app.state.brain.merge_task(task_id)}
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.delete("/api/brain/tasks/{task_id}/worktree", dependencies=[Depends(require_login)])
+    async def brain_cleanup(task_id: str):
+        try:
+            cleaned = app.state.brain.cleanup_task(task_id)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if not cleaned:
+            raise HTTPException(status_code=409, detail="A tarefa ainda está em execução ou não existe.")
+        return {"ok": True}
 
     @app.post("/api/agents/{agent_id}/start", dependencies=[Depends(require_login)])
     async def start_agent(agent_id: str, payload: StartPayload):
@@ -252,6 +356,7 @@ def create_app(manager: AgentManager | None = None) -> FastAPI:
 
     @app.on_event("shutdown")
     async def shutdown():
+        await app.state.brain.shutdown()
         await app.state.manager.stop_all()
 
     return app
