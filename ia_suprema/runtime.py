@@ -11,11 +11,12 @@ from .config import APP_DATA_DIR, VISION_PROJECTOR, Settings
 
 class LocalModelRuntime:
     """Gerencia llama-server local; nunca expõe a API na rede."""
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, *, attach_existing: bool = False):
         self.settings = settings
         self.process: subprocess.Popen[bytes] | None = None
         self.log_handle = None
         self.base_url = f"http://127.0.0.1:{settings.port}"
+        self.attach_existing = bool(attach_existing)
         self._attached_to_external = False
 
     def start(self, startup_timeout: int = 180) -> None:
@@ -24,7 +25,7 @@ class LocalModelRuntime:
         # Desktop Luma and the HTTPS service must share one local llama-server.
         # Attach before checking local model files or binaries: the other
         # interface may already have loaded the model and owns that process.
-        if self.ready():
+        if self.attach_existing and self.ready():
             self._attached_to_external = True
             return
         self._attached_to_external = False
