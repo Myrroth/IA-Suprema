@@ -188,6 +188,7 @@ class TaskVerificationTests(unittest.TestCase):
             self.assertIn("Testes unitários: FALHOU", summary)
 
     def test_ia_suprema_verification_fails_closed_without_bubblewrap(self):
+        from unittest.mock import patch
         with tempfile.TemporaryDirectory() as tmp:
             worktree = self._worktree(tmp)
             service = BrainService(FakeManager(tmp), database=Path(tmp) / "brain.sqlite3")
