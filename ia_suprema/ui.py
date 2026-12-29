@@ -989,9 +989,10 @@ class LumaApp:
 
     def _create_tool_executor(self) -> ToolExecutor:
         tools = ToolExecutor(self.settings, self.memory)
-        if self.task_client.available:
-            tools.task_submitter = self.task_client.submit
-            tools.task_reader = self.task_client.get_task
+        # Keep the bridge callable even when the web service starts later;
+        # the client fails closed with a clear message if its token/server is absent.
+        tools.task_submitter = self.task_client.submit
+        tools.task_reader = self.task_client.get_task
         return tools
 
     def add_workspace(self) -> None:
