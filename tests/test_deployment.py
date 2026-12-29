@@ -22,6 +22,8 @@ class DeploymentSafetyTests(unittest.TestCase):
         self.assertIn("MemorySwapMax=0", installer)
         self.assertIn("luma.service", installer)
         self.assertIn("systemctl --user daemon-reload", installer)
+        self.assertIn("systemctl --user enable luma.service", installer)
+        self.assertIn("habilitada para iniciar automaticamente no login", installer)
 
     def test_launch_script_starts_one_background_service_and_reopens_it(self):
         launcher = (ROOT / "scripts" / "launch.sh").read_text(encoding="utf-8")
