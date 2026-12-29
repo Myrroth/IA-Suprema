@@ -6,6 +6,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 import time
 import urllib.request
 import uuid
@@ -548,6 +549,49 @@ class BrainService:
             result={"decision":"accept" if option_id=="accept" else "decline"}
         item[1].set_result(result)
 
+    def _run_ia_suprema_checks(self, worktree: Path) -> tuple[bool, str] | None:
+        """Independently run this repository's own CI checks in its task worktree."""
+        if not (
+            (worktree / "ia_suprema" / "agent.py").is_file()
+            and (worktree / "tests").is_dir()
+            and (worktree / ".github" / "workflows" / "tests.yml").is_file()
+        ):
+            return None
+        commands: list[tuple[str, list[str], int]] = [
+            ("Compilação Python", [
+                sys.executable, "-m", "compileall", "-q",
+                "ia_suprema", "scripts", "tests",
+            ], 90),
+        ]
+        bash = shutil.which("bash") or "bash"
+        for script in sorted((worktree / "scripts").glob("*.sh")):
+            commands.append(("Sintaxe shell: " + script.name, [
+                bash, "-n", str(script),
+            ], 20))
+        commands.append(("Testes unitários", [
+            sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v",
+        ], 300))
+        summaries: list[str] = []
+        passed = True
+        for label, command, timeout in commands:
+            try:
+                result = subprocess.run(
+                    command, cwd=str(worktree), capture_output=True,
+                    text=True, timeout=timeout, check=False,
+                )
+                ok = result.returncode == 0
+                detail = (result.stdout + "\\n" + result.stderr).strip()
+                summaries.append(
+                    f"{label}: {'PASSOU' if ok else 'FALHOU'}"
+                    + (("\\n" + detail[-3500:]) if detail else "")
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                ok = False
+                summaries.append(f"{label}: FALHOU — {str(exc)[:1200]}")
+            if not ok:
+                passed = False
+        return passed, "\\n\\n".join(summaries)[:12000]
+
     async def _run_task(self, tid):
         async with self.semaphore:
             task=self.store.task(tid)
@@ -563,9 +607,23 @@ class BrainService:
                 subprocess.run(["git","-C",str(worktree),"add","-N","--","."],capture_output=True,timeout=20)
                 diff=_git(worktree,"diff","--no-ext-diff","--no-color","HEAD",timeout=40)[:80000]
                 check=subprocess.run(["git","-C",str(worktree),"diff","--check","HEAD"],capture_output=True,text=True,timeout=20)
+                project_checks=self._run_ia_suprema_checks(worktree)
+                verification_ok=check.returncode==0 and (project_checks is None or project_checks[0])
+                verification_parts=[]
+                if check.returncode==0:
+                    verification_parts.append("git diff --check: PASSOU")
+                else:
+                    verification_parts.append("git diff --check: FALHOU\\n"+(check.stderr or check.stdout)[-3000:])
+                if project_checks is not None:
+                    verification_parts.append(project_checks[1])
+                    result += "\\n\\nVERIFICAÇÃO INDEPENDENTE DA IA-SUPREMA:\\n"+project_checks[1]
+                verification="passed" if verification_ok else ("\\n\\n".join(verification_parts))[-12000:]
                 self.store.update_task(tid,state="completed",result=result[:30000],diff=diff,
-                    diff_check="passed" if check.returncode==0 else (check.stderr or check.stdout)[-3000:])
-                self.store.event(tid,"completed",{"diff_check_passed":check.returncode==0,"diff_chars":len(diff)})
+                    diff_check=verification)
+                self.store.event(tid,"completed",{
+                    "verification_passed":verification_ok,"project_tests_run":project_checks is not None,
+                    "diff_chars":len(diff),
+                })
             except Exception as exc:
                 self.store.update_task(tid,state="failed",error=str(exc)[:3000])
                 self.store.event(tid,"failed",{"error":str(exc)[:3000]})
@@ -585,7 +643,7 @@ class BrainService:
         if not task or task["state"]!="completed":
             raise ValueError("Somente tarefas concluídas podem ser integradas.")
         if task["diff_check"]!="passed":
-            raise ValueError("git diff --check falhou; revise o diff antes de integrar.")
+            raise ValueError("A verificação automática falhou; revise o resultado, os testes e o diff antes de integrar.")
         root=Path(task["workspace"])
         if _git(root,"rev-parse","HEAD")!=task["base_sha"]:
             raise ValueError("A branch principal mudou; revise ou rebase manualmente.")
