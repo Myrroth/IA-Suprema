@@ -153,9 +153,9 @@ class AgentFlowTests(unittest.TestCase):
     def test_explicit_github_report_routes_to_combined_github_tool_not_ram(self):
         agent, runtime = self.make_agent([message("O modelo não deveria ser chamado.")])
         request = (
-            "Consulte o repositório \`Myrroth/IA-Suprema\` no GitHub. Mostre a branch padrão, "
+            "Consulte o repositório Myrroth/IA-Suprema no GitHub. Mostre a branch padrão, "
             "as branches disponíveis, o estado do Pull Request #3 e os últimos commits da "
-            "branch \`feat/web-control-prototype\`. Não invente resultados."
+            "branch feat/web-control-prototype. Não invente resultados."
         )
         pending = agent.respond(request)
         self.assertEqual(pending["kind"], "action")
