@@ -1,4 +1,5 @@
 from __future__ import annotations
+import os
 import sqlite3
 import uuid
 from pathlib import Path
@@ -6,8 +7,9 @@ from pathlib import Path
 class ConversationMemory:
     """Histórico local. Cada operação abre sua própria conexão SQLite."""
     def __init__(self, database: Path):
-        self.database = database
-        self.database.parent.mkdir(parents=True, exist_ok=True)
+        self.database = Path(database).expanduser()
+        self.database.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(self.database.parent, 0o700)
         with self._connect() as connection:
             connection.execute(
                 """CREATE TABLE IF NOT EXISTS messages (
@@ -32,6 +34,8 @@ class ConversationMemory:
                 connection.execute(
                     "ALTER TABLE messages ADD COLUMN session_id TEXT NOT NULL DEFAULT 'legacy'"
                 )
+        if self.database.is_file():
+            os.chmod(self.database, 0o600)
         self.session_id = uuid.uuid4().hex
 
     def _connect(self) -> sqlite3.Connection:
