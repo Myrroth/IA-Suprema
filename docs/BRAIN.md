@@ -72,7 +72,12 @@ O banco antigo `brain.sqlite3` é importado uma única vez e permanece preservad
 - `POST /api/luma/action`: aprovar uma vez ou recusar a ação pendente.
 - `/brain`: console de memória, agentes auxiliares, tarefas e revisão.
 
-Todas as rotas exigem a sessão HTTPS autenticada e o acesso continua restrito à máquina/rede local.
+As rotas de usuário exigem a sessão HTTPS autenticada do painel e permanecem restritas à máquina/rede local. A ponte desktop usa rotas separadas com token interno, aceita somente loopback e não depende do cookie do navegador:
+- `GET /api/internal/luma/status`
+- `POST /api/internal/luma/tasks`
+- `GET /api/internal/luma/tasks/{id}`
+
+O token fica em `~/.config/ia-suprema/luma-internal-token`, com diretório 0700 e arquivo 0600. Não copie nem compartilhe esse token.
 
 ## Limitações que ainda precisam ser validadas
 
