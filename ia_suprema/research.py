@@ -243,14 +243,33 @@ def github_push_branch(path: str, branch: str, repo: str) -> str:
         raise ValueError("Workspace Git inválido.")
     top = _run_git(root, ["rev-parse", "--show-toplevel"])
     top_path = Path(top).resolve()
+    if top_path.parent.name != ".suprema-worktrees" or not (top_path.parent.parent / ".git").exists():
+        raise ValueError("A publicação só pode usar um worktree de tarefa da Luma.")
+    current_branch = _run_git(top_path, ["branch", "--show-current"])
+    if current_branch != branch:
+        raise ValueError("A branch ativa do worktree não corresponde à tarefa aprovada.")
     remote = _run_git(top_path, ["remote", "get-url", "origin"])
     if repo.casefold() not in remote.casefold().replace(".git", ""):
         raise ValueError("O remote origin não corresponde ao repositório informado.")
-    local = _run_git(top_path, ["branch", "--list", branch])
-    if not local.strip():
-        raise ValueError("A branch local informada não existe.")
+
+    # Agent CLIs leave their changes uncommitted. Stage and commit only inside
+    # the verified task worktree so pushing the branch actually publishes the
+    # reviewed source changes and never touches the primary checkout.
+    _run_git(top_path, ["add", "-A"])
+    staged = subprocess.run(
+        ["git", "-C", str(top_path), "diff", "--cached", "--quiet"],
+        capture_output=True, text=True, timeout=20, check=False,
+    )
+    if staged.returncode not in {0, 1}:
+        raise RuntimeError((staged.stderr or staged.stdout).strip()[-1200:] or "Não foi possível verificar as alterações preparadas.")
+    if staged.returncode == 1:
+        _run_git(top_path, [
+            "-c", "user.name=IA-Suprema",
+            "-c", "user.email=ia-suprema@localhost",
+            "commit", "-m", "IA-Suprema task " + branch.rsplit("/", 1)[-1],
+        ], timeout=60)
     _run_git(top_path, ["push", "-u", "origin", branch], timeout=90)
-    return f"Branch publicada no GitHub: {repo}/{branch}"
+    return f"Branch publicada no GitHub com as alterações da tarefa: {repo}/{branch}"
 
 
 def _run_git(path, args: list[str], timeout: int = 25) -> str:
