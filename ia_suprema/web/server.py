@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from .agents import AgentManager, is_lan_or_local
 from .brain import BrainService
+from ..tools import SafetyError
 
 
 PACKAGE_DIR = Path(__file__).resolve().parent
