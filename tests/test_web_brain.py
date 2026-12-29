@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from ia_suprema.memory import ConversationMemory
 from ia_suprema.web.brain import BrainService, SharedMemoryStore
 
 
@@ -42,6 +43,34 @@ class SharedMemoryTests(unittest.TestCase):
                 store.remember("", "valor")
             with self.assertRaises(ValueError):
                 store.remember("chave", "x" * 2001)
+
+    def test_luma_and_brain_share_the_same_facts_table(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "memory.sqlite3"
+            luma = ConversationMemory(db)
+            brain = SharedMemoryStore(db)
+            luma.remember("preferência", "respostas em português")
+            self.assertEqual(brain.facts()[0]["value"], "respostas em português")
+            brain.remember("projeto", "IA-Suprema")
+            self.assertEqual(luma.recall("projeto"), "IA-Suprema")
+
+    def test_legacy_brain_database_is_migrated_once_and_preserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_path = Path(tmp) / "brain.sqlite3"
+            new_path = Path(tmp) / "memory.sqlite3"
+            old = SharedMemoryStore(old_path)
+            old.remember("memoria antiga", "manter esta informação")
+            old.create_task({"id":"oldtask","state":"completed","agent_id":"goose",
+                "requested_agent":"auto","prompt":"tarefa antiga","workspace":tmp,
+                "worktree":tmp,"branch":"branch-old","base_sha":"sha"})
+            old.event("oldtask","completed",{"ok":True})
+            shared = SharedMemoryStore(new_path)
+            shared.remember("memoria luma","fato existente")
+            self.assertTrue(shared.migrate_legacy(old_path))
+            self.assertEqual(shared.task("oldtask")["prompt"], "tarefa antiga")
+            self.assertEqual(shared.facts()[0]["value"], "manter esta informação")
+            self.assertTrue(shared.migrate_legacy(old_path) is False)
+            self.assertTrue(old_path.exists())
 
     def test_interrupted_tasks_are_recovered(self):
         with tempfile.TemporaryDirectory() as tmp:
