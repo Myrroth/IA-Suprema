@@ -123,6 +123,54 @@ class ToolSecurityTests(unittest.TestCase):
             "path": str(worktree / "new_module.py"), "content": "pass\\n",
         })
 
+    def test_github_push_requires_a_completed_verified_task_and_exact_worktree(self):
+        from pathlib import Path
+        task_id = "0123456789ab"
+        worktree = self.root / ".suprema-worktrees" / task_id
+        worktree.mkdir(parents=True)
+        branch = "ia-suprema/task-" + task_id
+        self.tools.task_reader = lambda requested: {
+            "id": requested, "state": "completed", "diff_check": "passed",
+            "branch": branch, "worktree": str(worktree), "workspace": str(self.root),
+        }
+        self.tools.validate("github_push_branch", {
+            "path": str(worktree), "branch": branch,
+            "repo": "Myrroth/IA-Suprema", "task_id": task_id,
+        })
+
+    def test_github_push_rejects_unverified_tasks(self):
+        from pathlib import Path
+        task_id = "0123456789ab"
+        worktree = self.root / ".suprema-worktrees" / task_id
+        worktree.mkdir(parents=True)
+        branch = "ia-suprema/task-" + task_id
+        self.tools.task_reader = lambda requested: {
+            "id": requested, "state": "completed", "diff_check": "failed",
+            "branch": branch, "worktree": str(worktree), "workspace": str(self.root),
+        }
+        with self.assertRaisesRegex(SafetyError, "verificação independente"):
+            self.tools.validate("github_push_branch", {
+                "path": str(worktree), "branch": branch,
+                "repo": "Myrroth/IA-Suprema", "task_id": task_id,
+            })
+
+    def test_github_push_rejects_a_path_that_is_not_the_registered_worktree(self):
+        task_id = "0123456789ab"
+        worktree = self.root / ".suprema-worktrees" / task_id
+        worktree.mkdir(parents=True)
+        other = self.root / "other-worktree"
+        other.mkdir()
+        branch = "ia-suprema/task-" + task_id
+        self.tools.task_reader = lambda requested: {
+            "id": requested, "state": "completed", "diff_check": "passed",
+            "branch": branch, "worktree": str(worktree), "workspace": str(self.root),
+        }
+        with self.assertRaisesRegex(SafetyError, "exatamente o worktree"):
+            self.tools.validate("github_push_branch", {
+                "path": str(other), "branch": branch,
+                "repo": "Myrroth/IA-Suprema", "task_id": task_id,
+            })
+
     def test_project_context_detects_github_origin_without_exposing_credentials(self):
         from types import SimpleNamespace
         from unittest.mock import patch
