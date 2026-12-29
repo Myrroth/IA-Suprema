@@ -90,3 +90,14 @@ O pacote opcional ia_suprema.web adiciona o painel HTTPS local. FastAPI entrega 
 A senha do painel é gerada no primeiro início; somente o hash PBKDF2 com salt é persistido em ~/.config/ia-suprema/web-auth.json. O cookie de sessão é HttpOnly, Secure e SameSite=Strict. O servidor aceita apenas clientes loopback, privados ou link-local. O TLS local é criado por mkcert e o nome de host é anunciado por mDNS quando Avahi está habilitado.
 
 As sessões iniciam as CLIs oficiais, sem interceptar ou armazenar logins e tokens do provedor. O usuário conclui a autenticação no terminal do próprio agente. Cada CLI continua sujeita ao seu próprio mecanismo de sandbox, aprovação, plano e cota. A ponte PTY é o escopo do primeiro protótipo; ACP e Codex App Server serão implementados como conectores de protocolo em marcos posteriores.
+
+
+## Cérebro compartilhado e orquestração web
+
+O serviço opcional `ia_suprema.web.brain` mantém o banco `~/.local/share/ia-suprema/brain.sqlite3` com fatos explícitos, tarefas, eventos e decisões de permissão. O painel injeta fatos e resumos recentes em cada tarefa delegada; a memória do HUD Luma permanece separada nesta versão.
+
+O roteador tenta usar o primeiro modelo do Ollama local para selecionar entre executáveis ACP detectados (Goose, Copilot, Kiro, Antigravity) e Codex App Server. Quando o modelo não está disponível, usa fallback determinístico. Um semáforo limita a execução simultânea a uma tarefa por padrão; a fila aceita até oito registros.
+
+Cada tarefa opera em um Git worktree e branch próprios. Pedidos de permissão suportados são mostrados ao usuário, aceitos apenas uma vez ou recusados, com expiração. Após o resultado, o serviço registra diff e `git diff --check`. A integração nunca é automática: exige conclusão, checagem aprovada, HEAD principal inalterado e workspace sem alterações locais; conflito causa abort. O worktree é isolamento de código/branch, **não** sandbox do sistema operacional. Os agentes conservam as permissões e os controles de segurança dos seus próprios CLIs.
+
+A versão atual não treina ou altera os pesos do modelo e não compartilha contexto com sessões PTY comuns nem com a memória desktop Luma. A interoperabilidade com os protocolos precisa ser validada com as versões de CLI no equipamento real.
