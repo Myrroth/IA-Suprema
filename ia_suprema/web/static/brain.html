@@ -22,7 +22,7 @@ button{border:1px solid #3e6877;background:#163243;color:#dffbff;border-radius:8
 <header><div><div class="status">LOCAL INTELLIGENCE · NÚCLEO EXPERIMENTAL</div><h1>IA-Suprema / Cérebro</h1><div class="muted">Memória compartilhada e coordenação de agentes</div></div><a href="/">← Voltar à central</a></header>
 <main>
 <aside class="stack">
-<section class="panel"><h2>Memória compartilhada</h2><p>Fatos que você salvar aqui serão incluídos no contexto das tarefas delegadas.</p>
+<section class="panel"><h2>Memória compartilhada</h2><p>Esta memória é compartilhada com a Luma pelo mesmo SQLite. Fatos salvos em qualquer um dos dois aparecem para o outro; o histórico bruto de conversas continua separado.</p>
 <form id="memoryForm"><div class="field"><label for="memKey">Chave</label><input id="memKey" maxlength="80" placeholder="projeto atual" required></div>
 <div class="field"><label for="memValue">Informação</label><textarea id="memValue" maxlength="600" placeholder="O que a IA deve manter em contexto..." required></textarea></div><button type="submit">Salvar memória</button></form>
 <div class="actions"><button type="button" id="copyContext">Copiar contexto para terminal</button></div>
