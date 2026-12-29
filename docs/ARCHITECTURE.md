@@ -89,7 +89,7 @@ O pacote opcional ia_suprema.web adiciona o painel HTTPS local. FastAPI entrega 
 
 A senha do painel é gerada no primeiro início; somente o hash PBKDF2 com salt é persistido em ~/.config/ia-suprema/web-auth.json. O cookie de sessão é HttpOnly, Secure e SameSite=Strict. O servidor aceita apenas clientes loopback, privados ou link-local. O TLS local é criado por mkcert e o nome de host é anunciado por mDNS quando Avahi está habilitado.
 
-As sessões iniciam as CLIs oficiais, sem interceptar ou armazenar logins e tokens do provedor. O usuário conclui a autenticação no terminal do próprio agente. Cada CLI continua sujeita ao seu próprio mecanismo de sandbox, aprovação, plano e cota. A ponte PTY é o escopo do primeiro protótipo; ACP e Codex App Server serão implementados como conectores de protocolo em marcos posteriores.
+As sessões PTY iniciam as CLIs oficiais, sem interceptar ou armazenar logins e tokens do provedor. O usuário conclui a autenticação no terminal do próprio agente. Cada CLI continua sujeita ao seu próprio mecanismo de sandbox, aprovação, plano e cota. A central também oferece uma página Cérebro com conectores iniciais ACP e Codex App Server para delegar tarefas; consulte a seção seguinte. A interoperabilidade real depende das versões instaladas e ainda requer validação no Acer.
 
 
 ## Cérebro compartilhado e orquestração web
