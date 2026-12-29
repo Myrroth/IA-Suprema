@@ -119,6 +119,27 @@ class ToolExecutor:
                 continue
         return roots
 
+    def project_context(self) -> str:
+        """Identify this installed Luma source tree and its GitHub origin without exposing credentials."""
+        project = Path(__file__).resolve().parents[1]
+        details = [f"código-fonte local: {project}"]
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(project), "remote", "get-url", "origin"],
+                capture_output=True, text=True, timeout=5, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return "; ".join(details)
+        remote = result.stdout.strip() if result.returncode == 0 else ""
+        match = re.search(
+            r"github\\.com[:/]([^/]+)/([^/]+?)(?:\\.git)?$",
+            remote, re.IGNORECASE,
+        )
+        if match:
+            owner, name = match.group(1), match.group(2)
+            details.append(f"repositório GitHub padrão: {owner}/{name}")
+        return "; ".join(details)
+
     def resolve_path(self, raw_path: str, *, must_exist: bool = False) -> Path:
         if not isinstance(raw_path, str) or not raw_path.strip():
             raise SafetyError("Caminho vazio ou inválido.")
