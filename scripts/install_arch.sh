@@ -25,8 +25,9 @@ Categories=Utility;Development;
 StartupNotify=false
 DESKTOP
 
-# The user service remains stopped until the app is launched from KDE.
-# The desktop entry starts it on demand; it is not enabled for login.
+# Start the voice assistant automatically after the graphical session is ready.
+# The listener stays local; the language model is loaded on demand after wake word.
+
 mkdir -p "$HOME/.config/systemd/user"
 cat > "$HOME/.config/systemd/user/luma.service" <<UNIT
 [Unit]
@@ -53,6 +54,7 @@ TimeoutStopSec=10
 WantedBy=default.target
 UNIT
 systemctl --user daemon-reload
+systemctl --user enable luma.service
 
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$HOME/.local/share/applications" || true
@@ -66,6 +68,11 @@ if ! bash "$ROOT/scripts/setup_voice.sh"; then
 fi
 
 echo
-echo "Instalação concluída. Baixe o modelo de linguagem com:"
+echo "Instalação concluída. Luma foi habilitada para iniciar automaticamente no login."
+echo "O detector de voz local fica ativo; o modelo principal só carrega após a palavra de ativação."
+echo "Baixe o modelo de linguagem, se ainda não estiver instalado:"
 echo "  python '$ROOT/scripts/download_model.py'"
-echo "Abra Luma pelo menu de aplicativos. O serviço inicia sob demanda e não é ativado no login."
+echo "Para iniciar agora sem reiniciar:"
+echo "  systemctl --user start luma.service"
+echo "Para desativar a inicialização automática:"
+echo "  systemctl --user disable luma.service"
