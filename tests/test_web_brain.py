@@ -42,7 +42,7 @@ class SharedMemoryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.remember("", "valor")
             with self.assertRaises(ValueError):
-                store.remember("chave", "x" * 2001)
+                store.remember("chave", "x" * 601)
 
     def test_luma_and_brain_share_the_same_facts_table(self):
         with tempfile.TemporaryDirectory() as tmp:
