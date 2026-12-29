@@ -19,21 +19,21 @@ class LocalModelRuntime:
         self._attached_to_external = False
 
     def start(self, startup_timeout: int = 180) -> None:
+        if self.process and self.process.poll() is None and self.ready():
+            return
+        # Desktop Luma and the HTTPS service must share one local llama-server.
+        # Attach before checking local model files or binaries: the other
+        # interface may already have loaded the model and owns that process.
+        if self.ready():
+            self._attached_to_external = True
+            return
+        self._attached_to_external = False
         model = Path(self.settings.model_path).expanduser()
         if not model.is_file():
             raise RuntimeError(f"Modelo não encontrado: {model}. Execute scripts/download_model.py.")
         binary = shutil.which(self.settings.server_binary)
         if not binary:
             raise RuntimeError("llama-server não encontrado. Execute bash scripts/install_arch.sh.")
-        if self.process and self.process.poll() is None and self.ready():
-            return
-        # Desktop Luma and the HTTPS service must share one local llama-server.
-        # Attach to an already healthy loopback server instead of starting a
-        # second model process on the same port or consuming another RAM budget.
-        if self.ready():
-            self._attached_to_external = True
-            return
-        self._attached_to_external = False
         APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
         log_path = APP_DATA_DIR / "llama-server.log"
         self.log_handle = log_path.open("ab")
