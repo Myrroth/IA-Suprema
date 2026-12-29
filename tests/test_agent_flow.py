@@ -169,6 +169,14 @@ class AgentFlowTests(unittest.TestCase):
         self.assertEqual(runtime.calls, 0)
         self.assertFalse(SupremaAgent._is_memory_analysis_request(request))
 
+    def test_default_branch_label_is_not_mistaken_for_a_branch_name(self):
+        arguments = SupremaAgent._github_inspection_arguments(
+            "Consulte owner/repo no GitHub e mostre a branch padrão e os últimos commits.",
+            "",
+        )
+        self.assertIsNotNone(arguments)
+        self.assertEqual(arguments["branch"], "")
+
     def test_autonomous_github_report_returns_verified_result_without_second_model_call(self):
         tools = ToolExecutor(Settings(approved_roots=[str(self.root)], autonomous_mode=True, full_home_access=False))
         agent, runtime = self.make_agent([message("O modelo não deveria ser chamado.")])
