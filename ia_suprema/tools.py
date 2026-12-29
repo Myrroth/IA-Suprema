@@ -142,6 +142,36 @@ class ToolExecutor:
                 continue
         raise SafetyError("Acesso negado: caminho fora das pastas aprovadas.")
 
+    def _guard_self_repository_write(self, raw_path: str) -> None:
+        """Require IA-Suprema source edits to happen inside a dedicated task worktree."""
+        target = self.resolve_path(raw_path, must_exist=False)
+        probe = target if target.is_dir() else target.parent
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(probe), "rev-parse", "--show-toplevel"],
+                capture_output=True, text=True, timeout=5, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return
+        if result.returncode:
+            return
+        root = Path(result.stdout.strip()).resolve()
+        if not (root / "ia_suprema" / "agent.py").is_file():
+            return
+        # A worktree created by BrainService is exactly:
+        # <repository>/.suprema-worktrees/<task-id>
+        if root.parent.name != ".suprema-worktrees" or not (root.parent.parent / ".git").exists():
+            raise SafetyError(
+                "Alterações no código da própria IA-Suprema precisam ser feitas em um "
+                "worktree isolado criado pela Luma, nunca diretamente no workspace principal."
+            )
+        branch = subprocess.run(
+            ["git", "-C", str(root), "branch", "--show-current"],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+        if branch.returncode or not branch.stdout.strip().startswith("ia-suprema/"):
+            raise SafetyError("O worktree de autoaperfeiçoamento precisa usar uma branch ia-suprema/*.")
+
     def validate(self, name: str, arguments: dict[str, Any]) -> None:
         spec = next((item for item in TOOL_CATALOG if item["name"] == name), None)
         if not spec or not isinstance(arguments, dict):
@@ -165,10 +195,20 @@ class ToolExecutor:
         if name == "apply_text_changes":
             if set(arguments) != {"changes"}:
                 raise SafetyError("A ferramenta de alterações múltiplas aceita apenas 'changes'.")
-            self._prepare_text_changes(arguments["changes"])
+            prepared = self._prepare_text_changes(arguments["changes"])
+            for item in prepared:
+                self._guard_self_repository_write(str(item["path"]))
             return
         if any(not isinstance(value, str) or len(value) > 120000 for value in arguments.values()):
             raise SafetyError("Argumento inválido ou grande demais.")
+        if name in {
+            "create_directory", "create_file", "edit_text", "replace_file",
+            "rename_path", "send_to_trash",
+        }:
+            self._guard_self_repository_write(arguments["path"])
+        elif name == "move_path":
+            self._guard_self_repository_write(arguments["path"])
+            self._guard_self_repository_write(arguments["destination"])
         if name == "remember_fact":
             if not 1 <= len(arguments["key"].strip()) <= 80 or not 1 <= len(arguments["value"].strip()) <= 600:
                 raise SafetyError("A memória deve ter título de até 80 e conteúdo de até 600 caracteres.")
