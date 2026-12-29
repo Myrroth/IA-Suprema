@@ -229,3 +229,9 @@ __marimo__/
 *.onnx.json
 *.zip
 evals/results/
+
+
+# Certificados e segredos locais de desenvolvimento
+*.key
+*.crt
+.suprema-local/

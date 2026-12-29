@@ -45,3 +45,22 @@ O lançador exige cgroup v2 e systemd do usuário. Se não conseguir impor 4 GiB
 A meta é melhoria supervisionada e mensurável, não repetir o benchmark cegamente. O avaliador atual executa a matriz de casos e mede comportamento; ele não treina os pesos. O protocolo, os comandos e a distinção entre avaliação e fine-tuning estão em [docs/TRAINING.md](docs/TRAINING.md). A inferência final continuará limitada a 4 GiB.
 
 O arquivo do modelo é distribuído separadamente e tem seus próprios termos de licença. Consulte a página do fornecedor antes de redistribuir os pesos.
+
+
+## Protótipo de servidor web
+
+A IA-Suprema agora inclui uma central HTTPS local para detectar, iniciar, acompanhar e encerrar CLIs de agentes no navegador. O protótipo conecta Codex, Devin CLI, Antigravity, GitHub Copilot CLI, Kiro CLI, Claude Code, Goose, Aider e modelos Ollama instalados, cada um em seu próprio pseudo-terminal.
+
+Na raiz do repositório, no CachyOS/Arch:
+
+~~~bash
+sudo pacman -S --needed uv mkcert nss avahi nss-mdns
+sudo systemctl enable --now avahi-daemon
+uv sync --extra web
+bash scripts/setup_web_tls.sh
+bash scripts/run_web.sh
+~~~
+
+Na primeira execução, guarde a senha inicial mostrada no terminal. Abra o endereço HTTPS .local exibido pelo servidor. Para iniciar com o KDE depois de validar o funcionamento, execute **bash scripts/install_web_service.sh**.
+
+O protótipo usa as CLIs e os logins oficiais; não armazena credenciais de fornecedores. Ele oferece sessões interativas pelo navegador, ainda não um chat ACP unificado ou delegação automática entre agentes. Limita por padrão duas sessões simultâneas e restringe o workspace à raiz do repositório. Consulte [docs/WEB_SERVER.md](docs/WEB_SERVER.md) para requisitos, segurança, acesso à rede local e próximos marcos.

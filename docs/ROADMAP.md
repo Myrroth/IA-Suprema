@@ -79,3 +79,19 @@ O protocolo dos ciclos e a separação entre benchmark e fine-tuning estão desc
 - [ ] Guardar internamente título, domínio, data e trecho usado para auditoria e verificação.
 - [ ] Mostrar por padrão somente uma síntese própria, em linguagem natural, sem links ou citações visíveis; nunca inventar fatos quando fontes confiáveis não sustentarem a resposta.
 - [ ] Permitir que o usuário peça para ver as fontes ou abra a página no Brave, sem exibi-las automaticamente.
+
+
+## Marco 8 — Painel web e sessões de agentes (protótipo 0.1)
+
+- [x] Criar servidor FastAPI com HTTPS local e autenticação própria.
+- [x] Criar painel responsivo com status, agentes disponíveis, sessões e terminal no navegador.
+- [x] Detectar CLIs instaladas sem afirmar que uma conta está autenticada quando isso não foi verificado.
+- [x] Iniciar/encerrar CLIs em sessões PTY com transporte WebSocket.
+- [x] Restringir executáveis a uma lista conhecida e o workspace ao repositório autorizado.
+- [x] Limitar sessões simultâneas para proteger a RAM do notebook.
+- [x] Documentar TLS, mDNS, serviço systemd do usuário e limites de integração.
+- [ ] Validar o servidor, TUI, certificados e terminais no Acer/CachyOS real.
+- [ ] Implementar ACP para Antigravity, Copilot e Kiro, com permissões e streaming nativos.
+- [ ] Implementar Codex App Server e fluxo de autenticação/sessões/eventos.
+- [ ] Criar chat unificado, delegação entre agentes e memória/contexto compartilhados.
+- [ ] Adicionar worktrees por tarefa, revisão de diff e aprovação antes de mesclar.

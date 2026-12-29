@@ -81,3 +81,12 @@ Aplicativos externos, Konsole, arquivos e jogos Godot são iniciados por systemd
 
 ## Diagnóstico offline
 `python scripts/diagnose.py` verifica Python/Tkinter, llama-server, cgroup v2, systemd do usuário, hash do GGUF, dependências de voz, integração do desktop, porta local e telemetria disponível. Pode salvar relatório JSON; não faz chamadas de rede nem inclui caminhos pessoais no relatório.
+
+
+## Servidor web e sessões de agentes
+
+O pacote opcional ia_suprema.web adiciona o painel HTTPS local. FastAPI entrega os assets estáticos; WebSocket encaminha bytes de sessões PTY aos terminais xterm.js no navegador. A camada AgentManager mantém uma lista fechada de executáveis (Codex, Devin, Antigravity, Copilot, Kiro, Claude Code, Goose, Aider e Ollama), detecta instalações pelo PATH e limita o número de sessões ativas. O workspace inicial é a raiz do repositório e caminhos externos são recusados.
+
+A senha do painel é gerada no primeiro início; somente o hash PBKDF2 com salt é persistido em ~/.config/ia-suprema/web-auth.json. O cookie de sessão é HttpOnly, Secure e SameSite=Strict. O servidor aceita apenas clientes loopback, privados ou link-local. O TLS local é criado por mkcert e o nome de host é anunciado por mDNS quando Avahi está habilitado.
+
+As sessões iniciam as CLIs oficiais, sem interceptar ou armazenar logins e tokens do provedor. O usuário conclui a autenticação no terminal do próprio agente. Cada CLI continua sujeita ao seu próprio mecanismo de sandbox, aprovação, plano e cota. A ponte PTY é o escopo do primeiro protótipo; ACP e Codex App Server serão implementados como conectores de protocolo em marcos posteriores.

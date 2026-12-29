@@ -1,0 +1,298 @@
+from __future__ import annotations
+
+import argparse
+import asyncio
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import socket
+import time
+from pathlib import Path
+from typing import Any
+
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .agents import AgentManager, is_lan_or_local
+
+
+PACKAGE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = PACKAGE_DIR / "static"
+CONFIG_DIR = Path.home() / ".config" / "ia-suprema"
+AUTH_FILE = CONFIG_DIR / "web-auth.json"
+SESSION_COOKIE = "ia_suprema_session"
+SESSION_TTL = 12 * 60 * 60
+PBKDF2_ROUNDS = 310_000
+
+
+def _password_record(password: str, salt: bytes) -> dict[str, Any]:
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ROUNDS)
+    return {"salt": salt.hex(), "digest": digest.hex(), "rounds": PBKDF2_ROUNDS}
+
+
+def ensure_password_file(reset: bool = False) -> str | None:
+    """Create a one-time initial password; only its salted hash is persisted."""
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    if reset and AUTH_FILE.exists():
+        AUTH_FILE.unlink()
+    if AUTH_FILE.exists():
+        return None
+    password = secrets.token_urlsafe(18)
+    record = _password_record(password, secrets.token_bytes(16))
+    temporary = AUTH_FILE.with_suffix(".tmp")
+    temporary.write_text(json.dumps(record), encoding="utf-8")
+    os.chmod(temporary, 0o600)
+    temporary.replace(AUTH_FILE)
+    return password
+
+
+def verify_password(password: str) -> bool:
+    try:
+        record = json.loads(AUTH_FILE.read_text(encoding="utf-8"))
+        rounds = int(record.get("rounds", PBKDF2_ROUNDS))
+        salt = bytes.fromhex(record["salt"])
+        expected = bytes.fromhex(record["digest"])
+        actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, rounds)
+        return hmac.compare_digest(actual, expected)
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+
+
+class LoginPayload(BaseModel):
+    password: str = Field(min_length=1, max_length=256)
+
+
+class StartPayload(BaseModel):
+    workspace: str | None = Field(default=None, max_length=2048)
+    model: str | None = Field(default=None, max_length=160)
+
+
+def create_app(manager: AgentManager | None = None) -> FastAPI:
+    app = FastAPI(title="IA-Suprema Web", docs_url=None, redoc_url=None)
+    app.state.manager = manager or AgentManager()
+    app.state.sessions: dict[str, float] = {}
+    app.state.login_failures: dict[str, tuple[int, float]] = {}
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    def valid_session(token: str | None) -> bool:
+        if not token:
+            return False
+        expiry = app.state.sessions.get(token)
+        if not expiry:
+            return False
+        if expiry < time.time():
+            app.state.sessions.pop(token, None)
+            return False
+        return True
+
+    async def require_login(request: Request) -> None:
+        if not is_lan_or_local(request.client.host if request.client else None):
+            raise HTTPException(status_code=403, detail="Acesso permitido somente pela máquina ou rede local.")
+        if not valid_session(request.cookies.get(SESSION_COOKIE)):
+            raise HTTPException(status_code=401, detail="Faça login para continuar.")
+
+    @app.middleware("http")
+    async def local_network_only(request: Request, call_next):
+        if not is_lan_or_local(request.client.host if request.client else None):
+            return JSONResponse(
+                {"detail": "Acesso permitido somente pela máquina ou rede local."},
+                status_code=403,
+            )
+        return await call_next(request)
+
+    @app.get("/")
+    async def index():
+        return FileResponse(STATIC_DIR / "index.html")
+
+    @app.post("/api/login")
+    async def login(payload: LoginPayload, request: Request):
+        address = request.client.host if request.client else "unknown"
+        attempts, locked_until = app.state.login_failures.get(address, (0, 0.0))
+        if locked_until > time.time():
+            raise HTTPException(status_code=429, detail="Muitas tentativas. Aguarde alguns segundos.")
+        if not verify_password(payload.password):
+            attempts += 1
+            delay = 30.0 if attempts >= 6 else 0.0
+            app.state.login_failures[address] = (0 if delay else attempts, time.time() + delay)
+            raise HTTPException(status_code=401, detail="Senha incorreta.")
+        app.state.login_failures.pop(address, None)
+        token = secrets.token_urlsafe(32)
+        app.state.sessions[token] = time.time() + SESSION_TTL
+        response = JSONResponse({"ok": True, "expires_in": SESSION_TTL})
+        response.set_cookie(
+            SESSION_COOKIE, token, max_age=SESSION_TTL, httponly=True,
+            secure=True, samesite="strict", path="/",
+        )
+        return response
+
+    @app.post("/api/logout", dependencies=[Depends(require_login)])
+    async def logout(request: Request):
+        token = request.cookies.get(SESSION_COOKIE)
+        if token:
+            app.state.sessions.pop(token, None)
+        response = JSONResponse({"ok": True})
+        response.delete_cookie(
+            SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="strict"
+        )
+        return response
+
+    @app.get("/api/status", dependencies=[Depends(require_login)])
+    async def status():
+        current = app.state.manager
+        active = sum(1 for item in current.public_sessions() if item["running"])
+        return {
+            "name": "IA-Suprema",
+            "version": "0.1.0-prototype",
+            "hostname": socket.gethostname(),
+            "workspace": str(current.workspace),
+            "active_sessions": active,
+            "max_sessions": current.max_sessions,
+            "https": True,
+        }
+
+    @app.get("/api/agents", dependencies=[Depends(require_login)])
+    async def agents():
+        return {"agents": app.state.manager.catalog()}
+
+    @app.get("/api/sessions", dependencies=[Depends(require_login)])
+    async def sessions():
+        return {"sessions": app.state.manager.public_sessions()}
+
+    @app.post("/api/agents/{agent_id}/start", dependencies=[Depends(require_login)])
+    async def start_agent(agent_id: str, payload: StartPayload):
+        try:
+            session = await app.state.manager.start(agent_id, payload.workspace, payload.model)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {
+            "session": {
+                "id": session.id,
+                "agent_id": session.agent_id,
+                "agent_name": session.agent_name,
+                "workspace": session.workspace,
+                "running": True,
+            }
+        }
+
+    @app.post("/api/sessions/{session_id}/stop", dependencies=[Depends(require_login)])
+    async def stop_session(session_id: str):
+        stopped = await app.state.manager.stop(session_id)
+        if not stopped:
+            raise HTTPException(status_code=404, detail="Sessão não encontrada.")
+        return {"ok": True}
+
+    @app.websocket("/ws/sessions/{session_id}")
+    async def terminal_socket(websocket: WebSocket, session_id: str):
+        if not is_lan_or_local(websocket.client.host if websocket.client else None):
+            await websocket.close(code=4403)
+            return
+        token = websocket.cookies.get(SESSION_COOKIE)
+        if not valid_session(token):
+            await websocket.close(code=4401)
+            return
+        session = app.state.manager.sessions.get(session_id)
+        if not session:
+            await websocket.close(code=4404)
+            return
+        await websocket.accept()
+        history = list(session.history)
+        cutoff = history[-1][0] if history else 0
+        for _, chunk in history:
+            await websocket.send_json({"type": "output", "data": chunk})
+        await websocket.send_json({
+            "type": "state",
+            "running": not session.finished and session.process.returncode is None,
+            "agent": session.agent_name,
+        })
+        output_task = asyncio.create_task(session.output_queue.get())
+        input_task = asyncio.create_task(websocket.receive_json())
+        try:
+            while True:
+                done, _ = await asyncio.wait(
+                    {output_task, input_task},
+                    timeout=0.5,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if not done:
+                    if session.finished and session.output_queue.empty():
+                        await websocket.send_json({"type": "state", "running": False})
+                        break
+                    continue
+                if output_task in done:
+                    sequence, chunk = output_task.result()
+                    if sequence > cutoff:
+                        await websocket.send_json({"type": "output", "data": chunk})
+                    output_task = asyncio.create_task(session.output_queue.get())
+                if input_task in done:
+                    message = input_task.result()
+                    kind = message.get("type") if isinstance(message, dict) else None
+                    if kind == "input":
+                        await app.state.manager.write(session_id, str(message.get("data", "")))
+                    elif kind == "resize":
+                        await app.state.manager.resize(
+                            session_id, message.get("columns", 112), message.get("rows", 34)
+                        )
+                    input_task = asyncio.create_task(websocket.receive_json())
+                if session.finished and session.output_queue.empty():
+                    await websocket.send_json({"type": "state", "running": False})
+                    break
+        except (WebSocketDisconnect, RuntimeError, ValueError, OSError):
+            pass
+        finally:
+            for task in (output_task, input_task):
+                task.cancel()
+
+    @app.on_event("shutdown")
+    async def shutdown():
+        await app.state.manager.stop_all()
+
+    return app
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Servidor HTTPS local da IA-Suprema.")
+    parser.add_argument("--host", default="0.0.0.0", help="Interface de rede (padrão: interfaces locais).")
+    parser.add_argument("--port", type=int, default=8443)
+    parser.add_argument("--workspace", default=None, help="Pasta raiz autorizada para sessões de agentes.")
+    parser.add_argument("--max-sessions", type=int, default=2, choices=(1, 2, 3))
+    parser.add_argument("--cert", default=str(CONFIG_DIR / "tls" / "server.crt"))
+    parser.add_argument("--key", default=str(CONFIG_DIR / "tls" / "server.key"))
+    parser.add_argument("--reset-password", action="store_true", help="Gera uma nova senha inicial.")
+    args = parser.parse_args()
+
+    first_password = ensure_password_file(reset=args.reset_password)
+    cert, key = Path(args.cert).expanduser(), Path(args.key).expanduser()
+    if not cert.is_file() or not key.is_file():
+        raise SystemExit("Certificado HTTPS não encontrado. Execute primeiro: bash scripts/setup_web_tls.sh")
+    workspace = Path(args.workspace).expanduser() if args.workspace else None
+    manager = AgentManager(workspace=workspace, max_sessions=args.max_sessions)
+    print("\nIA-Suprema Web — servidor local")
+    print(f"Workspace autorizado: {manager.workspace}")
+    print(f"Endereço: https://{socket.gethostname()}.local:{args.port}")
+    print("Acesso restrito a clientes locais e protegido por senha.")
+    if first_password:
+        print("\nSENHA INICIAL (guarde agora; ela não será exibida novamente):")
+        print(first_password)
+        print(f"Hash de autenticação: {AUTH_FILE}")
+    print("\nPressione Ctrl+C para encerrar o servidor.\n")
+    try:
+        import uvicorn
+    except ImportError as exc:
+        raise SystemExit("Dependências web ausentes. Execute: uv sync --extra web") from exc
+    uvicorn.run(
+        create_app(manager), host=args.host, port=args.port,
+        ssl_certfile=str(cert), ssl_keyfile=str(key),
+        access_log=False, server_header=False,
+    )
+
+
+if __name__ == "__main__":
+    main()
