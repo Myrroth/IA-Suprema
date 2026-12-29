@@ -16,20 +16,18 @@ from tkinter import filedialog, messagebox, scrolledtext
 
 from .agent import SupremaAgent
 from .formatting import markdown_segments
-from .hud import bounded_height, clamp_position
+from .hud import HUD_HEIGHT, HUD_WIDTH, clamp_position
 from .config import DEFAULT_DB, Settings, VISION_PROJECTOR
 from .memory import ConversationMemory
-from .memory_monitor import read_memory_peak_bytes, read_memory_stats
 from .runtime import LocalModelRuntime
 from .tools import ToolExecutor
 from .voice import VoiceController, VOICE_MODEL_DIR, normalize_phrase
-from .window_shape import apply_circular_window_shape
 
-BG, PANEL, ALT = "#15171C", "#1D2027", "#292E38"
-FG, MUTED, ACCENT, PURPLE, RED = "#ECEFF3", "#A5ADB8", "#CDD3DC", "#9BA7B7", "#F28B82"
+BG, PANEL, ALT = "#06121D", "#0A1D2B", "#103448"
+FG, MUTED, ACCENT, PURPLE, RED = "#DDF7FF", "#82A9B9", "#46DDF4", "#A5A2FF", "#FF8193"
 
 
-class SupremaApp:
+class LumaApp:
     def __init__(self, root: tk.Tk):
         self.root = root
         # Keep the full chat hidden from the first frame; Luma starts in her
@@ -91,172 +89,23 @@ class SupremaApp:
         self._hud_alpha_supported = True
         self._build()
         self._build_hud()
-        self._append("system", "Olá! Sou a Luma. Estou em segundo plano e só abro o orbe quando você me chama.")
-        if self.settings.full_home_access:
-            self._append("system", "Acesso à pasta pessoal habilitado.")
-        elif self.settings.approved_roots:
-            self._append("system", "Acesso habilitado: " + self._roots_summary() + ".")
-        else:
-            self._append("system", "Ative o acesso à pasta pessoal ou adicione uma pasta para eu trabalhar nos seus arquivos.")
-        self._append("system", "Autonomia contínua ativa." if self.settings.autonomous_mode else "Autonomia contínua desativada; as ações pedirão aprovação.")
-        if self.settings.desktop_access_enabled:
-            self._append(
-                "system",
-                "Acesso visual ao desktop ativado: leio somente nomes e estados dos controles, "
-                "sem conteúdo digitado ou cliques.",
-            )
+        self._append("system", "Luma conectada. Diga “Luma” para me chamar.")
         root.protocol("WM_DELETE_WINDOW", self.hide_main_window)
         root.after(100, self._activate_voice_on_startup)
         root.after(200, self._poll_voice)
 
-    def _poll_memory(self) -> None:
-        if self.root.state() == "withdrawn":
-            return
-        stats = read_memory_stats()
-        if stats is None:
-            self.memory_label.configure(text="RAM • limite não confirmado", fg=RED)
-        else:
-            used, limit = stats
-            used_gib = used / (1024 ** 3)
-            limit_gib = limit / (1024 ** 3)
-            peak = read_memory_peak_bytes()
-            peak_text = f" • pico {peak / (1024 ** 3):.2f}" if peak is not None else ""
-            color = RED if used >= limit * 0.9 else ACCENT
-            self.memory_label.configure(
-                text=f"RAM {used_gib:.2f} / {limit_gib:.1f} GiB{peak_text}",
-                fg=color,
-            )
-        if self.root.winfo_exists() and self.root.state() != "withdrawn":
-            self.root.after(2000, self._poll_memory)
-
     def _build(self) -> None:
-        header = tk.Frame(self.root, bg=BG, padx=22, pady=16)
-        header.pack(fill="x")
-        brand = tk.Frame(header, bg=BG)
-        brand.pack(side="left", fill="x", expand=True)
-        tk.Label(brand, text="LUMA", bg=BG, fg=ACCENT, font=("Noto Sans", 18, "bold")).pack(anchor="w")
-        tk.Label(brand, text="Assistente local • voz • automação", bg=BG, fg=MUTED, font=("Noto Sans", 9)).pack(anchor="w")
-        self.status = tk.Label(header, text="INICIANDO", bg=ALT, fg=ACCENT, padx=12, pady=7, font=("Noto Sans", 9, "bold"), highlightthickness=1, highlightbackground=ACCENT)
-        self.status.pack(side="right")
-        self.context_label = tk.Label(
-            header, text=f"CONTEXTO {self.settings.context_size // 1024}K",
-            bg=BG, fg=MUTED, padx=8, font=("Noto Sans", 9),
-        )
-        self.context_label.pack(side="right", padx=(0, 6))
-        self.memory_label = tk.Label(header, text="RAM -- / 4 GiB", bg=BG, fg=MUTED, padx=8, font=("Noto Sans", 9))
-        self.memory_label.pack(side="right", padx=(0, 10))
-
-        toolbar = tk.Frame(self.root, bg=PANEL, padx=14, pady=9, highlightthickness=1, highlightbackground="#414955")
-        toolbar.pack(fill="x", padx=18)
-
-        permissions = tk.Frame(
-            self.root, bg=PANEL, padx=14, pady=5,
-            highlightthickness=1, highlightbackground="#414955",
-        )
-        permissions.pack(fill="x", padx=18, pady=(4, 0))
+        """Prepare settings state; the floating HUD is the only visible interface."""
         self.autonomy_var = tk.BooleanVar(value=self.settings.autonomous_mode)
-        self.autonomy_check = tk.Checkbutton(
-            permissions, text="Autonomia contínua", variable=self.autonomy_var,
-            command=self.set_autonomy_mode, bg=PANEL, fg=ACCENT,
-            selectcolor=ALT, activebackground=PANEL, activeforeground=FG,
-            font=("Noto Sans", 9), relief="flat",
-        )
-        self.autonomy_check.pack(side="left", padx=(0, 18))
         self.home_access_var = tk.BooleanVar(value=self.settings.full_home_access)
-        self.home_access_check = tk.Checkbutton(
-            permissions, text="Acesso à pasta pessoal", variable=self.home_access_var,
-            command=self.set_home_access, bg=PANEL, fg=MUTED,
-            selectcolor=ALT, activebackground=PANEL, activeforeground=FG,
-            font=("Noto Sans", 9), relief="flat",
-        )
-        self.home_access_check.pack(side="left")
         self.desktop_access_var = tk.BooleanVar(
             value=self.settings.desktop_access_enabled
         )
-        self.desktop_access_check = tk.Checkbutton(
-            permissions, text="Acesso visual ao desktop",
-            variable=self.desktop_access_var, command=self.set_desktop_access,
-            bg=PANEL, fg=MUTED, selectcolor=ALT,
-            activebackground=PANEL, activeforeground=FG,
-            font=("Noto Sans", 9), relief="flat",
+        self.voice_autostart_var = tk.BooleanVar(
+            value=self.settings.voice_autostart
         )
-        self.desktop_access_check.pack(side="left", padx=(18, 0))
-        tk.Button(toolbar, text="＋ Autorizar pasta", command=self.add_workspace, bg=ALT, fg=FG, relief="flat", padx=12, pady=7).pack(side="left")
-        tk.Button(toolbar, text="Gerenciar acessos", command=self.manage_workspaces, bg=ALT, fg=FG, relief="flat", padx=10, pady=7).pack(side="left", padx=(8, 0))
-        tk.Button(toolbar, text="Memórias", command=self.manage_memories, bg=ALT, fg=FG, relief="flat", padx=10, pady=7).pack(side="left", padx=(8, 0))
-        tk.Button(toolbar, text="Microfone", command=self.manage_microphone, bg=ALT, fg=FG, relief="flat", padx=10, pady=7).pack(side="left", padx=(8, 0))
-        self.roots_label = tk.Label(toolbar, text=self._roots_summary(), bg=PANEL, fg=MUTED, font=("Noto Sans", 9), anchor="w")
-        self.roots_label.pack(side="left", padx=12, fill="x", expand=True)
-        tk.Button(toolbar, text="Limpar conversa", command=self.clear_conversation, bg=ALT, fg=FG, relief="flat", padx=10, pady=7).pack(side="right")
-        self.voice_button = tk.Button(toolbar, text="Ativar voz", command=self.toggle_voice, bg=ALT, fg=ACCENT, relief="flat", padx=10, pady=7)
-        self.voice_button.pack(side="right", padx=(0, 8))
-        self.voice_autostart_var = tk.BooleanVar(value=self.settings.voice_autostart)
-        self.voice_autostart_check = tk.Checkbutton(
-            toolbar, text="Ouvir ao iniciar", variable=self.voice_autostart_var,
-            command=self.set_voice_autostart, bg=PANEL, fg=MUTED,
-            selectcolor=ALT, activebackground=PANEL, activeforeground=FG,
-            font=("Noto Sans", 9), relief="flat",
-        )
-        self.voice_autostart_check.pack(side="right", padx=(0, 8))
-
-        body = tk.Frame(self.root, bg=BG, padx=18, pady=14)
-        body.pack(fill="both", expand=True)
-        self.chat = scrolledtext.ScrolledText(
-            body, wrap="word", state="disabled", bg=PANEL, fg=FG,
-            insertbackground=ACCENT, relief="flat", borderwidth=0,
-            highlightthickness=1, highlightbackground="#414955",
-            padx=18, pady=16, font=("Noto Sans", 10),
-        )
-        self.chat.pack(fill="both", expand=True)
-        for tag, color in (("user", ACCENT), ("assistant", FG), ("system", MUTED), ("result", MUTED), ("action", PURPLE), ("error", RED)):
-            self.chat.tag_config(tag, foreground=color)
-        self.chat.tag_config("md_bold", font=("Noto Sans", 10, "bold"))
-        self.chat.tag_config("md_italic", font=("Noto Sans", 10, "italic"))
-        self.chat.tag_config("md_heading", font=("Noto Sans", 11, "bold"), foreground=ACCENT, spacing1=5)
-        self.chat.tag_config("md_quote", foreground=MUTED, lmargin1=16, lmargin2=24)
-        self.chat.tag_config("md_list", lmargin1=12, lmargin2=26)
-        self.chat.tag_config("md_code", font=("monospace", 9), background=ALT)
-        self.chat.tag_config("md_rule", foreground="#596271")
-        self.chat.tag_config("typing_cursor", foreground=ACCENT, font=("Noto Sans", 11, "bold"))
-
-        self.action_bar = tk.Frame(self.root, bg=BG, padx=18, pady=4)
-        self.approve = tk.Button(
-            self.action_bar, text="Autorizar e executar", command=self.approve_action,
-            bg=ACCENT, fg=BG, relief="flat", padx=14, pady=8,
-            activebackground="#E0E4EA", activeforeground=BG,
-            font=("Noto Sans", 9, "bold"),
-        )
-        self.reject = tk.Button(
-            self.action_bar, text="Recusar", command=self.reject_action,
-            bg=ALT, fg=FG, relief="flat", padx=14, pady=8,
-        )
-
-        composer = tk.Frame(self.root, bg=PANEL, padx=12, pady=12, highlightthickness=1, highlightbackground="#414955")
-        composer.pack(fill="x", padx=18, pady=(5, 16))
-        self.image_button = tk.Button(
-            composer, text="Anexar imagem", command=self.choose_image,
-            bg=ALT, fg=ACCENT, relief="flat", padx=10, pady=8,
-        )
-        self.image_button.pack(side="left", padx=(0, 8))
-        self.image_attachment_label = tk.Label(
-            composer, text="", bg=PANEL, fg=MUTED,
-            font=("Noto Sans", 8), anchor="w",
-        )
-        self.image_attachment_label.pack(side="left", padx=(0, 6))
-        self.image_clear_button = tk.Button(
-            composer, text="Remover", command=self.clear_image,
-            bg=ALT, fg=RED, relief="flat", padx=7, pady=8, state="disabled",
-        )
-        self.image_clear_button.pack(side="left", padx=(0, 8))
-        self.entry = tk.Entry(composer, bg=ALT, fg=FG, insertbackground=ACCENT, relief="flat", highlightthickness=1, highlightbackground="#414955", highlightcolor=ACCENT, font=("Noto Sans", 11))
-        self.entry.pack(side="left", fill="x", expand=True, ipady=10, padx=(0, 10))
-        self.entry.bind("<Return>", lambda _event: self.send())
-        self.send_button = tk.Button(
-            composer, text="Enviar  ➤", command=self.send, bg=ACCENT,
-            fg=BG, activebackground="#E0E4EA", activeforeground=BG,
-            relief="flat", padx=18, pady=9, font=("Noto Sans", 9, "bold"),
-        )
-        self.send_button.pack(side="right")
+        # Kept only for permission callbacks; it is never packed or displayed.
+        self.roots_label = tk.Label(self.root, text=self._roots_summary())
 
     def _roots_summary(self) -> str:
         if self.settings.full_home_access:
@@ -462,7 +311,7 @@ class SupremaApp:
                         serial, start_mark, end_mark, answer, progress
                     )
                     if progress >= 1.0:
-                        self._schedule_hud_hide(4500)
+                        self._schedule_hud_hide(12000)
                         self._schedule_model_idle_unload()
 
                 self.root.after(0, render)
@@ -478,69 +327,308 @@ class SupremaApp:
             self._render_assistant_stream(
                 serial, start_mark, end_mark, answer, 1.0
             )
-            self._schedule_hud_hide(10000)
+            self._schedule_hud_hide(15000)
             self._schedule_model_idle_unload()
 
     def _build_hud(self) -> None:
-        """Create a genuinely circular, initially hidden voice orb."""
+        """Build Luma's single frameless, always-on-top desktop HUD."""
         hud = tk.Toplevel(self.root)
         self.hud = hud
         hud.withdraw()
         hud.title("Luma")
         hud.overrideredirect(True)
-        hud.configure(bg="#10141B")
+        hud.configure(bg=BG)
         try:
             hud.attributes("-topmost", True)
         except tk.TclError:
             pass
         try:
-            hud.attributes("-alpha", 0.0)
+            hud.attributes("-alpha", 0.97)
         except tk.TclError:
             self._hud_alpha_supported = False
 
-        size = 128
         screen_width = hud.winfo_screenwidth()
         screen_height = hud.winfo_screenheight()
-        x = max(12, screen_width - size - 36)
-        y = max(12, screen_height - size - 150)
+        x = max(16, screen_width - HUD_WIDTH - 54)
+        y = max(16, (screen_height - HUD_HEIGHT) // 2)
         self._hud_position = (x, y)
-        hud.geometry(f"{size}x{size}+{x}+{y}")
+        hud.geometry(f"{HUD_WIDTH}x{HUD_HEIGHT}+{x}+{y}")
+        hud.protocol("WM_DELETE_WINDOW", self.hide_main_window)
 
+        shell = tk.Frame(
+            hud, bg=BG, highlightthickness=1,
+            highlightbackground="#18728D", bd=0,
+        )
+        shell.pack(fill="both", expand=True)
+        header = tk.Frame(shell, bg=BG, padx=18, pady=12)
+        header.pack(fill="x")
+        brand = tk.Frame(header, bg=BG)
+        brand.pack(side="left", fill="x", expand=True)
+        tk.Label(
+            brand, text="L U M A", bg=BG, fg=ACCENT,
+            font=("Noto Sans", 15, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            brand, text="ASSISTENTE PESSOAL  /  PROCESSAMENTO LOCAL",
+            bg=BG, fg=MUTED, font=("Noto Sans", 7, "bold"),
+        ).pack(anchor="w", pady=(1, 0))
+        self.status = tk.Label(
+            header, text="EM ESPERA", bg="#0D2938", fg=ACCENT,
+            padx=10, pady=6, font=("Noto Sans", 8, "bold"),
+            highlightthickness=1, highlightbackground="#185B73",
+        )
+        self.status.pack(side="right", padx=(8, 0))
+        self.voice_button = tk.Button(
+            header, text=("MIC ON" if self.settings.voice_autostart else "MIC OFF"), command=self.toggle_voice,
+            bg=ALT, fg=ACCENT, activebackground="#1B5066",
+            activeforeground=FG, relief="flat", bd=0,
+            padx=10, pady=6, font=("Noto Sans", 8, "bold"),
+        )
+        self.voice_button.pack(side="right", padx=(8, 0))
+        self.settings_button = tk.Button(
+            header, text="⋯", command=self._open_hud_menu,
+            bg=BG, fg=MUTED, activebackground=ALT,
+            activeforeground=FG, relief="flat", bd=0,
+            padx=8, pady=4, font=("Noto Sans", 15, "bold"),
+        )
+        self.settings_button.pack(side="right")
+        close_button = tk.Button(
+            header, text="×", command=self.hide_main_window,
+            bg=BG, fg=MUTED, activebackground="#3A1E2A",
+            activeforeground=RED, relief="flat", bd=0,
+            padx=8, pady=4, font=("Noto Sans", 16),
+        )
+        close_button.pack(side="right", padx=(0, 5))
+        for widget in (header, brand, *brand.winfo_children()):
+            widget.bind("<Button-1>", self._hud_start_drag)
+            widget.bind("<B1-Motion>", self._hud_drag)
+            widget.bind("<ButtonRelease-1>", self._hud_end_drag)
+
+        tk.Frame(shell, bg="#174458", height=1).pack(fill="x")
+        content = tk.Frame(shell, bg=BG, padx=16, pady=12)
+        content.pack(fill="both", expand=True)
+        core = tk.Frame(content, bg=BG, width=202)
+        core.pack(side="left", fill="y", padx=(0, 14))
+        core.pack_propagate(False)
+        tk.Label(
+            core, text="NÚCLEO", bg=BG, fg=MUTED,
+            font=("Noto Sans", 7, "bold"),
+        ).pack(anchor="center", pady=(0, 4))
+
+        canvas_size = 184
         canvas = tk.Canvas(
-            hud, width=size, height=size, bg="#10141B",
-            highlightthickness=0, borderwidth=0,
+            core, width=canvas_size, height=canvas_size,
+            bg=BG, highlightthickness=0, bd=0,
         )
         self._hud_canvas = canvas
-        canvas.pack(fill="both", expand=True)
-        canvas.create_oval(
-            7, 7, 121, 121, fill="#171C25",
-            outline="#687587", width=2,
-        )
+        canvas.pack(anchor="center")
+        center = canvas_size / 2
+        canvas.create_oval(7, 7, 177, 177, outline="#15465D", width=1)
         self._hud_outer_ring_item = canvas.create_oval(
-            13, 13, 115, 115, outline="#3B4655", width=2,
+            17, 17, 167, 167, outline="#24728A", width=2,
         )
         canvas.create_arc(
-            18, 18, 110, 110, start=35, extent=285,
-            style=tk.ARC, outline="#AEB9C8", width=2,
+            21, 21, 163, 163, start=24, extent=278,
+            style=tk.ARC, outline=ACCENT, width=2,
+        )
+        canvas.create_oval(35, 35, 149, 149, outline="#1B536B", width=1)
+        canvas.create_arc(
+            43, 43, 141, 141, start=205, extent=220,
+            style=tk.ARC, outline="#65B9CF", width=1,
+        )
+        import math
+        for angle in range(0, 360, 15):
+            radians = math.radians(angle)
+            inner = 77 if angle % 45 else 73
+            outer = 84
+            x1 = center + math.cos(radians) * inner
+            y1 = center + math.sin(radians) * inner
+            x2 = center + math.cos(radians) * outer
+            y2 = center + math.sin(radians) * outer
+            canvas.create_line(
+                x1, y1, x2, y2,
+                fill="#3B9DB4" if angle % 45 == 0 else "#1D5268",
+                width=2 if angle % 45 == 0 else 1,
+            )
+        canvas.create_oval(
+            57, 57, 127, 127, fill="#0B2433",
+            outline="#287A91", width=1,
         )
         canvas.create_oval(
-            29, 29, 99, 99, fill="#202733",
-            outline="#303B4A", width=1,
+            69, 69, 115, 115, fill="#10364A",
+            outline="#55CBE2", width=1,
         )
         canvas.create_text(
-            64, 53, text="LUMA", fill="#ECEFF3",
-            font=("Noto Sans", 11, "bold"),
+            92, 91, text="L", fill="#E8FCFF",
+            font=("Noto Sans", 24, "bold"),
         )
         self._hud_status_item = canvas.create_text(
-            64, 75, text="EM ESPERA", fill="#A5ADB8",
+            92, 145, text="STANDBY", fill="#83B7C6",
             font=("Noto Sans", 7, "bold"),
         )
         self._hud_indicator_item = canvas.create_oval(
-            91, 25, 101, 35, fill=ACCENT, outline="",
+            145, 26, 155, 36, fill=ACCENT, outline="",
         )
         canvas.bind("<Button-1>", self._hud_start_drag)
         canvas.bind("<B1-Motion>", self._hud_drag)
         canvas.bind("<ButtonRelease-1>", self._hud_end_drag)
+        tk.Label(
+            core, text="ESCUTA LOCAL  •  LUMA",
+            bg=BG, fg="#65A9BC",
+            font=("Noto Sans", 7, "bold"),
+        ).pack(anchor="center", pady=(1, 0))
+
+        channel = tk.Frame(
+            content, bg=PANEL, highlightthickness=1,
+            highlightbackground="#17485D", bd=0,
+        )
+        channel.pack(side="left", fill="both", expand=True)
+        channel_header = tk.Frame(channel, bg=PANEL, padx=12, pady=8)
+        channel_header.pack(fill="x")
+        tk.Label(
+            channel_header, text="CANAL DE COMUNICAÇÃO",
+            bg=PANEL, fg="#7FB7C8",
+            font=("Noto Sans", 8, "bold"),
+        ).pack(side="left")
+        self.hud_hint = tk.Label(
+            channel_header, text="DIGA “LUMA” PARA COMEÇAR",
+            bg=PANEL, fg=MUTED, font=("Noto Sans", 7), anchor="e",
+        )
+        self.hud_hint.pack(side="right", padx=(8, 0))
+
+        self.chat = scrolledtext.ScrolledText(
+            channel, wrap="word", state="disabled",
+            bg="#071722", fg=FG, insertbackground=ACCENT,
+            relief="flat", borderwidth=0, highlightthickness=0,
+            padx=14, pady=12, font=("Noto Sans", 9),
+        )
+        self.chat.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        for tag, color in (
+            ("user", ACCENT), ("assistant", FG), ("system", MUTED),
+            ("result", "#A8D9E5"), ("action", PURPLE), ("error", RED),
+        ):
+            self.chat.tag_config(tag, foreground=color)
+        self.chat.tag_config("md_bold", font=("Noto Sans", 9, "bold"))
+        self.chat.tag_config("md_italic", font=("Noto Sans", 9, "italic"))
+        self.chat.tag_config(
+            "md_heading", font=("Noto Sans", 10, "bold"),
+            foreground=ACCENT, spacing1=5,
+        )
+        self.chat.tag_config("md_quote", foreground=MUTED, lmargin1=16, lmargin2=24)
+        self.chat.tag_config("md_list", lmargin1=12, lmargin2=26)
+        self.chat.tag_config("md_code", font=("monospace", 8), background=ALT)
+        self.chat.tag_config("md_rule", foreground="#356173")
+        self.chat.tag_config(
+            "typing_cursor", foreground=ACCENT,
+            font=("Noto Sans", 10, "bold"),
+        )
+
+        self.action_bar = tk.Frame(shell, bg=BG, padx=22, pady=4)
+        self.approve = tk.Button(
+            self.action_bar, text="CONFIRMAR", command=self.approve_action,
+            bg=ACCENT, fg="#04131C", activebackground="#A7F3FF",
+            activeforeground="#04131C", relief="flat", bd=0,
+            padx=14, pady=7, font=("Noto Sans", 8, "bold"),
+        )
+        self.reject = tk.Button(
+            self.action_bar, text="CANCELAR", command=self.reject_action,
+            bg=ALT, fg=FG, activebackground="#3B2430",
+            activeforeground=RED, relief="flat", bd=0,
+            padx=14, pady=7, font=("Noto Sans", 8, "bold"),
+        )
+        self.action_bar.pack_forget()
+
+        composer = tk.Frame(
+            shell, bg="#081A27", padx=14, pady=10,
+            highlightthickness=1, highlightbackground="#17485D",
+        )
+        composer.pack(fill="x", padx=16, pady=(0, 12))
+        self.composer = composer
+        self.image_button = tk.Button(
+            composer, text="＋", command=self.choose_image,
+            bg=ALT, fg=ACCENT, activebackground="#1B5066",
+            activeforeground=FG, relief="flat", bd=0,
+            padx=10, pady=6, font=("Noto Sans", 12, "bold"),
+        )
+        self.image_button.pack(side="left", padx=(0, 8))
+        self.image_attachment_label = tk.Label(
+            composer, text="", bg="#081A27", fg=MUTED,
+            font=("Noto Sans", 7), anchor="w",
+        )
+        self.image_attachment_label.pack(side="left", padx=(0, 6))
+        self.image_clear_button = tk.Button(
+            composer, text="×", command=self.clear_image,
+            bg=ALT, fg=RED, activebackground="#3A1E2A",
+            activeforeground=RED, relief="flat", bd=0,
+            padx=7, pady=6, state="disabled",
+        )
+        self.image_clear_button.pack(side="left", padx=(0, 8))
+        self.entry = tk.Entry(
+            composer, bg="#102C3D", fg=FG, insertbackground=ACCENT,
+            relief="flat", bd=0, highlightthickness=1,
+            highlightbackground="#1B5268", highlightcolor=ACCENT,
+            font=("Noto Sans", 10),
+        )
+        self.entry.pack(side="left", fill="x", expand=True, ipady=9, padx=(0, 9))
+        self.entry.bind("<Return>", lambda _event: self.send())
+        self.entry.bind("<KeyPress>", self._keep_hud_open)
+        self.send_button = tk.Button(
+            composer, text="ENVIAR  ↗", command=self.send,
+            bg=ACCENT, fg="#04131C",
+            activebackground="#A7F3FF", activeforeground="#04131C",
+            relief="flat", bd=0, padx=14, pady=8,
+            font=("Noto Sans", 8, "bold"),
+        )
+        self.send_button.pack(side="right")
+        tk.Label(
+            shell, text="LUMA  /  PRIVADO  /  EXECUÇÃO LOCAL",
+            bg=BG, fg="#527F90", font=("Noto Sans", 7, "bold"),
+        ).pack(anchor="e", padx=18, pady=(0, 8))
+
+        self.hud_menu = tk.Menu(
+            hud, tearoff=0, bg=PANEL, fg=FG,
+            activebackground=ACCENT, activeforeground="#04131C",
+            relief="flat", bd=0,
+        )
+        self.hud_menu.add_command(
+            label="Selecionar microfone…", command=self.manage_microphone
+        )
+        self.hud_menu.add_command(
+            label="Gerenciar pastas…", command=self.manage_workspaces
+        )
+        self.hud_menu.add_command(
+            label="Adicionar pasta…", command=self.add_workspace
+        )
+        self.hud_menu.add_command(
+            label="Memórias…", command=self.manage_memories
+        )
+        self.hud_menu.add_separator()
+        self.hud_menu.add_command(
+            label="Limpar conversa", command=self.clear_conversation
+        )
+        self.hud_menu.add_command(label="Encerrar Luma", command=self.close)
+
+        hud.bind("<Escape>", lambda _event: self.hide_main_window())
+        hud.bind("<Control-Return>", lambda _event: self.send())
+
+    def _open_hud_menu(self) -> None:
+        if self.hud is None:
+            return
+        try:
+            self.hud_menu.tk_popup(
+                self.settings_button.winfo_rootx(),
+                self.settings_button.winfo_rooty() + self.settings_button.winfo_height(),
+            )
+        finally:
+            self.hud_menu.grab_release()
+
+    def _keep_hud_open(self, _event=None) -> None:
+        if self._hud_hide_timer is not None:
+            try:
+                self.root.after_cancel(self._hud_hide_timer)
+            except tk.TclError:
+                pass
+            self._hud_hide_timer = None
 
     def _hud_start_drag(self, event) -> None:
         if self.hud is None:
@@ -569,23 +657,25 @@ class SupremaApp:
         self.hud.geometry(f"128x128+{x}+{y}")
 
     def _hud_end_drag(self, _event) -> None:
-        moved = self._hud_drag_moved
         self._hud_drag_offset = None
         self._hud_drag_origin = None
         self._hud_drag_moved = False
-        if not moved:
-            self._open_main_window()
+        try:
+            self.entry.focus_set()
+        except tk.TclError:
+            pass
 
     def _resize_hud(self) -> None:
         if self.hud is None:
             return
         try:
             x, y = clamp_position(
-                self._hud_position[0], self._hud_position[1], 128, 128,
+                self._hud_position[0], self._hud_position[1],
+                HUD_WIDTH, HUD_HEIGHT,
                 self.hud.winfo_screenwidth(), self.hud.winfo_screenheight(),
             )
             self._hud_position = (x, y)
-            self.hud.geometry(f"128x128+{x}+{y}")
+            self.hud.geometry(f"{HUD_WIDTH}x{HUD_HEIGHT}+{x}+{y}")
         except tk.TclError:
             pass
 
@@ -595,11 +685,11 @@ class SupremaApp:
         normalized = status.upper()
         if "ERRO" in normalized:
             label = "ERRO"
-        elif "AUTORIZAÇÃO" in normalized or "ATENÇÃO" in normalized:
-            label = "ATENÇÃO"
-        elif "OUVINDO" in normalized:
+        elif any(token in normalized for token in ("AUTORIZAÇÃO", "ATENÇÃO", "CONFIRMAÇÃO")):
+            label = "CONFIRME"
+        elif "OUVINDO" in normalized or "ESCUTA" in normalized:
             label = "OUVINDO"
-        elif any(token in normalized for token in ("ANALISANDO", "PENSANDO", "CARREGANDO")):
+        elif any(token in normalized for token in ("ANALISANDO", "PENSANDO", "CARREGANDO", "PREPARANDO")):
             label = "PENSANDO"
         elif any(token in normalized for token in ("FALANDO", "RESPONDENDO")):
             label = "FALANDO"
@@ -608,11 +698,13 @@ class SupremaApp:
         else:
             label = "PRONTA"
         self._hud_canvas.itemconfigure(self._hud_status_item, text=label)
+        if hasattr(self, "status"):
+            self.status.configure(text=label)
         self._hud_pulse_active = any(
             token in normalized
             for token in (
-                "OUVINDO", "ANALISANDO", "PENSANDO", "RESPONDENDO",
-                "FALANDO", "CARREGANDO",
+                "OUVINDO", "ESCUTA", "ANALISANDO", "PENSANDO",
+                "RESPONDENDO", "FALANDO", "CARREGANDO", "PREPARANDO",
             )
         )
         if self._hud_pulse_active:
@@ -736,6 +828,11 @@ class SupremaApp:
             self._hud_last_question = " ".join(question.split())[:112]
         if answer is not None:
             self._hud_last_answer = " ".join(answer.split())[:260]
+            if hasattr(self, "hud_hint"):
+                hint = " ".join(answer.split())
+                self.hud_hint.configure(
+                    text=hint[:54] + ("…" if len(hint) > 54 else "")
+                )
         self._resize_hud()
         self._set_hud_status(status)
         try:
@@ -747,14 +844,7 @@ class SupremaApp:
                         self._hud_alpha_supported = False
                 self.hud.deiconify()
                 self.hud.update_idletasks()
-            if not self._hud_shape_applied:
-                self._hud_shape_applied = apply_circular_window_shape(
-                    int(self.hud.winfo_id()), 128
-                )
             self.hud.lift()
-        except tk.TclError:
-            pass
-        try:
             self.hud.attributes("-topmost", True)
         except tk.TclError:
             pass
@@ -782,17 +872,18 @@ class SupremaApp:
                 self._finish_hud_hide()
 
     def _open_main_window(self) -> None:
-        self._hide_hud()
+        """Opening Luma reveals the HUD; there is no separate chat window."""
+        self._show_hud(status="PRONTA")
         try:
-            self.root.deiconify()
-            self.root.lift()
-            self.root.focus_force()
-            self.root.after(100, self._poll_memory)
+            self.entry.focus_set()
         except tk.TclError:
             pass
 
     def _status(self, text: str, color: str = PURPLE) -> None:
-        self.status.configure(text=text.upper(), fg=color)
+        try:
+            self.status.configure(text=text.upper(), fg=color)
+        except tk.TclError:
+            pass
 
     def _ensure_model_ready(self) -> None:
         """Load the expensive language model only after a real Luma call."""
@@ -895,7 +986,9 @@ class SupremaApp:
                 ).start()
 
     def add_workspace(self) -> None:
-        selected = filedialog.askdirectory(title="Escolha uma pasta que a IA poderá acessar")
+        selected = filedialog.askdirectory(
+            parent=self.hud, title="Escolha uma pasta que a Luma poderá acessar"
+        )
         if not selected:
             return
         try:
@@ -906,7 +999,7 @@ class SupremaApp:
             self.roots_label.configure(text=self._roots_summary())
             self._append("system", f"Pasta autorizada: {Path(selected).resolve()}")
         except (OSError, ValueError) as exc:
-            messagebox.showerror("Não foi possível autorizar", str(exc), parent=self.root)
+            messagebox.showerror("Não foi possível autorizar", str(exc), parent=self.hud or self.root)
 
     def manage_workspaces(self) -> None:
         if self.busy or self.pending:
@@ -921,7 +1014,7 @@ class SupremaApp:
         dialog.geometry("620x360")
         dialog.minsize(480, 260)
         dialog.configure(bg=BG)
-        dialog.transient(self.root)
+        dialog.transient(self.hud or self.root)
         dialog.grab_set()
 
         tk.Label(
@@ -1215,6 +1308,7 @@ class SupremaApp:
             self._append("system", "Aguarde a tarefa atual terminar antes de anexar outra imagem.")
             return
         selected = filedialog.askopenfilename(
+            parent=self.hud,
             title="Escolha uma imagem para a Luma analisar",
             filetypes=[
                 ("Imagens compatíveis", "*.png *.jpg *.jpeg *.webp"),
@@ -1327,15 +1421,20 @@ class SupremaApp:
         if self.voice.active:
             self.voice.stop()
             self._finish_assistant_stream()
-            self.voice_button.configure(text="Ativar voz", fg=ACCENT)
+            self.voice_button.configure(text="MIC OFF", fg=MUTED)
             self._append("system", "Microfone desligado.")
-            self._status("LOCAL • PRONTA", ACCENT)
-            self._hide_hud()
+            self._status("MICROFONE DESATIVADO", MUTED)
+            self._set_hud_status("PAUSA")
             self._schedule_model_idle_unload()
             return
         self.voice.start()
-        self.voice_button.configure(text="Desativar voz", fg=RED)
-        self._append("system", "Voz ativada. Diga 'Luma' e depois seu pedido. O áudio é processado localmente e não é salvo.")
+        self.voice_button.configure(text="MIC ON", fg=ACCENT)
+        self._append(
+            "system",
+            "Escuta local ativada. Diga “Luma” e depois seu pedido.",
+        )
+        self._status("ESCUTA LOCAL ATIVA", ACCENT)
+        self._set_hud_status("ESCUTA ATIVA")
 
     def _poll_voice(self) -> None:
         while True:
@@ -1586,14 +1685,14 @@ class SupremaApp:
             preview = preview[:14000] + "\n... prévia reduzida para manter a janela responsiva."
         self._append("action", preview)
         self._show_hud(
-            answer="Preciso da sua autorização. Abra o painel principal para revisar a ação.",
-            status="AUTORIZAÇÃO NECESSÁRIA",
+            answer="Revise a ação e confirme ou cancele aqui no HUD.",
+            status="CONFIRMAÇÃO NECESSÁRIA",
         )
-        self.action_bar.pack(fill="x", before=self.root.winfo_children()[-1])
+        self.action_bar.pack(fill="x", before=self.composer, padx=22, pady=(0, 8))
         self.approve.pack(side="left")
         self.reject.pack(side="left", padx=8)
         self.send_button.configure(state="disabled")
-        self._status("AGUARDANDO SUA AUTORIZAÇÃO")
+        self._status("AGUARDANDO CONFIRMAÇÃO")
         self.voice.set_confirmation_pending(True)
         self.voice.speak("Ação pendente. Diga confirmar ação ou cancelar ação.")
 
@@ -1604,6 +1703,8 @@ class SupremaApp:
         else:
             self.pending = None
             self.voice.set_confirmation_pending(False)
+            self.action_bar.pack_forget()
+            self.approve.configure(state="normal")
             self.send_button.configure(state="normal")
             answer = result.get("text", "")
             self._append_assistant_response(answer)
@@ -1692,11 +1793,7 @@ class SupremaApp:
         self._append("system", "Histórico apagado.")
 
     def hide_main_window(self) -> None:
-        """Hide the chat and orb while leaving the wake-word listener resident."""
-        try:
-            self.root.withdraw()
-        except tk.TclError:
-            return
+        """Hide the desktop HUD but keep Luma's wake-word listener running."""
         self._hide_hud()
         if not self.busy and self.pending is None:
             self._schedule_model_idle_unload()
@@ -1744,7 +1841,7 @@ def _notify_systemd_ready() -> None:
 
 def main() -> None:
     root = tk.Tk()
-    app_holder: dict[str, SupremaApp | None] = {"app": None}
+    app_holder: dict[str, LumaApp | None] = {"app": None}
     pending_open = {"value": False}
 
     def show_panel(_signum=None, _frame=None) -> None:
@@ -1772,7 +1869,7 @@ def main() -> None:
     for termination_signal in (signal.SIGTERM, signal.SIGINT):
         signal.signal(termination_signal, shutdown)
 
-    app = SupremaApp(root)
+    app = LumaApp(root)
     app_holder["app"] = app
     if pending_open["value"]:
         root.after(0, app._open_main_window)

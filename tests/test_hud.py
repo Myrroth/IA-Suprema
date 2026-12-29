@@ -1,9 +1,15 @@
 import unittest
 
-from ia_suprema.hud import bounded_height, clamp_position
+from ia_suprema.hud import HUD_HEIGHT, HUD_WIDTH, bounded_height, clamp_position
 
 
 class HudGeometryTests(unittest.TestCase):
+    def test_floating_hud_has_tablet_overlay_dimensions(self):
+        self.assertEqual((HUD_WIDTH, HUD_HEIGHT), (760, 460))
+        self.assertEqual(
+            clamp_position(1200, 500, HUD_WIDTH, HUD_HEIGHT, 1920, 1080),
+            (1160, 500),
+        )
     def test_position_remains_inside_screen(self):
         self.assertEqual(
             clamp_position(1600, 900, 440, 220, 1920, 1080),

@@ -8,7 +8,7 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 
 ## Fundação incluída
 
-- Interface desktop Python/Tkinter, com renderização de Markdown, escrita animada com cursor e efeito de digitação sincronizado à fala.
+- HUD flutuante Python/Tkinter, sem moldura de janela, com núcleo holográfico ciano, conversa integrada e campo de comando no próprio painel.
 - Seleção persistente do microfone, detecção parcial da palavra de ativação durante a escuta normal e encerramento de fala tolerante a pausas.
 - Inferência local por llama.cpp, somente em 127.0.0.1.
 - Modelo inicial Qwen3.5 2B Q4_K_M (arquivo de 1,31 GB), validado por SHA-256.
@@ -25,7 +25,7 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 - Visão local opcional: anexos PNG/JPG/WEBP são analisados pelo Qwen3.5-2B com projetor multimodal local. Ative uma vez com `python scripts/download_vision_model.py` (aprox. 668 MB); as imagens não são guardadas no histórico.
 - Calibração de voz reproduzível: grava 19 comandos no microfone selecionado, compara os perfis Whisper por WER/CER e avalia falsos alarmes da palavra de ativação.
 - Testes unitários e GitHub Actions.
-- Interface em grafite/cinza-prata com um orbe circular, arrastável e pulsante. A Luma fica residente em segundo plano sem abrir janela; o detector Vosk local aguarda a palavra “Luma”. O orbe aparece apenas quando chamada e um clique nele abre a conversa completa. O modelo principal é carregado sob demanda e descarregado após dois minutos sem atividade. A forma circular real usa XShape no X11/XWayland; outros backends podem apresentar apenas o desenho circular.
+- HUD holográfico flutuante, sem janela principal, com núcleo circular animado, conversa e entrada de texto no próprio painel. A Luma fica residente em segundo plano sem mostrar interface; o detector Vosk local aguarda somente a palavra “Luma”. O HUD aparece quando chamada, pode ser arrastado e pode ser ocultado sem desligar a escuta. O modelo principal é carregado sob demanda e descarregado após dois minutos sem atividade.
 
 ## Instalação futura no CachyOS
 
@@ -34,7 +34,7 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 3. Baixe o modelo de linguagem com `python scripts/download_model.py`.
 4. Se algum download de voz falhar, execute novamente `bash scripts/setup_voice.sh` depois de corrigir a conexão ou dependência indicada.
 5. Execute `python scripts/diagnose.py` para um diagnóstico offline.
-6. Abra Luma pelo menu de aplicativos. Ela inicia silenciosa em segundo plano; diga “Luma” para chamar o orbe e depois faça seu pedido. Clique no orbe para abrir o chat completo. Abrir Luma pelo menu novamente enquanto o serviço estiver ativo também abre o chat. Para encerrar, diga “Luma, desligar”. A escuta local permanece ativa enquanto o serviço estiver ligado; o modelo de conversa é carregado apenas após a chamada e descarregado depois de dois minutos ocioso.
+6. Abra Luma pelo menu de aplicativos. Ela inicia silenciosa em segundo plano; diga “Luma” para chamar o HUD e depois faça seu pedido. Você também pode digitar no campo inferior. Abrir Luma pelo menu novamente enquanto o serviço estiver ativo mostra o mesmo HUD. Use o botão × para ocultá-lo sem desligar a escuta. Para encerrar, diga “Luma, desligar” ou use o menu ⋯. A escuta local permanece ativa enquanto o serviço estiver ligado; o modelo de conversa é carregado apenas após a chamada e descarregado depois de dois minutos ocioso.
 7. Para habilitar análise de imagens, execute opcionalmente `python scripts/download_vision_model.py` e reinicie a IA.
 8. Para calibrar reconhecimento e fala com o seu microfone, execute `python scripts/voice_benchmark.py all`.
 
