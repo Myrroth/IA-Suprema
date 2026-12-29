@@ -97,7 +97,15 @@ class LumaWebService:
             return {"kind": "message", "text": "Ação recusada. Nenhuma alteração foi executada."}
 
     def history(self, limit: int = 30) -> list[dict[str, str]]:
-        return self.memory.recent_shared(limit)
+        # Tool payloads are kept in SQLite for reasoning continuity, not shown
+        # as fake user messages in the visible chat transcript.
+        internal_prefixes = ("[RESULTADO DA FERRAMENTA", "[DADOS VERIFICADOS DA FERRAMENTA")
+        history = self.memory.recent_shared(limit)
+        return [
+            item for item in history
+            if not item["content"].startswith(internal_prefixes)
+            and not item["content"].startswith("Ação solicitada:")
+        ]
 
     def status(self) -> dict[str, Any]:
         return {
