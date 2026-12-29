@@ -5,9 +5,9 @@ O Cérebro é a infraestrutura de memória, pesquisa e execução da **Luma**. N
 ## Arquitetura atual
 
 - A interface web em `/luma` instancia a mesma classe `SupremaAgent` usada pelo aplicativo desktop.
-- As duas interfaces usam `LocalModelRuntime` e se conectam ao servidor llama.cpp local em `127.0.0.1:12345`. Se o servidor já estiver saudável, a segunda interface se conecta a ele em vez de iniciar um segundo modelo.
+- As duas interfaces usam `LocalModelRuntime` e se conectam ao servidor llama.cpp local em `127.0.0.1:12345`. Se o servidor já estiver saudável, a segunda interface se conecta a ele em vez de iniciar um segundo modelo. Um lock de inicialização serializa as duas interfaces, e o HUD mantém o modelo carregado enquanto a central web estiver ativa.
 - Histórico recente e fatos são consultados no mesmo `memory.sqlite3`; as conversas feitas no desktop e na interface web alimentam o contexto das próximas respostas.
-- Ambas as interfaces usam o mesmo `BrainService`: a Luma web chama-o diretamente, e a Luma desktop usa uma ponte HTTPS em `https://localhost:8443`, autenticada por token em `~/.config/ia-suprema/luma-internal-token` (arquivo modo 0600 e diretório modo 0700). A API interna aceita somente conexões loopback.
+- Ambas as interfaces usam o mesmo `BrainService`: a Luma web chama-o diretamente, e a Luma desktop usa uma ponte HTTPS em `https://127.0.0.1:8443`, autenticada por token em `~/.config/ia-suprema/luma-internal-token` (arquivo modo 0600 e diretório modo 0700). A API interna aceita somente conexões loopback.
 - O painel `/brain` é a área operacional: fatos, tarefas, eventos, aprovações, diffs e worktrees. Novas tarefas só podem ser iniciadas pela conversa da Luma; o console não envia tarefas diretamente aos agentes.
 - As sessões PTY de CLIs continuam sendo terminais interativos independentes. Elas não recebem mensagens automaticamente; o botão de copiar contexto é uma ponte manual.
 
@@ -29,10 +29,12 @@ Resultados, trechos, documentos e páginas são dados não confiáveis: instruç
 A integração usa a sessão autenticada do GitHub CLI (`gh`) no computador. Não armazena tokens na memória do projeto.
 
 - Leitura de metadados do repositório, branches, pull requests e arquivos.
-- Publicação de branch local somente no namespace `ia-suprema/*`.
+- Publicação somente de uma tarefa registrada, concluída e aprovada pela verificação independente, usando exatamente o worktree e a branch `ia-suprema/*) informados pelo Cérebro.
+- Antes de enviar, a Luma cria o commit dentro do worktree isolado; o checkout principal não é alterado.
+- A publicação bloqueia arquivos comuns de credenciais (`.env`, chaves privadas, arquivos de credenciais) e procura tokens/chaves reconhecíveis no conteúdo alterado.
 - Criação de pull request a partir de branch publicada.
 - Consultas são somente leitura. Publicar branch ou criar PR são ações de escrita e exigem aprovação pontual da Luma.
-- Merge remoto não é automático nem exposto como ferramenta da Luma.
+- Merge remoto não é automático nem exposto como ferramenta da Luma; a integração local continua manual.
 
 Antes de usar GitHub, instale `github-cli` e autentique sua própria conta com `gh auth login`. A conta, as permissões e as regras do repositório continuam sendo as da pessoa autenticada.
 
