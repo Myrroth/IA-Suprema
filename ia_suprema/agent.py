@@ -15,7 +15,9 @@ AUTONOMOUS_TOOL_NAMES = frozenset({
     "create_directory", "search_text", "create_file", "edit_text",
     "apply_text_changes", "remember_fact", "replace_file", "rename_path",
     "move_path", "open_path", "open_application", "open_terminal",
-    "open_project", "run_safe_command",
+    "open_project", "run_safe_command", "web_search", "web_fetch",
+    "github_repo_status", "github_list_prs", "github_list_branches",
+    "github_read_file", "get_delegated_task",
 })
 
 SYSTEM_PROMPT = """Você é Luma, assistente local em português brasileiro, natural e direta.
@@ -60,7 +62,7 @@ RESPONSE_SCHEMA = {
     "properties": {
         "kind": {"type": "string", "enum": ["message", "action"]},
         "text": {"type": "string"},
-        "tool": {"type": "string", "enum": [""] + [item["name"] for item in TOOL_CATALOG]},
+        "tool": {"type": "string"},
         "arguments": {"type": "object"},
         "reason": {"type": "string"},
     },
@@ -139,8 +141,9 @@ class SupremaAgent:
         roots = [str(root) for root in self.tools._roots()] or ["(nenhuma pasta disponível)"]
         available_tools = [
             item for item in TOOL_CATALOG
-            if item["name"] != "inspect_desktop"
-            or self.tools.settings.desktop_access_enabled
+            if (item["name"] != "inspect_desktop" or self.tools.settings.desktop_access_enabled)
+            and (item["name"] not in {"delegate_code_task", "get_delegated_task"}
+                 or self.tools.task_submitter is not None)
         ]
         catalog = json.dumps(available_tools, ensure_ascii=False, separators=(",", ":"))
         saved_facts = self.memory.facts(limit=8, max_characters=SAVED_FACTS_BUDGET)
