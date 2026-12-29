@@ -653,6 +653,9 @@ class BrainService:
                     current = current / part
                     prefix.extend(["--dir", str(current)])
                 prefix.extend(["--symlink", "/luma-base", str(base_prefix)])
+            for private_mount in ("/run/user", "/run/media", "/mnt", "/media"):
+                if Path(private_mount).is_dir():
+                    prefix.extend(["--tmpfs", private_mount])
             prefix.extend([
                 "--tmpfs", "/tmp",
                 "--dir", "/tmp/luma-test-home",
