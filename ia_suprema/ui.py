@@ -400,7 +400,7 @@ class LumaApp:
         )
         self.status.pack(side="right", padx=(8, 0))
         self.voice_button = tk.Button(
-            header, text="MIC ON", command=self.toggle_voice,
+            header, text=("MIC ON" if self.settings.voice_autostart else "MIC OFF"), command=self.toggle_voice,
             bg=ALT, fg=ACCENT, activebackground="#1B5066",
             activeforeground=FG, relief="flat", bd=0,
             padx=10, pady=6, font=("Noto Sans", 8, "bold"),
@@ -420,7 +420,7 @@ class LumaApp:
             padx=8, pady=4, font=("Noto Sans", 16),
         )
         close_button.pack(side="right", padx=(0, 5))
-        for widget in (header, brand):
+        for widget in (header, brand, *brand.winfo_children()):
             widget.bind("<Button-1>", self._hud_start_drag)
             widget.bind("<B1-Motion>", self._hud_drag)
             widget.bind("<ButtonRelease-1>", self._hud_end_drag)
@@ -564,6 +564,7 @@ class LumaApp:
             highlightthickness=1, highlightbackground="#17485D",
         )
         composer.pack(fill="x", padx=16, pady=(0, 12))
+        self.composer = composer
         self.image_button = tk.Button(
             composer, text="＋", command=self.choose_image,
             bg=ALT, fg=ACCENT, activebackground="#1B5066",
@@ -1708,7 +1709,7 @@ class LumaApp:
             answer="Revise a ação e confirme ou cancele aqui no HUD.",
             status="CONFIRMAÇÃO NECESSÁRIA",
         )
-        self.action_bar.pack(fill="x", padx=22, pady=(0, 8))
+        self.action_bar.pack(fill="x", before=self.composer, padx=22, pady=(0, 8))
         self.approve.pack(side="left")
         self.reject.pack(side="left", padx=8)
         self.send_button.configure(state="disabled")
