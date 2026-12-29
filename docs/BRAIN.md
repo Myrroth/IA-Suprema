@@ -49,9 +49,9 @@ Quando o usuário pedir uma melhoria da IA-Suprema, Luma pode:
 1. Investigar a deficiência e consultar documentação ou código.
 2. Definir critérios de aceitação e testes.
 3. Delegar a implementação em um worktree e branch `ia-suprema/*`.
-4. Acompanhar os eventos, analisar o diff e verificar `git diff --check` e os testes informados.
-5. Apresentar o resultado, limitações e branch para revisão.
-6. Aguardar autorização explícita antes de integrar no workspace principal ou publicar no GitHub.
+4. Acompanhar os eventos e revisar o resultado e o diff. Para o próprio IA-Suprema, o servidor executa depois do agente `compileall`, `bash -n` em scripts e a suíte `unittest`; também valida `git diff --check` após os testes.
+5. Apresentar o resultado, limitações, evidências dos testes e branch para revisão.
+6. Só permitir integração quando a verificação independente passar; aguardar autorização explícita antes de integrar no workspace principal ou publicar no GitHub.
 
 Worktree separa arquivos e branches, mas **não é sandbox do sistema operacional**. Os CLIs continuam com as permissões do usuário e os próprios mecanismos de sandbox/aprovação. Mantenha esses controles habilitados e revise todo diff. A Luma não pode remover suas proteções, ler segredos ou alterar permissões como parte de uma tarefa de autoaperfeiçoamento.
 
@@ -80,4 +80,5 @@ Todas as rotas exigem a sessão HTTPS autenticada e o acesso continua restrito �
 - GitHub requer `gh` instalado, autenticado e autorizado para o repositório.
 - O handshake ACP/Codex App Server, os pedidos de permissão e o fluxo ponta a ponta precisam ser exercitados no CachyOS com as versões instaladas.
 - CI valida sintaxe e testes unitários, mas não prova a integração com o modelo, o hardware, o navegador ou as contas externas.
+- Os testes automáticos padronizados estão configurados para o próprio IA-Suprema. Para outros repositórios, a Luma usa o resultado do agente e `git diff --check`, sem presumir um comando de teste universal.
 - A Luma não faz merge remoto automático, não treina pesos e não se autoaltera em segundo plano.
