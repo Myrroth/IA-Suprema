@@ -150,15 +150,23 @@ class TaskVerificationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             worktree = self._worktree(tmp)
             service = BrainService(FakeManager(tmp), database=Path(tmp) / "brain.sqlite3")
-            with patch("ia_suprema.web.brain.subprocess.run", return_value=SimpleNamespace(
-                returncode=0, stdout="Ran 4 tests\\nOK", stderr="",
-            )) as run:
+            with patch("ia_suprema.research._ensure_no_publish_secrets"), \
+                 patch("ia_suprema.web.brain.shutil.which", side_effect=lambda name: {
+                     "bwrap": "/usr/bin/bwrap", "bash": "/usr/bin/bash",
+                 }.get(name)), \
+                 patch("ia_suprema.web.brain.subprocess.run", return_value=SimpleNamespace(
+                     returncode=0, stdout="Ran 4 tests\\nOK", stderr="",
+                 )) as run:
                 passed, summary = service._run_ia_suprema_checks(worktree)
             self.assertTrue(passed)
             self.assertIn("Compilação Python: PASSOU", summary)
             self.assertIn("Sintaxe shell: check.sh: PASSOU", summary)
             self.assertIn("Testes unitários: PASSOU", summary)
-            self.assertEqual(run.call_count, 3)
+            sandbox_calls = [call for call in run.call_args_list
+                             if call.args and call.args[0][0] == "/usr/bin/bwrap"]
+            self.assertEqual(len(sandbox_calls), 3)
+            self.assertTrue(all("--unshare-all" in call.args[0] for call in sandbox_calls))
+            self.assertTrue(all("--clearenv" in call.args[0] for call in sandbox_calls))
 
     def test_ia_suprema_task_verification_blocks_failed_tests(self):
         from types import SimpleNamespace
@@ -167,14 +175,28 @@ class TaskVerificationTests(unittest.TestCase):
             worktree = self._worktree(tmp)
             service = BrainService(FakeManager(tmp), database=Path(tmp) / "brain.sqlite3")
             outcomes = [
-                SimpleNamespace(returncode=0, stdout="", stderr=""),
-                SimpleNamespace(returncode=0, stdout="", stderr=""),
+                *[SimpleNamespace(returncode=0, stdout="", stderr="") for _ in range(7)],
                 SimpleNamespace(returncode=1, stdout="FAILED (failures=1)", stderr=""),
             ]
-            with patch("ia_suprema.web.brain.subprocess.run", side_effect=outcomes):
+            with patch("ia_suprema.research._ensure_no_publish_secrets"), \
+                 patch("ia_suprema.web.brain.shutil.which", side_effect=lambda name: {
+                     "bwrap": "/usr/bin/bwrap", "bash": "/usr/bin/bash",
+                 }.get(name)), \
+                 patch("ia_suprema.web.brain.subprocess.run", side_effect=outcomes):
                 passed, summary = service._run_ia_suprema_checks(worktree)
             self.assertFalse(passed)
             self.assertIn("Testes unitários: FALHOU", summary)
+
+    def test_ia_suprema_verification_fails_closed_without_bubblewrap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worktree = self._worktree(tmp)
+            service = BrainService(FakeManager(tmp), database=Path(tmp) / "brain.sqlite3")
+            with patch("ia_suprema.web.brain.shutil.which", return_value=None), \
+                 patch("ia_suprema.web.brain.subprocess.run") as run:
+                passed, summary = service._run_ia_suprema_checks(worktree)
+            self.assertFalse(passed)
+            self.assertIn("Bubblewrap não está instalado", summary)
+            run.assert_not_called()
 
     def test_other_projects_are_not_run_with_assumed_test_commands(self):
         with tempfile.TemporaryDirectory() as tmp:
