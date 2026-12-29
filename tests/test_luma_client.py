@@ -42,7 +42,7 @@ class LumaTaskClientTests(unittest.TestCase):
                        return_value=_Response(body)) as open_url:
                 result = client.submit("Revise os testes", "codex")
             request = open_url.call_args.args[0]
-            self.assertEqual(request.full_url, "https://localhost:8443/api/internal/luma/tasks")
+            self.assertEqual(request.full_url, "https://127.0.0.1:8443/api/internal/luma/tasks")
             self.assertEqual(request.get_header("X-luma-internal-token"), "secret-local-token")
             self.assertEqual(json.loads(request.data), {
                 "prompt": "Revise os testes", "agent_id": "codex",
