@@ -322,7 +322,9 @@ class ToolExecutor:
             "state": task.get("state"),
             "agent_id": task.get("agent_id"),
             "branch": task.get("branch"),
-            "message": "Tarefa criada em worktree isolado. A integração continua manual e exige revisão.",
+            "worktree": task.get("worktree"),
+            "workspace": task.get("workspace"),
+            "message": "Tarefa criada em worktree isolado. Revise a verificação e o diff antes de pedir publicação ou integração.",
         }, ensure_ascii=False)
 
     def _tool_get_delegated_task(self, task_id: str) -> str:
@@ -333,7 +335,8 @@ class ToolExecutor:
             raise SafetyError("Tarefa delegada não encontrada.")
         return json.dumps({
             "id": task.get("id"), "state": task.get("state"), "agent_id": task.get("agent_id"),
-            "branch": task.get("branch"), "result": task.get("result", "")[:10000],
+            "branch": task.get("branch"), "worktree": task.get("worktree"),
+            "workspace": task.get("workspace"), "result": task.get("result", "")[:10000],
             "error": task.get("error", ""), "diff_check": task.get("diff_check", ""),
             "diff": task.get("diff", "")[:16000],
         }, ensure_ascii=False)
