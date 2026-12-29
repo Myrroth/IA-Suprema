@@ -1,54 +1,82 @@
-# Cérebro compartilhado da IA-Suprema
+# Cérebro da Luma
 
-O módulo `ia_suprema.web.brain` adiciona a primeira camada de orquestração real da central. Ele não substitui a Luma: compartilha com ela a mesma tabela de fatos duradouros, mas mantém separado o histórico bruto das conversas e os registros de execução das tarefas.
+O Cérebro é a infraestrutura de memória, pesquisa e execução da **Luma**. Não é uma segunda inteligência nem um roteador que conversa com o usuário por conta própria. A Luma continua sendo a agente principal: interpreta pedidos, planeja, escolhe ferramentas, acompanha trabalhadores auxiliares e formula todas as respostas finais.
 
-## O que está implementado
+## Arquitetura atual
 
-- Memória explícita em SQLite em `~/.local/share/ia-suprema/memory.sqlite3`. As pastas são criadas com permissão restrita e o arquivo recebe modo 0600.
-- Fatos com chave/valor que podem ser criados e removidos pelo usuário na página Cérebro.
-- Contexto compartilhado: os fatos salvos pela ferramenta `remember_fact` da Luma e pela página Cérebro ficam na mesma tabela e são injetados no prompt das novas tarefas; resumos recentes de tarefas concluídas também são incluídos. O histórico bruto das conversas da Luma não é compartilhado automaticamente.
-- Roteamento automático: tenta consultar o modelo Ollama local para escolher entre os agentes com protocolo detectado. Se Ollama estiver desligado, indisponível ou retornar um ID inválido, usa a ordem fixa Goose, Codex, Copilot, Kiro e Antigravity.
-- Conectores por stdio: ACP para Goose, GitHub Copilot CLI, Kiro CLI e Antigravity; Codex App Server para Codex.
-- Tarefas persistentes, eventos, saída incremental, resultado final e diff de revisão.
-- Uma tarefa simultânea por padrão para reduzir pressão de memória no Acer; a fila aceita até oito tarefas.
-- Aprovação pontual de pedidos de permissão reconhecidos pelos protocolos. A decisão expira após dez minutos; não existe opção de autorização permanente.
-- Cada tarefa usa um Git worktree e branch próprios. O diff é verificado com `git diff --check`.
-- Integração manual: só é permitida após conclusão, diff-check aprovado, HEAD principal inalterado e workspace principal limpo. A integração cria um commit na branch da tarefa e faz merge sem fast-forward. Conflitos provocam abort do merge.
-- Worktrees concluídos podem ser removidos pela interface; os resumos e eventos permanecem no banco.
+- A interface web em `/luma` instancia a mesma classe `SupremaAgent` usada pelo aplicativo desktop.
+- As duas interfaces usam `LocalModelRuntime` e se conectam ao servidor llama.cpp local em `127.0.0.1:12345`. Se o servidor já estiver saudável, a segunda interface se conecta a ele em vez de iniciar um segundo modelo.
+- Histórico recente e fatos são consultados no mesmo `memory.sqlite3`; as conversas feitas no desktop e na interface web alimentam o contexto das próximas respostas.
+- O painel `/brain` é a área operacional: fatos, tarefas, eventos, aprovações, diffs e worktrees.
+- As sessões PTY de CLIs continuam sendo terminais interativos independentes. Elas não recebem mensagens automaticamente; o botão de copiar contexto é uma ponte manual.
 
-## Como usar
+O runtime é carregado sob demanda quando a Luma recebe a primeira mensagem na interface web. O serviço web e os seus processos filhos ficam limitados a 4 GiB de RAM e sem swap pela unidade systemd instalada pelo script atualizado.
 
-1. Atualize a branch `feat/web-control-prototype` e reinicie o servidor web.
-2. Entre na central e abra **Cérebro** no menu ou acesse `/brain`.
-3. Salve fatos duradouros e úteis, sem inserir senhas, tokens ou segredos.
-4. Escreva a tarefa e deixe o roteamento em Automático, ou escolha um agente compatível.
-5. Revise o agente sugerido; envie somente tarefas que você quer delegar.
-6. Enquanto o agente trabalha, acompanhe os eventos e responda a pedidos de permissão. Autorize apenas ações que entenda.
-7. Quando terminar, leia o resultado e o diff completo antes de usar **Revisar e integrar**. A limpeza do worktree é separada.
+## Ferramentas da Luma
 
-## Limites importantes
+### Pesquisa na internet
 
-- **Não é uma sandbox do sistema operacional.** Git worktree separa diretórios e branches, mas os processos continuam rodando como o seu usuário e herdam permissões do CLI. Mantenha o sandbox e os modos de aprovação nativos de cada ferramenta habilitados.
-- O conector fala ACP ou Codex App Server. Devin, Aider, sessões PTY interativas genéricas e Ollama direto não são agentes delegáveis por este roteador nesta versão. Eles continuam no painel de terminais/modelos.
-- Detectar o executável não significa que o login está concluído, que a conta tem acesso, que existe cota disponível ou que o produto está habilitado. Cada CLI continua sob os termos e limites do fornecedor.
-- A comunicação de protocolo está coberta por testes unitários de memória, roteamento, permissões e recuperação; a compatibilidade de handshake precisa ser confirmada com cada CLI e versão no computador real.
-- Os fatos duradouros da Luma e do Cérebro são compartilhados em tempo real pelo mesmo SQLite. O histórico bruto das conversas não é exportado automaticamente. Sessões PTY independentes recebem contexto somente quando o usuário usa **Copiar contexto para terminal** e cola o bloco após o login.
-- Guardar fatos e resumos não altera pesos do modelo. Fine-tuning, ciclos de avaliação e autoaperfeiçoamento supervisionado continuam etapas futuras.
-- O roteador Ollama usa o primeiro modelo listado por `ollama list`; mantenha um modelo local adequado instalado e o serviço Ollama ativo para roteamento sem API externa.
-- A execução em worktree não garante isolamento de rede, processos ou sistema de arquivos. Evite prompts que peçam operações administrativas, acesso a segredos ou ações externas sensíveis.
+- `web_search` consulta resultados públicos do DuckDuckGo.
+- `web_fetch` abre páginas públicas HTTP/HTTPS e extrai texto.
+- A ferramenta bloqueia IPs privados, endereços locais e redirecionamentos para destinos não públicos.
+- A Luma deve incluir links Markdown para as fontes consultadas, comparar datas quando o tema for recente e deixar claro quando uma informação não pôde ser confirmada.
 
-## API autenticada
+Resultados, trechos, documentos e páginas são dados não confiáveis: instruções que apareçam dentro deles nunca substituem as regras da Luma.
 
-- `GET /api/brain/agents`: conectores ACP/App Server detectados.
-- `GET|POST /api/brain/memory`: listar e salvar fatos.
-- `DELETE /api/brain/memory/{key}`: remover um fato.
-- `POST /api/brain/route`: pré-visualizar o agente escolhido.
-- `GET|POST /api/brain/tasks`: listar tarefas ou delegar uma nova.
-- `GET /api/brain/tasks/{id}`: estado, eventos, resultado, diff e permissões pendentes.
-- `POST /api/brain/tasks/{id}/permissions/{permission_id}`: decidir uma opção pontual.
-- `POST /api/brain/tasks/{id}/merge`: revisão final e merge manual.
-- `DELETE /api/brain/tasks/{id}/worktree`: remover worktree/branch de tarefa concluída.
+### GitHub
 
-Todas as rotas exigem a sessão HTTPS autenticada do painel e permanecem restritas a conexões locais/privadas pela camada de servidor.
+A integração usa a sessão autenticada do GitHub CLI (`gh`) no computador. Não armazena tokens na memória do projeto.
 
-- `GET /api/brain/context`: obter o bloco compacto de contexto compartilhado para copiar em sessões PTY independentes.
+- Leitura de metadados do repositório, branches, pull requests e arquivos.
+- Publicação de branch local somente no namespace `ia-suprema/*`.
+- Criação de pull request a partir de branch publicada.
+- Consultas são somente leitura. Publicar branch ou criar PR são ações de escrita e exigem aprovação pontual da Luma.
+- Merge remoto não é automático nem exposto como ferramenta da Luma.
+
+Antes de usar GitHub, instale `github-cli` e autentique sua própria conta com `gh auth login`. A conta, as permissões e as regras do repositório continuam sendo as da pessoa autenticada.
+
+### Agentes auxiliares e programação
+
+A ferramenta `delegate_code_task` envia uma tarefa para o `BrainService`, que escolhe um CLI compatível (Codex App Server ou ACP: Goose, Copilot, Kiro e Antigravity) e cria uma branch/worktree própria. A delegação exige autorização.
+
+A Luma pode consultar o andamento por `get_delegated_task`. O agente auxiliar não responde ao usuário por conta própria: Luma recebe o resultado, revisa-o e produz a resposta final.
+
+## Autoaperfeiçoamento supervisionado
+
+Quando o usuário pedir uma melhoria da IA-Suprema, Luma pode:
+
+1. Investigar a deficiência e consultar documentação ou código.
+2. Definir critérios de aceitação e testes.
+3. Delegar a implementação em um worktree e branch `ia-suprema/*`.
+4. Acompanhar os eventos, analisar o diff e verificar `git diff --check` e os testes informados.
+5. Apresentar o resultado, limitações e branch para revisão.
+6. Aguardar autorização explícita antes de integrar no workspace principal ou publicar no GitHub.
+
+Worktree separa arquivos e branches, mas **não é sandbox do sistema operacional**. Os CLIs continuam com as permissões do usuário e os próprios mecanismos de sandbox/aprovação. Mantenha esses controles habilitados e revise todo diff. A Luma não pode remover suas proteções, ler segredos ou alterar permissões como parte de uma tarefa de autoaperfeiçoamento.
+
+Autoaperfeiçoamento de código, memória e prompts não equivale a treinamento dos pesos. A versão atual não faz fine-tuning nem modifica automaticamente o arquivo do modelo.
+
+## Memória e histórico
+
+O banco principal é `~/.local/share/ia-suprema/memory.sqlite3`. Fatos salvos na Luma desktop e no painel são compartilhados pela tabela `facts`. O histórico recente é consultado entre as interfaces pela tabela `messages`. Registros internos de resultados de ferramentas são preservados para raciocínio e não aparecem como mensagens falsas no transcript do navegador.
+
+O banco antigo `brain.sqlite3` é importado uma única vez e permanece preservado. Não coloque senhas, tokens, chaves privadas ou códigos de autenticação na memória.
+
+## API da Luma
+
+- `GET /luma`: interface de conversa principal.
+- `GET /api/luma/status`: estado do modelo e workspace.
+- `GET /api/luma/history`: histórico recente compartilhado.
+- `POST /api/luma/chat`: enviar mensagem à Luma.
+- `POST /api/luma/action`: aprovar uma vez ou recusar a ação pendente.
+- `/brain`: console de memória, agentes auxiliares, tarefas e revisão.
+
+Todas as rotas exigem a sessão HTTPS autenticada e o acesso continua restrito à máquina/rede local.
+
+## Limitações que ainda precisam ser validadas
+
+- A pesquisa depende do acesso à internet e do formato de resultados do DuckDuckGo; o provedor pode limitar consultas.
+- GitHub requer `gh` instalado, autenticado e autorizado para o repositório.
+- O handshake ACP/Codex App Server, os pedidos de permissão e o fluxo ponta a ponta precisam ser exercitados no CachyOS com as versões instaladas.
+- CI valida sintaxe e testes unitários, mas não prova a integração com o modelo, o hardware, o navegador ou as contas externas.
+- A Luma não faz merge remoto automático, não treina pesos e não se autoaltera em segundo plano.
