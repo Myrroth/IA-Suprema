@@ -162,7 +162,7 @@ class SupremaAgent:
         self, image_data_url: str | None = None
     ) -> dict[str, Any]:
         messages = [{"role": "system", "content": self._system_message()}]
-        messages.extend(bound_history(self.memory.recent(16), max_characters=PROMPT_HISTORY_BUDGET))
+        messages.extend(bound_history(self.memory.recent_shared(16), max_characters=PROMPT_HISTORY_BUDGET))
         if image_data_url:
             # Keep image bytes out of SQLite; attach them only to this local
             # inference request, replacing the newest user message.
