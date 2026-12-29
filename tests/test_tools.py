@@ -85,6 +85,44 @@ class ToolSecurityTests(unittest.TestCase):
             self.assertEqual(tools.execute("inspect_desktop", {}), "JANELAS ATIVAS")
         inspect.assert_called_once_with()
 
+    def test_luma_cannot_edit_its_own_repository_directly(self):
+        import subprocess
+        repository = self.root / "IA-Suprema"
+        (repository / "ia_suprema").mkdir(parents=True)
+        (repository / "ia_suprema" / "agent.py").write_text("# Luma\\n", encoding="utf-8")
+        (repository / "pyproject.toml").write_text("[project]\\nname='ia-suprema'\\n", encoding="utf-8")
+        subprocess.run(["git", "init", str(repository)], capture_output=True, check=True)
+        with self.assertRaisesRegex(SafetyError, "worktree isolado"):
+            self.tools.validate("create_file", {
+                "path": str(repository / "new_module.py"), "content": "pass\\n",
+            })
+
+    def test_luma_can_edit_its_own_repository_inside_task_worktree(self):
+        import subprocess
+        repository = self.root / "IA-Suprema"
+        (repository / "ia_suprema").mkdir(parents=True)
+        (repository / "ia_suprema" / "agent.py").write_text("# Luma\\n", encoding="utf-8")
+        (repository / "pyproject.toml").write_text("[project]\\nname='ia-suprema'\\n", encoding="utf-8")
+        subprocess.run(["git", "init", str(repository)], capture_output=True, check=True)
+        subprocess.run([
+            "git", "-C", str(repository), "-c", "user.name=Test", "-c",
+            "user.email=test@example.invalid", "add", "-A",
+        ], capture_output=True, check=True)
+        subprocess.run([
+            "git", "-C", str(repository), "-c", "user.name=Test", "-c",
+            "user.email=test@example.invalid", "commit", "-m", "initial",
+        ], capture_output=True, check=True)
+        worktrees = repository / ".suprema-worktrees"
+        worktrees.mkdir()
+        worktree = worktrees / "task-test"
+        subprocess.run([
+            "git", "-C", str(repository), "worktree", "add", "-b",
+            "ia-suprema/task-test", str(worktree), "HEAD",
+        ], capture_output=True, check=True)
+        self.tools.validate("create_file", {
+            "path": str(worktree / "new_module.py"), "content": "pass\\n",
+        })
+
     def test_unlisted_tool_blocked(self):
         with self.assertRaises(SafetyError):
             self.tools.execute("run_shell", {"command": "echo nope"})
