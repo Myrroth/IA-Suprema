@@ -47,7 +47,7 @@ aside{display:flex;flex-direction:column;gap:14px}.side-card{padding:17px}.side-
 <script>
 const $=id=>document.getElementById(id);
 const api=async(url,options={})=>{const r=await fetch(url,{...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.detail||"Falha na solicitação");return data};
-const log=(role,text)=>{const box=document.createElement("div");box.className="message "+role;box.textContent=text;$("chatLog").append(box);$("chatLog").scrollTop=$("chatLog").scrollHeight};
+const log=(role,text)=>{const box=document.createElement("div");box.className="message "+role;const source=String(text||"");const pattern=/\\[([^\\]]+)\\]\\((https?:\\/\\/[^\\s)]+)\\)/g;let cursor=0,match;while((match=pattern.exec(source))!==null){box.append(document.createTextNode(source.slice(cursor,match.index)));try{const url=new URL(match[2]);if(url.protocol!=="https:"&&url.protocol!=="http:")throw new Error("scheme");const link=document.createElement("a");link.href=url.href;link.target="_blank";link.rel="noopener noreferrer";link.textContent=match[1];box.append(link);}catch{box.append(document.createTextNode(match[0]));}cursor=pattern.lastIndex;}box.append(document.createTextNode(source.slice(cursor)));$("chatLog").append(box);$("chatLog").scrollTop=$("chatLog").scrollHeight};
 const say=t=>$("notice").textContent=t;
 let busy=false;
 function showResult(result){$("approval").style.display="none";if(result.kind==="action"){showAction(result);return}log("assistant",result.text||"Concluído.");}
