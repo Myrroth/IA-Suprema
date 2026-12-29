@@ -127,10 +127,20 @@ class AgentManager:
         self.sessions: dict[str, AgentSession] = {}
         self._lock = asyncio.Lock()
 
+    def _find_executable(self, name: str) -> str | None:
+        extra = [
+            str(Path.home() / ".local/bin"),
+            str(Path.home() / ".npm-global/bin"),
+            str(Path.home() / ".cargo/bin"),
+            str(Path.home() / ".bun/bin"),
+        ]
+        search_path = os.pathsep.join(extra + [os.environ.get("PATH", "/usr/bin:/bin")])
+        return shutil.which(name, path=search_path)
+
     def catalog(self) -> list[dict[str, Any]]:
         result = []
         for spec in AGENTS:
-            executable = shutil.which(spec.executable)
+            executable = self._find_executable(spec.executable)
             result.append({
                 "id": spec.id,
                 "name": spec.name,
@@ -147,7 +157,7 @@ class AgentManager:
         return result
 
     def ollama_models(self) -> list[str]:
-        executable = shutil.which("ollama")
+        executable = self._find_executable("ollama")
         if not executable:
             return []
         try:
@@ -189,7 +199,7 @@ class AgentManager:
                 raise RuntimeError(
                     f"Limite de {self.max_sessions} sessões simultâneas atingido. Encerre uma sessão antes."
                 )
-            executable = shutil.which(spec.executable)
+            executable = self._find_executable(spec.executable)
             if not executable:
                 raise FileNotFoundError(f"{spec.executable} não foi encontrado no PATH.")
             args = list(spec.args)
@@ -203,13 +213,13 @@ class AgentManager:
             master_fd, slave_fd = pty.openpty()
             fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, struct.pack("HHHH", 34, 112, 0, 0))
             env = os.environ.copy()
-            extra_paths = [
+            env["PATH"] = os.pathsep.join([
                 str(Path.home() / ".local/bin"),
                 str(Path.home() / ".npm-global/bin"),
                 str(Path.home() / ".cargo/bin"),
                 str(Path.home() / ".bun/bin"),
-            ]
-            env["PATH"] = os.pathsep.join(extra_paths + [env.get("PATH", "/usr/bin:/bin")])
+                env.get("PATH", "/usr/bin:/bin"),
+            ])
             env.setdefault("TERM", "xterm-256color")
             env.setdefault("COLORTERM", "truecolor")
             env["IA_SUPREMA_WEB_SESSION"] = "1"

@@ -17,7 +17,7 @@
     const config = Object.assign({ credentials: "same-origin" }, options || {});
     config.headers = Object.assign({ "Content-Type": "application/json" }, config.headers || {});
     const response = await fetch(url, config);
-    if (response.status === 401) {
+    if (response.status === 401 && url !== "/api/login") {
       showLogin();
       throw new Error("Sua sessão expirou. Entre novamente.");
     }
