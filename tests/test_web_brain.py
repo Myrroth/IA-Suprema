@@ -1,4 +1,5 @@
 import asyncio
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -82,6 +83,53 @@ class SharedMemoryTests(unittest.TestCase):
             store.update_task("t1", state="running")
             BrainService(FakeManager(tmp), database=db)
             self.assertEqual(SharedMemoryStore(db).task("t1")["state"], "failed")
+
+
+class TaskPublicationMergeTests(unittest.TestCase):
+    def test_manual_merge_accepts_task_branch_already_committed_for_github(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repository"
+            root.mkdir()
+            subprocess.run(["git", "-C", str(root), "init"], capture_output=True, check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.name", "Test"], check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.email", "test@example.invalid"], check=True)
+            (root / ".gitignore").write_text(".suprema-worktrees/\\n", encoding="utf-8")
+            (root / "README.md").write_text("base\\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-m", "base"], capture_output=True, check=True)
+            base = subprocess.run(
+                ["git", "-C", str(root), "rev-parse", "HEAD"],
+                capture_output=True, text=True, check=True,
+            ).stdout.strip()
+
+            task_id = "0123456789ab"
+            branch = "ia-suprema/task-" + task_id
+            worktree = root / ".suprema-worktrees" / task_id
+            worktree.parent.mkdir(parents=True)
+            subprocess.run([
+                "git", "-C", str(root), "worktree", "add", "-b",
+                branch, str(worktree), base,
+            ], capture_output=True, check=True)
+            (worktree / "feature.txt").write_text("reviewed feature\\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(worktree), "add", "-A"], check=True)
+            subprocess.run([
+                "git", "-C", str(worktree), "-c", "user.name=IA-Suprema",
+                "-c", "user.email=ia-suprema@localhost", "commit",
+                "-m", "IA-Suprema task " + task_id,
+            ], capture_output=True, check=True)
+
+            service = BrainService(FakeManager(root), database=Path(tmp) / "brain.sqlite3")
+            service.store.create_task({
+                "id": task_id, "state": "completed", "agent_id": "codex",
+                "requested_agent": "auto", "prompt": "Adicionar feature",
+                "workspace": str(root), "worktree": str(worktree),
+                "branch": branch, "base_sha": base,
+            })
+            service.store.update_task(task_id, diff_check="passed", diff="diff")
+
+            result = service.merge_task(task_id)
+            self.assertEqual(result["state"], "merged")
+            self.assertEqual((root / "feature.txt").read_text(encoding="utf-8"), "reviewed feature\\n")
 
 
 class TaskVerificationTests(unittest.TestCase):
