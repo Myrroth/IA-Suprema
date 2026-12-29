@@ -21,6 +21,7 @@ from .config import DEFAULT_DB, Settings, VISION_PROJECTOR
 from .memory import ConversationMemory
 from .runtime import LocalModelRuntime
 from .tools import ToolExecutor
+from .web.luma_client import LumaTaskClient
 from .voice import VoiceController, VOICE_MODEL_DIR, normalize_phrase
 
 BG, PANEL, ALT = "#06121D", "#0A1D2B", "#103448"
@@ -45,7 +46,8 @@ class LumaApp:
         self.settings = Settings.load()
         self.runtime = LocalModelRuntime(self.settings, attach_existing=True)
         self.memory = ConversationMemory(DEFAULT_DB)
-        self.tools = ToolExecutor(self.settings, self.memory)
+        self.task_client = LumaTaskClient()
+        self.tools = self._create_tool_executor()
         self.agent: SupremaAgent | None = None
         self.pending: dict | None = None
         self.image_path: Path | None = None
@@ -985,6 +987,13 @@ class LumaApp:
                     daemon=True,
                 ).start()
 
+    def _create_tool_executor(self) -> ToolExecutor:
+        tools = ToolExecutor(self.settings, self.memory)
+        if self.task_client.available:
+            tools.task_submitter = self.task_client.submit
+            tools.task_reader = self.task_client.get_task
+        return tools
+
     def add_workspace(self) -> None:
         selected = filedialog.askdirectory(
             parent=self.hud, title="Escolha uma pasta que a Luma poderá acessar"
@@ -993,7 +1002,7 @@ class LumaApp:
             return
         try:
             self.settings.add_root(selected)
-            self.tools = ToolExecutor(self.settings)
+            self.tools = self._create_tool_executor()
             if self.agent:
                 self.agent.tools = self.tools
             self.roots_label.configure(text=self._roots_summary())
@@ -1052,7 +1061,7 @@ class LumaApp:
             if not confirmed:
                 return
             if self.settings.remove_root(folder):
-                self.tools = ToolExecutor(self.settings, self.memory)
+                self.tools = self._create_tool_executor()
                 if self.agent:
                     self.agent.tools = self.tools
                 listing.delete(index)
