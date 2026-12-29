@@ -648,6 +648,7 @@ class BrainService:
             ])
             if base_relative is not None:
                 home_root = Path.home().resolve()
+                prefix.extend(["--dir", str(home_root)])
                 current = home_root
                 for part in base_prefix.parent.relative_to(home_root).parts:
                     current = current / part
