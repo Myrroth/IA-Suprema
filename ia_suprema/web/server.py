@@ -448,6 +448,10 @@ def create_app(manager: AgentManager | None = None) -> FastAPI:
     async def shutdown():
         await app.state.brain.shutdown()
         await app.state.manager.stop_all()
+        # Stop only the llama-server process owned by the web runtime.
+        # LocalModelRuntime.stop() is a no-op when this interface attached to
+        # the desktop HUD's already-running model.
+        await asyncio.to_thread(app.state.luma.runtime.stop)
 
     return app
 
