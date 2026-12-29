@@ -91,7 +91,18 @@ O protocolo dos ciclos e a separação entre benchmark e fine-tuning estão desc
 - [x] Limitar sessões simultâneas para proteger a RAM do notebook.
 - [x] Documentar TLS, mDNS, serviço systemd do usuário e limites de integração.
 - [ ] Validar o servidor, TUI, certificados e terminais no Acer/CachyOS real.
-- [ ] Implementar ACP para Antigravity, Copilot e Kiro, com permissões e streaming nativos.
-- [ ] Implementar Codex App Server e fluxo de autenticação/sessões/eventos.
-- [ ] Criar chat unificado, delegação entre agentes e memória/contexto compartilhados.
-- [ ] Adicionar worktrees por tarefa, revisão de diff e aprovação antes de mesclar.
+- [x] Implementar o cliente de protocolo ACP para Goose, Antigravity, Copilot e Kiro, com saída incremental e pedidos de permissão pontuais.
+- [x] Implementar cliente inicial Codex App Server para threads, turnos e eventos.
+- [x] Criar memória SQLite explícita compartilhada entre tarefas delegadas e contexto de tarefas anteriores.
+- [x] Criar roteador local via Ollama com fallback previsível e catálogo de conectores compatíveis.
+- [x] Criar fila persistente, eventos, recuperação de tarefas interrompidas e limite de uma execução simultânea por padrão.
+- [x] Adicionar worktrees por tarefa, diff-check, revisão visual e integração manual sujeita à validação do HEAD/workspace.
+- [ ] Validar o handshake, autenticação e pedidos de permissão em cada CLI na máquina Acer real.
+- [ ] Integrar com consentimento a memória desktop já usada pela Luma.
+- [ ] Adicionar revisão independente por testes específicos de cada projeto, cancelamento e retomada manual.
+- [ ] Criar colaboração encadeada de vários agentes, sem executar múltiplas tarefas pesadas em paralelo no Acer.
+
+
+## Marco 9 — Cérebro compartilhado e coordenação web
+
+O primeiro núcleo está implementado na branch do protótipo web: memória explícita SQLite, roteamento de agentes via Ollama/fallback, delegação por ACP/Codex App Server, aprovação pontual, worktrees e merge manual. O marco só deve ser considerado validado após testes de integração no CachyOS com os CLIs e logins disponíveis. O worktree não é uma sandbox do sistema operacional; cada CLI continua com seus próprios limites e permissões.
