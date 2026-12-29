@@ -59,6 +59,16 @@ class ConversationMemory:
         return [{"role": role, "content": content} for role, content in reversed(rows)]
 
 
+    def recent_shared(self, limit: int = 16) -> list[dict[str, str]]:
+        """Return the most recent Luma turns across desktop and web surfaces."""
+        limit = min(30, max(1, int(limit)))
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT role, content FROM messages ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [{"role": role, "content": content} for role, content in reversed(rows)]
+
     @staticmethod
     def _normalize_fact_key(key: str) -> str:
         if not isinstance(key, str):
