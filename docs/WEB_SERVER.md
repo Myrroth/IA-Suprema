@@ -17,7 +17,7 @@ O servidor web adiciona uma central de controle ao aplicativo local Luma sem sub
 
 ## O que ainda não faz
 
-Este primeiro marco é uma ponte de execução de CLIs pelo navegador, não uma API universal de modelos nem uma interface ACP completa. O terminal permite usar cada ferramenta interativamente e concluir o login oficial, mas o cérebro ainda não encaminha uma única mensagem a vários agentes nem compartilha automaticamente o contexto entre eles. Essa é a próxima etapa: conectores ACP para agy acp, copilot --acp, kiro-cli acp e o protocolo App Server do Codex, cada um com testes de compatibilidade.
+O painel mantém os terminais interativos e agora inclui a página **Cérebro** (`/brain`). Ela guarda fatos e resumos de tarefas em SQLite, roteia tarefas pelo Ollama local (com fallback previsível), delega por ACP para Goose/Copilot/Kiro/Antigravity e por Codex App Server, registra eventos e permissões pontuais e cria worktrees para revisão. O cérebro ainda não transmite uma única conversa em tempo real a todos os agentes nem sincroniza automaticamente a memória da Luma com sessões PTY independentes. Consulte [docs/BRAIN.md](BRAIN.md) para o fluxo e os limites.
 
 Claude Code exige uma assinatura ou outro acesso que inclua o produto. Devin, Codex, Copilot, Antigravity e Kiro têm cotas e condições próprias. Instalar uma CLI não concede um plano pago nem remove limites do fornecedor.
 
@@ -97,8 +97,11 @@ O protótipo não deve ser executado em Wi-Fi público ou rede que você não co
 
 ## Próximas entregas
 
-1. Cliente ACP com ciclo initialize / session/new / session/prompt, permissões e streaming.
-2. Cliente Codex App Server com threads, turnos e eventos.
-3. Conversa unificada e delegação multiagente.
-4. Git worktrees, revisão de diffs e aprovação antes de mesclar.
-5. Serviço opcional para sincronizar tarefas com GitHub.
+1. Testar handshake ACP e Codex App Server com todas as versões de CLI realmente instaladas no Acer.
+2. Unificar a memória do cérebro com a memória desktop da Luma, com migração e consentimento explícitos.
+3. Melhorar a revisão pós-execução com testes específicos do projeto, verificação independente e resumo de regressões.
+4. Adicionar retomada de tarefas interrompidas e controles para cancelar/reexecutar tarefas pendentes.
+5. Planejar colaboração multiagente encadeada e sincronização opcional com GitHub.
+
+
+Consulte também [docs/BRAIN.md](BRAIN.md) para instalação, segurança, memória compartilhada e delegação.
