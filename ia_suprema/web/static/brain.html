@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>IA-Suprema · Cérebro</title>
+<title>IA-Suprema · Memória e tarefas da Luma</title>
 <style>
 :root{color-scheme:dark;--bg:#080d17;--panel:#101a2a;--line:#24364b;--muted:#93a4ba;--text:#e5edf7;--cyan:#67d7e7;--green:#73d8b2;--red:#ff9b9b}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 20% 0%,#14283b 0,transparent 40%),var(--bg);color:var(--text);font:14px/1.5 Inter,system-ui,sans-serif}
@@ -19,20 +19,20 @@ button{border:1px solid #3e6877;background:#163243;color:#dffbff;border-radius:8
 </style>
 </head>
 <body>
-<header><div><div class="status">LOCAL INTELLIGENCE · NÚCLEO EXPERIMENTAL</div><h1>IA-Suprema / Cérebro</h1><div class="muted">Memória compartilhada e coordenação de agentes</div></div><a href="/">← Voltar à central</a></header>
+<header><div><div class="status">LUMA · INFRAESTRUTURA OPERACIONAL</div><h1>Luma / Memória e tarefas</h1><div class="muted">Recursos usados pela inteligência central da Luma</div></div><a href="/luma">← Voltar à Luma</a></header>
 <main>
 <aside class="stack">
-<section class="panel"><h2>Memória compartilhada</h2><p>Esta memória é compartilhada com a Luma pelo mesmo SQLite. Fatos salvos em qualquer um dos dois aparecem para o outro; o histórico bruto de conversas continua separado.</p>
+<section class="panel"><h2>Memória compartilhada</h2><p>Esta memória pertence à Luma. Os fatos e o histórico recente são compartilhados com a interface desktop e com a interface web.</p>
 <form id="memoryForm"><div class="field"><label for="memKey">Chave</label><input id="memKey" maxlength="80" placeholder="projeto atual" required></div>
 <div class="field"><label for="memValue">Informação</label><textarea id="memValue" maxlength="600" placeholder="O que a IA deve manter em contexto..." required></textarea></div><button type="submit">Salvar memória</button></form>
 <div class="actions"><button type="button" id="copyContext">Copiar contexto para terminal</button></div>
 <p>Em sessões PTY independentes, copie este contexto e cole somente quando o agente já estiver autenticado e pronto para receber mensagens.</p>
 <div id="memories" class="muted">Carregando memórias…</div></section>
-<section class="panel"><h2>Agentes com protocolo</h2><p>Somente CLIs com ACP ou Codex App Server são roteáveis nesta versão.</p><div id="agents">Verificando…</div></section>
+<section class="panel"><h2>Trabalhadores auxiliares da Luma</h2><p>A Luma delega a eles tarefas especializadas. Eles não são inteligências principais nem respondem diretamente ao usuário.</p><div id="agents">Verificando…</div></section>
 <section class="panel warning"><strong>Atenção: worktree não é sandbox.</strong><p>O Git worktree isola arquivos e branch, não as permissões do sistema operacional. Cada CLI mantém seus próprios acessos. Deixe os modos de aprovação/sandbox do agente habilitados. Aprovações desta central valem uma vez e expiram após 10 minutos.</p></section>
 </aside>
 <section class="stack">
-<section class="panel"><h2>Delegar uma tarefa</h2><p>O roteador usa seu modelo Ollama local quando disponível; se não responder, escolhe um agente compatível por uma ordem determinística. Apenas uma tarefa executa por vez no perfil padrão do Acer.</p>
+<section class="panel"><h2>Delegação operacional</h2><p>A Luma também pode iniciar tarefas por meio de sua conversa principal. Aqui você acompanha o roteamento, os eventos, as permissões e os diffs. Apenas uma tarefa executa por vez no perfil padrão do Acer.</p>
 <form id="taskForm"><div class="field"><label for="agent">Agente</label><select id="agent"><option value="auto">Automático (Ollama + fallback)</option><option value="goose">Goose</option><option value="codex">Codex</option><option value="copilot">GitHub Copilot</option><option value="kiro">Kiro</option><option value="antigravity">Antigravity</option></select></div>
 <div class="field"><label for="prompt">O que precisa ser feito?</label><textarea id="prompt" maxlength="12000" placeholder="Descreva a tarefa, os critérios de conclusão e os testes esperados…" required></textarea></div>
 <div id="route" class="muted"></div><div class="actions"><button type="button" id="preview">Pré-visualizar roteamento</button><button type="submit">Enviar tarefa</button></div></form><div id="notice" role="status"></div></section>
