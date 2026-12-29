@@ -30,6 +30,31 @@ class DeploymentSafetyTests(unittest.TestCase):
         self.assertIn("--kill-whom=main --signal=SIGUSR1 luma.service", launcher)
         self.assertNotIn("systemd-run --user --scope", launcher)
 
+    def test_runtime_can_attach_to_a_healthy_shared_model_without_owning_it(self):
+        runtime = LocalModelRuntime(Settings(), attach_existing=True)
+        with patch.object(runtime, "ready", return_value=True), \
+             patch("ia_suprema.runtime.subprocess.Popen") as popen:
+            runtime.start()
+            self.assertTrue(runtime._attached_to_external)
+            popen.assert_not_called()
+            runtime.stop()
+            self.assertFalse(runtime._attached_to_external)
+
+    def test_runtime_starts_its_own_model_when_attachment_is_disabled(self):
+        with tempfile.TemporaryDirectory() as folder:
+            model = Path(folder) / "model.gguf"
+            model.write_bytes(b"dummy")
+            runtime = LocalModelRuntime(Settings(model_path=str(model)))
+            process = Mock()
+            process.poll.return_value = None
+            with patch("ia_suprema.runtime.APP_DATA_DIR", Path(folder) / "data"), \
+                 patch("ia_suprema.runtime.shutil.which", return_value="/usr/bin/llama-server"), \
+                 patch("ia_suprema.runtime.subprocess.Popen", return_value=process) as popen, \
+                 patch.object(runtime, "ready", side_effect=[False, True]):
+                runtime.start()
+                popen.assert_called_once()
+                runtime.stop()
+
     def test_runtime_forces_cpu_only_and_localhost(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
