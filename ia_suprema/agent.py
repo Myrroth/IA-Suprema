@@ -298,7 +298,11 @@ class SupremaAgent:
         ignored_branches = {"padrao", "default", "principal", "disponivel", "disponiveis"}
         for groups in branch_matches:
             candidate = next((value for value in groups if value), "").strip().rstrip(".,;:")
-            if candidate and candidate.casefold() not in ignored_branches:
+            candidate_normalized = unicodedata.normalize("NFKD", candidate.casefold())
+            candidate_normalized = "".join(
+                char for char in candidate_normalized if not unicodedata.combining(char)
+            )
+            if candidate and candidate_normalized not in ignored_branches:
                 branch = candidate
         pr_match = re.search(r"\b(?:pull\s*request|pr)\s*#?\s*(\d+)", normalized)
         limit_match = re.search(r"\b(?:ultimos?|last)\s+(\d+)\b", normalized)
