@@ -97,13 +97,13 @@ As sessões PTY iniciam as CLIs oficiais, sem interceptar ou armazenar logins e 
 
 ## Cérebro compartilhado e orquestração web
 
-O serviço opcional `ia_suprema.web.brain` usa o mesmo banco SQLite da Luma em `~/.local/share/ia-suprema/memory.sqlite3`. A tabela `facts` é comum à classe `ConversationMemory` da Luma e ao Cérebro web; tabelas adicionais guardam tarefas, eventos e decisões de permissão. Um antigo `brain.sqlite3` é migrado uma única vez para o banco compartilhado e preservado como cópia. O painel injeta fatos comuns e resumos recentes em cada tarefa delegada; o histórico bruto de conversas não é compartilhado automaticamente.
+O painel web usa a Luma como inteligência central pela rota `/luma`, instanciando a mesma classe `SupremaAgent`, `ConversationMemory`, `ToolExecutor` e `LocalModelRuntime` do desktop. As interfaces compartilham o banco SQLite `~/.local/share/ia-suprema/memory.sqlite3`, incluindo fatos e histórico recente. O antigo `brain.sqlite3` é migrado uma única vez e preservado. Tabelas adicionais registram tarefas, eventos e decisões de permissão. O console `/brain` é infraestrutura operacional, não uma segunda IA.
 
 O roteador tenta usar o primeiro modelo do Ollama local para selecionar entre executáveis ACP detectados (Goose, Copilot, Kiro, Antigravity) e Codex App Server. Para CLIs abertas em sessões PTY independentes, o usuário pode copiar o bloco de contexto pelo painel e colá-lo após concluir o login; não há injeção automática em terminais interativos. Quando o modelo não está disponível, usa fallback determinístico. Um semáforo limita a execução simultânea a uma tarefa por padrão; a fila aceita até oito registros.
 
 Cada tarefa opera em um Git worktree e branch próprios. Pedidos de permissão suportados são mostrados ao usuário, aceitos apenas uma vez ou recusados, com expiração. Após o resultado, o serviço registra diff e `git diff --check`. A integração nunca é automática: exige conclusão, checagem aprovada, HEAD principal inalterado e workspace sem alterações locais; conflito causa abort. O worktree é isolamento de código/branch, **não** sandbox do sistema operacional. Os agentes conservam as permissões e os controles de segurança dos seus próprios CLIs.
 
-A versão atual não treina ou altera os pesos do modelo e não compartilha contexto com sessões PTY comuns nem com a memória desktop Luma. A interoperabilidade com os protocolos precisa ser validada com as versões de CLI no equipamento real.
+A versão atual não treina nem altera os pesos do modelo. Sessões PTY comuns continuam independentes e recebem contexto somente por cópia manual. A interoperabilidade com os protocolos e a operação ponta a ponta precisam ser validadas com as versões de CLI, logins e hardware reais.
 
 
 ## Luma como inteligência central no painel web
