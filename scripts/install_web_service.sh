@@ -22,6 +22,11 @@ WorkingDirectory=$ROOT_DIR
 ExecStart=$PYTHON -m ia_suprema.web.server --workspace $ROOT_DIR
 Restart=on-failure
 RestartSec=3
+# Keep the web Luma and any model process it starts within the same CPU-first
+# memory budget as the desktop assistant.
+MemoryHigh=3584M
+MemoryMax=4G
+MemorySwapMax=0
 NoNewPrivileges=true
 PrivateTmp=true
 
