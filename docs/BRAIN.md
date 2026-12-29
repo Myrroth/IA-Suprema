@@ -1,6 +1,6 @@
 # Cérebro compartilhado da IA-Suprema
 
-O módulo `ia_suprema.web.brain` adiciona a primeira camada de orquestração real da central. Ele não substitui a Luma nem a memória de conversas existente; mantém uma memória própria para tarefas delegadas pelo painel.
+O módulo `ia_suprema.web.brain` adiciona a primeira camada de orquestração real da central. Ele não substitui a Luma: compartilha com ela a mesma tabela de fatos duradouros, mas mantém separado o histórico bruto das conversas e os registros de execução das tarefas.
 
 ## O que está implementado
 
@@ -32,7 +32,7 @@ O módulo `ia_suprema.web.brain` adiciona a primeira camada de orquestração re
 - O conector fala ACP ou Codex App Server. Devin, Aider, sessões PTY interativas genéricas e Ollama direto não são agentes delegáveis por este roteador nesta versão. Eles continuam no painel de terminais/modelos.
 - Detectar o executável não significa que o login está concluído, que a conta tem acesso, que existe cota disponível ou que o produto está habilitado. Cada CLI continua sob os termos e limites do fornecedor.
 - A comunicação de protocolo está coberta por testes unitários de memória, roteamento, permissões e recuperação; a compatibilidade de handshake precisa ser confirmada com cada CLI e versão no computador real.
-- A memória deste módulo **não** é sincronizada automaticamente com a memória SQLite do HUD Luma nem com sessões PTY independentes. As tarefas delegadas pela página Cérebro recebem fatos comuns. As sessões PTY comuns não recebem contexto automaticamente; a interface oferece o botão **Copiar contexto para terminal**, para colar manualmente depois que o CLI estiver autenticado e pronto. Conversas brutas da Luma permanecem privadas na sessão local.
+- Os fatos duradouros da Luma e do Cérebro são compartilhados em tempo real pelo mesmo SQLite. O histórico bruto das conversas não é exportado automaticamente. Sessões PTY independentes recebem contexto somente quando o usuário usa **Copiar contexto para terminal** e cola o bloco após o login.
 - Guardar fatos e resumos não altera pesos do modelo. Fine-tuning, ciclos de avaliação e autoaperfeiçoamento supervisionado continuam etapas futuras.
 - O roteador Ollama usa o primeiro modelo listado por `ollama list`; mantenha um modelo local adequado instalado e o serviço Ollama ativo para roteamento sem API externa.
 - A execução em worktree não garante isolamento de rede, processos ou sistema de arquivos. Evite prompts que peçam operações administrativas, acesso a segredos ou ações externas sensíveis.
@@ -50,3 +50,5 @@ O módulo `ia_suprema.web.brain` adiciona a primeira camada de orquestração re
 - `DELETE /api/brain/tasks/{id}/worktree`: remover worktree/branch de tarefa concluída.
 
 Todas as rotas exigem a sessão HTTPS autenticada do painel e permanecem restritas a conexões locais/privadas pela camada de servidor.
+
+- `GET /api/brain/context`: obter o bloco compacto de contexto compartilhado para copiar em sessões PTY independentes.
