@@ -20,7 +20,9 @@ class LumaTaskClient:
     def available(self) -> bool:
         return TOKEN_FILE.is_file()
 
-    def _request(self, path: str, *, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _request(
+        self, path: str, *, payload: dict[str, Any] | None = None, timeout: int = 120
+    ) -> dict[str, Any]:
         try:
             token = TOKEN_FILE.read_text(encoding="utf-8").strip()
         except OSError as exc:
@@ -41,7 +43,7 @@ class LumaTaskClient:
         )
         try:
             context = ssl.create_default_context()
-            with urllib.request.urlopen(request, timeout=120, context=context) as response:
+            with urllib.request.urlopen(request, timeout=timeout, context=context) as response:
                 result = json.loads(response.read(1_000_000).decode("utf-8"))
         except urllib.error.HTTPError as exc:
             try:
@@ -59,6 +61,14 @@ class LumaTaskClient:
         if not isinstance(result, dict):
             raise RuntimeError("Resposta inválida do Cérebro central.")
         return result
+
+    def server_ready(self) -> bool:
+        """Check the loopback coordinator quickly; used to protect shared model lifetime."""
+        try:
+            result = self._request("/api/internal/luma/status", timeout=2)
+            return bool(result.get("ok") and result.get("task_service"))
+        except (OSError, RuntimeError, ValueError):
+            return False
 
     def submit(self, prompt: str, agent_id: str = "auto") -> dict[str, Any]:
         return self._request(
