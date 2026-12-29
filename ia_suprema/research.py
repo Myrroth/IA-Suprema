@@ -235,16 +235,16 @@ def github_read_file(repo: str, path: str, ref: str = "") -> str:
 
 
 _SENSITIVE_PATH = re.compile(
-    r"(^|/)(?:\\.env(?:\\.(?!example$|sample$|template$)[^/]+)?|"
-    r".*\\.(?:pem|key|p12|pfx|jks|keystore)|id_rsa|id_ed25519|"
-    r"credentials?(?:\\.json)?|secrets?\\.(?:json|ya?ml))$",
+    r"(^|/)(?:\.env(?:\.(?!example$|sample$|template$)[^/]+)?|"
+    r".*\.(?:pem|key|p12|pfx|jks|keystore)|id_rsa|id_ed25519|"
+    r"credentials?(?:\.json)?|secrets?\.(?:json|ya?ml))$",
     re.IGNORECASE,
 )
 _SECRET_CONTENT_PATTERNS = (
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
-    re.compile(r"\\b(?:ghp_|github_pat_|gho_|ghu_|ghs_)[A-Za-z0-9_]{20,}\\b"),
+    re.compile(r"\b(?:ghp_|github_pat_|gho_|ghu_|ghs_)[A-Za-z0-9_]{20,}\b"),
     re.compile(
-        r"""(?im)\\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|secret)\\b\\s*[:=]\\s*['"]?[A-Za-z0-9_./+=-]{12,}"""
+        r"""(?im)\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|secret)\b\s*[:=]\s*['"]?[A-Za-z0-9_./+=-]{12,}"""
     ),
 )
 
@@ -253,9 +253,9 @@ def _ensure_no_publish_secrets(worktree: Path) -> None:
     """Refuse to publish common credential files or obvious embedded secrets."""
     tracked = _run_git(worktree, ["diff", "HEAD", "--name-only"])
     untracked = _run_git(worktree, ["ls-files", "--others", "--exclude-standard"])
-    candidates = sorted(set(item for item in (tracked + "\\n" + untracked).splitlines() if item))
+    candidates = sorted(set(item for item in (tracked + "\n" + untracked).splitlines() if item))
     for relative in candidates:
-        normalized = relative.replace("\\\\", "/")
+        normalized = relative.replace("\\", "/")
         if _SENSITIVE_PATH.search(normalized):
             raise ValueError(f"Publicação bloqueada: arquivo potencialmente sensível ({relative}).")
         candidate = (worktree / relative).resolve(strict=False)
