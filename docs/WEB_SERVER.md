@@ -1,6 +1,6 @@
-# Servidor Web da IA-Suprema — Protótipo 0.1
+# Servidor Web da IA-Suprema — Luma central
 
-O servidor web adiciona uma central de controle ao aplicativo local Luma sem substituir seu HUD, memória ou ferramentas existentes.
+O servidor web oferece uma segunda interface para a mesma Luma do aplicativo desktop. A página `/luma` é a conversa principal; `/brain` é o console de memória e tarefas auxiliares.
 
 ## O que este protótipo faz
 
@@ -15,9 +15,13 @@ O servidor web adiciona uma central de controle ao aplicativo local Luma sem sub
 - Limite padrão de duas sessões simultâneas, ajustável entre uma e três.
 - A autenticação dos provedores continua sendo feita pelas próprias CLIs; nenhuma senha ou chave de API de fornecedor é copiada para a configuração da Suprema.
 
-## Cérebro integrado e limites de escopo
+## Luma central, pesquisa, GitHub e delegação
 
-O painel mantém os terminais interativos e agora inclui a página **Cérebro** (`/brain`). Ela guarda fatos no mesmo `memory.sqlite3` usado pela Luma, importa uma única vez o antigo `brain.sqlite3` sem apagá-lo e inclui fatos comuns e resumos de tarefas no contexto das delegações. Para sessões PTY independentes, há um botão para copiar o contexto e colá-lo manualmente após o login. O histórico bruto de conversas da Luma não é compartilhado automaticamente. O cérebro ainda não transmite uma única conversa em tempo real a todos os agentes. Consulte [docs/BRAIN.md](BRAIN.md) para o fluxo e os limites.
+A página **Luma** (`/luma`) executa a classe `SupremaAgent` usada pelo aplicativo desktop e compartilha o modelo local, o histórico recente e os fatos SQLite. O modelo é carregado quando a primeira mensagem chega. A segunda interface se conecta a um llama-server saudável já em execução, evitando uma cópia adicional do modelo.
+
+A Luma pode pesquisar com DuckDuckGo, ler páginas públicas, consultar branches/arquivos/PRs do GitHub via `gh` e delegar programação a agentes ACP/Codex em worktrees. Pesquisa e consultas GitHub são somente leitura; delegar, publicar branches e criar PRs exigem aprovação. Merge no workspace principal permanece manual. Para GitHub, instale `github-cli` e execute `gh auth login`.
+
+O console **Cérebro** (`/brain`) mantém fatos, tarefas, eventos e diffs. Sessões PTY interativas continuam separadas e só recebem contexto por cópia/colagem manual. Consulte [docs/BRAIN.md](BRAIN.md) para detalhes e limites.
 
 Claude Code exige uma assinatura ou outro acesso que inclua o produto. Devin, Codex, Copilot, Antigravity e Kiro têm cotas e condições próprias. Instalar uma CLI não concede um plano pago nem remove limites do fornecedor.
 
@@ -95,13 +99,13 @@ O protótipo não deve ser executado em Wi-Fi público ou rede que você não co
 - A senha do painel fica em ~/.config/ia-suprema/web-auth.json; o certificado e a chave privada ficam em ~/.config/ia-suprema/tls/. Esses arquivos nunca devem ser commitados.
 - Para redefinir a senha, pare o servidor e execute uv run --extra web ia-suprema-web --reset-password; será criada uma nova senha inicial e o servidor iniciará normalmente se os certificados estiverem presentes.
 
-## Próximas entregas
+## Próximas validações
 
-1. Testar handshake ACP e Codex App Server com todas as versões de CLI realmente instaladas no Acer.
-2. Unificar a memória do cérebro com a memória desktop da Luma, com migração e consentimento explícitos.
-3. Melhorar a revisão pós-execução com testes específicos do projeto, verificação independente e resumo de regressões.
-4. Adicionar retomada de tarefas interrompidas e controles para cancelar/reexecutar tarefas pendentes.
-5. Planejar colaboração multiagente encadeada e sincronização opcional com GitHub.
+1. Testar no Acer a primeira inicialização da Luma web e a reutilização do llama-server desktop.
+2. Confirmar `gh auth status` e consultar o repositório real da conta do usuário.
+3. Exercitar pesquisa web, delegação ACP/Codex, permissões e recuperação de tarefas com CLIs autenticadas.
+4. Medir memória real com desktop e serviço web ativos simultaneamente.
+5. Adicionar avaliação independente das alterações delegadas antes de qualquer merge.
 
 
 Consulte também [docs/BRAIN.md](BRAIN.md) para instalação, segurança, memória compartilhada e delegação.
