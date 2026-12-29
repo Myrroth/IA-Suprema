@@ -12,6 +12,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
+from pathlib import Path
 from typing import Any
 
 
@@ -241,7 +242,7 @@ def github_push_branch(path: str, branch: str, repo: str) -> str:
     if not root.is_dir():
         raise ValueError("Workspace Git inválido.")
     top = _run_git(root, ["rev-parse", "--show-toplevel"])
-    top_path = __import__("pathlib").Path(top).resolve()
+    top_path = Path(top).resolve()
     remote = _run_git(top_path, ["remote", "get-url", "origin"])
     if repo.casefold() not in remote.casefold().replace(".git", ""):
         raise ValueError("O remote origin não corresponde ao repositório informado.")
