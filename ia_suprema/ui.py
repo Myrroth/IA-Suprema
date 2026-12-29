@@ -959,6 +959,12 @@ class LumaApp:
         self._idle_unload_timer = None
         if self.busy or self.pending is not None or self._queued_request is not None:
             return
+        # If the web Luma coordinator is active, the desktop HUD may own the
+        # shared llama-server while the browser uses it. Keep it alive rather
+        # than unloading a model still needed by the other interface.
+        if self.task_client.server_ready():
+            self._schedule_model_idle_unload(120000)
+            return
         with self._model_lock:
             if self.agent is None or self._model_booting or self._model_unloading:
                 return
