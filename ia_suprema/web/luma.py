@@ -74,7 +74,13 @@ class LumaWebService:
             pending = agent._pending_action
             if pending is None:
                 raise SafetyError("Não há nenhuma ação aguardando autorização.")
-            outcome = agent.execute_approved(pending)
+            try:
+                outcome = agent.execute_approved(pending)
+            except SafetyError as exc:
+                agent.cancel_chain()
+                answer = "A ação foi bloqueada: " + str(exc)
+                self.memory.add("assistant", answer)
+                return {"kind": "message", "text": answer}
             result = outcome.get("next", {"kind": "message", "text": "Etapa concluída."})
             # An approval can unlock a chain of read-only actions. Writes and
             # delegation stay outside the autonomous allowlist and pause again.
