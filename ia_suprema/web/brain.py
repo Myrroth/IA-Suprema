@@ -7,6 +7,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 import uuid
@@ -550,47 +551,132 @@ class BrainService:
         item[1].set_result(result)
 
     def _run_ia_suprema_checks(self, worktree: Path) -> tuple[bool, str] | None:
-        """Independently run this repository's own CI checks in its task worktree."""
+        """Run this repository's tests in a disposable, network-isolated sandbox."""
         if not (
             (worktree / "ia_suprema" / "agent.py").is_file()
             and (worktree / "tests").is_dir()
             and (worktree / ".github" / "workflows" / "tests.yml").is_file()
         ):
             return None
+
+        bwrap = shutil.which("bwrap")
+        if not bwrap:
+            return False, (
+                "Verificação bloqueada: Bubblewrap não está instalado. "
+                "Instale com 'sudo pacman -S --needed bubblewrap' e execute a tarefa novamente. "
+                "Nenhum teste foi executado sem isolamento."
+            )
+
+        try:
+            from ..research import _ensure_no_publish_secrets
+            _ensure_no_publish_secrets(worktree)
+        except (OSError, ValueError, RuntimeError) as exc:
+            return False, "Verificação bloqueada por possível arquivo/credencial sensível: " + str(exc)[:1200]
+
         commands: list[tuple[str, list[str], int]] = [
             ("Compilação Python", [
                 sys.executable, "-m", "compileall", "-q",
                 "ia_suprema", "scripts", "tests",
             ], 90),
         ]
-        bash = shutil.which("bash") or "bash"
+        bash = shutil.which("bash") or "/usr/bin/bash"
         for script in sorted((worktree / "scripts").glob("*.sh")):
             commands.append(("Sintaxe shell: " + script.name, [
-                bash, "-n", str(script),
+                bash, "-n", str(Path("scripts") / script.name),
             ], 20))
         commands.append(("Testes unitários", [
             sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v",
         ], 300))
+
+        def copy_ignore(directory: str, names: list[str]) -> set[str]:
+            ignored = {
+                ".git", ".venv", ".suprema-worktrees", "__pycache__",
+                ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox",
+                ".ssh", ".gnupg", ".aws", ".kube", ".docker",
+                ".npmrc", ".pypirc", ".netrc", ".git-credentials",
+            }
+            skipped = {name for name in names if name in ignored}
+            for name in names:
+                if name.startswith(".env") and name not in {
+                    ".env.example", ".env.sample", ".env.template",
+                }:
+                    skipped.add(name)
+            return skipped
+
         summaries: list[str] = []
         passed = True
-        for label, command, timeout in commands:
+        with tempfile.TemporaryDirectory(prefix="luma-verify-") as temp_dir:
+            snapshot = Path(temp_dir) / "source"
             try:
-                result = subprocess.run(
-                    command, cwd=str(worktree), capture_output=True,
-                    text=True, timeout=timeout, check=False,
+                shutil.copytree(
+                    worktree, snapshot, symlinks=True, ignore=copy_ignore,
                 )
-                ok = result.returncode == 0
-                detail = (result.stdout + "\n" + result.stderr).strip()
-                summaries.append(
-                    f"{label}: {'PASSOU' if ok else 'FALHOU'}"
-                    + (("\n" + detail[-3500:]) if detail else "")
-                )
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                ok = False
-                summaries.append(f"{label}: FALHOU — {str(exc)[:1200]}")
-            if not ok:
-                passed = False
-        return passed, "\n\n".join(summaries)[:12000]
+                _git(snapshot, "init", "-q")
+                _git(snapshot, "config", "user.name", "Luma verifier")
+                _git(snapshot, "config", "user.email", "luma-verifier@localhost")
+                _git(snapshot, "add", "-A")
+                _git(snapshot, "commit", "-qm", "Disposable verification snapshot")
+            except (OSError, RuntimeError) as exc:
+                return False, "Não foi possível preparar a cópia isolada dos testes: " + str(exc)[:1200]
+
+            prefix = [
+                bwrap, "--die-with-parent", "--new-session", "--unshare-all",
+                "--ro-bind", "/", "/",
+                # Bind the disposable source and interpreter before hiding the
+                # host home/tmp mounts from the test process.
+                "--bind", str(snapshot), "/workspace",
+                "--dir", "/luma-venv",
+            ]
+            use_venv = Path(sys.prefix).resolve() != Path(sys.base_prefix).resolve()
+            sandbox_python = sys.executable
+            if use_venv:
+                prefix.extend(["--ro-bind", str(Path(sys.prefix).resolve()), "/luma-venv"])
+                sandbox_python = "/luma-venv/bin/python"
+            prefix.extend([
+                "--tmpfs", "/home",
+                "--tmpfs", "/tmp",
+                "--dev", "/dev",
+                "--proc", "/proc",
+                "--dir", "/tmp/luma-test-home",
+                "--clearenv",
+                "--setenv", "HOME", "/tmp/luma-test-home",
+                "--setenv", "PATH", "/luma-venv/bin:/usr/bin:/bin" if use_venv else "/usr/bin:/bin",
+                "--setenv", "TMPDIR", "/tmp",
+                "--setenv", "XDG_CACHE_HOME", "/tmp/.cache",
+                "--setenv", "GIT_CONFIG_GLOBAL", "/dev/null",
+                "--setenv", "GIT_CONFIG_NOSYSTEM", "1",
+                "--setenv", "GIT_TERMINAL_PROMPT", "0",
+                "--setenv", "GIT_AUTHOR_NAME", "Luma verifier",
+                "--setenv", "GIT_AUTHOR_EMAIL", "luma-verifier@localhost",
+                "--setenv", "GIT_COMMITTER_NAME", "Luma verifier",
+                "--setenv", "GIT_COMMITTER_EMAIL", "luma-verifier@localhost",
+                "--setenv", "PYTHONDONTWRITEBYTECODE", "1",
+                "--chdir", "/workspace",
+            ])
+
+            for label, command, timeout in commands:
+                sandbox_command = list(command)
+                if sandbox_command and sandbox_command[0] == sys.executable:
+                    sandbox_command[0] = sandbox_python
+                wrapped = [*prefix, "--", *sandbox_command]
+                try:
+                    result = subprocess.run(
+                        wrapped, cwd=str(worktree), capture_output=True,
+                        text=True, timeout=timeout, check=False,
+                    )
+                    ok = result.returncode == 0
+                    detail = (result.stdout + "\\n" + result.stderr).strip()
+                    summaries.append(
+                        f"{label}: {'PASSOU' if ok else 'FALHOU'}"
+                        + (("\\n" + detail[-3500:]) if detail else "")
+                    )
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    ok = False
+                    summaries.append(f"{label}: FALHOU — {str(exc)[:1200]}")
+                if not ok:
+                    passed = False
+
+        return passed, "\\n\\n".join(summaries)[:12000]
 
     async def _run_task(self, tid):
         async with self.semaphore:
