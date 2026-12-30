@@ -177,25 +177,36 @@ class AgentFlowTests(unittest.TestCase):
         self.assertIsNotNone(arguments)
         self.assertEqual(arguments["branch"], "")
 
-    def test_autonomous_github_report_is_summarized_by_the_local_model(self):
+    def test_autonomous_github_report_uses_verified_report_without_second_model_timeout(self):
         tools = ToolExecutor(Settings(approved_roots=[str(self.root)], autonomous_mode=True, full_home_access=False))
-        summary = "Resumo: encontrei a branch padrão, o PR #3 e o commit abc1234."
-        agent, runtime = self.make_agent([message(summary)])
+        agent, runtime = self.make_agent([message("The model should not be called.")])
         agent.tools = tools
         tools.memory = self.memory
-        report = "## Repositório\nBranch padrão: main\nPR #3: OPEN\nCommit: abc1234"
+        report = (
+            "## Repositório: Myrroth/IA-Suprema\n"
+            "- URL: https://github.com/Myrroth/IA-Suprema\n"
+            "- Branch padrão: main\n"
+            "## Branches disponíveis\n"
+            "- feat/web-control-prototype · abc1234\n"
+            "## Últimos 2 commits de feat/web-control-prototype\n"
+            "- [abc1234](https://github.com/example) · 2026-12-30 · Add terminal input support\n"
+            "- [def5678](https://github.com/example) · 2026-12-29 · Improve local brain\n"
+        )
         with patch.object(tools, "execute", return_value=report) as execute:
             response = agent.respond(
                 "Consulte Myrroth/IA-Suprema no GitHub e mostre o PR #3 e os commits."
             )
-        self.assertEqual(response, {"kind": "message", "text": summary})
+        self.assertEqual(response["kind"], "message")
+        self.assertIn("Myrroth/IA-Suprema", response["text"])
+        self.assertIn("Branch padrão: main", response["text"])
+        self.assertIn("Add terminal input support", response["text"])
         execute.assert_called_once_with("github_inspect_repository", {
             "repo": "Myrroth/IA-Suprema", "branch": "", "pr_number": "3", "limit": "5",
         })
-        self.assertEqual(runtime.calls, 1)
+        self.assertEqual(runtime.calls, 0)
         stored = [item["content"] for item in self.memory.recent(8)]
         self.assertTrue(any("[DADOS RETORNADOS PELO GITHUB" in item for item in stored))
-        self.assertTrue(any("PR #3: OPEN" in item for item in stored))
+        self.assertTrue(any("Add terminal input support" in item for item in stored))
 
     def test_general_github_conversation_is_not_misrouted_to_repository_inspection(self):
         agent, runtime = self.make_agent([message("GitHub é uma plataforma de hospedagem de código.")])
