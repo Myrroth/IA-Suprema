@@ -20,7 +20,7 @@ AUTONOMOUS_TOOL_NAMES = frozenset({
     "github_inspect_repository", "github_list_commits",
     "github_repo_status", "github_list_prs", "github_list_branches",
     "github_read_file", "get_delegated_task", "inspect_self", "list_available_agents",
-}
+})
 
 SYSTEM_PROMPT = """Você é Luma, assistente local em português brasileiro, natural e direta.
 Você roda no computador do usuário e utiliza apenas as ferramentas locais disponibilizadas pelo aplicativo. Não invente resultados nem simule cliques ou execuções.
