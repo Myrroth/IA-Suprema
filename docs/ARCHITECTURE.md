@@ -38,7 +38,7 @@ CachyOS/Arch x86_64, Intel Core i5-12450H, 8 GB de RAM. GPU dedicada não é req
 1. Tkinter: painel de conversa e orbe circular oculto em repouso, em paleta grafite/cinza-prata.
 2. SupremaAgent: contexto, parser JSON, cadeia autônoma allowlisted e validação das ferramentas.
 3. ToolExecutor: ferramentas fixas, sem shell genérico; autonomia persistente configurável e acesso controlado à pasta pessoal.
-4. ConversationMemory: histórico SQLite local e fatos duradouros explícitos, injetados no contexto com orçamento de 1.200 caracteres.
+4. ConversationMemory: contexto operacional ativo, transcrição visível compartilhada, arquivo de conversas, resumos compactos, fatos duradouros e métricas SQLite. O contexto enviado ao modelo é limitado por caracteres e mensagens recentes.
 5. LocalModelRuntime: llama-server via API compatível com OpenAI no loopback, com saída JSON guiada por esquema.
 6. systemd cgroup: teto de 4 GiB para interface e processos filhos.
 
@@ -54,17 +54,19 @@ O serviço systemd do usuário aplica MemoryHigh=3584M, MemoryMax=4G e MemorySwa
 ## Estado e próximos passos
 A voz local em português, ativação exclusiva por Luma, reconhecimento Whisper Quality,
 resposta determinística para perguntas sobre o horário local, autonomia contínua com allowlist,
-acesso opcional à pasta pessoal, diagnóstico, leitura/edição com backup, abertura de aplicativos
-e HUD flutuante fazem parte da versão atual. O controle visual do desktop no Wayland e a pesquisa
-interna com fontes confiáveis continuam no roteiro; ainda não são capacidades implementadas.
+acesso opcional à pasta pessoal, diagnóstico, leitura/edição com backup, abertura de aplicativos,
+histórico compartilhado e comandos de memória fazem parte da base de software. A operação de voz
+e o HUD antigo não são iniciados pela TUI terminal-first.
 
 
 ## Processos abertos pela IA
 ## Acesso visual inicial
-A inspeção somente-leitura usa o leitor opcional AT-SPI para obter nomes, funções e estados
-dos elementos que os aplicativos exportam. A configuração `desktop_access_enabled` começa
-desativada e precisa ser habilitada pelo usuário. Campos de texto e senha são omitidos.
-Esse leitor não captura pixels nem envia eventos de entrada.
+A inspeção usa o leitor opcional AT-SPI para obter nomes, funções e estados dos elementos que
+os aplicativos exportam. A configuração `desktop_access_enabled` começa desativada e precisa
+ser habilitada pelo usuário. Valores de campos e senhas nunca são lidos. Além da inspeção, a
+ferramenta `control_desktop` pode ativar um botão/menu/link pelo nome exato ou preencher um
+campo editável não sensível, depois de uma aprovação explícita na TUI. Nomes ambíguos, controles
+não suportados e campos seguros são recusados. A ação não lê de volta o texto digitado.
 
 ## Interfaces futuras
 A próxima etapa visual deve usar os portais XDG oficiais, sem simular controle por X11/XTest.
@@ -77,14 +79,33 @@ Persistência de uma sessão combinada de captura e controle é gerenciada pelo 
 RemoteDesktop, com token de restauração revogável; o portal continua sendo responsável
 por abrir e encerrar a sessão. Esses passos ainda não estão implementados.
 
-A inspeção AT-SPI atual é independente dessa autorização de captura/entrada: ela só lê
-metadados de acessibilidade e não concede acesso a pixels, mouse, teclado ou área de
-transferência. A Luma web já oferece pesquisa DuckDuckGo e leitura de páginas públicas via
+O controle AT-SPI atual opera somente sobre controles nomeados que os aplicativos exportam.
+Ele não concede captura de pixels, mouse livre, teclado global ou automação de aplicativos sem
+acessibilidade. A integração completa de desktop deve usar os portais XDG RemoteDesktop e
+ScreenCast, PipeWire e EIS, com autorização da sessão Wayland; não se deve contornar essas
+permissões via XTest ou injeção global. A Luma web oferece pesquisa DuckDuckGo e leitura de páginas públicas via
 `web_search` e `web_fetch`. A validação de URL rejeita endereços locais/privados e
 redirecionamentos para destinos não públicos; os conteúdos recuperados são dados não
 confiáveis e a Luma deve apresentar links para as fontes consultadas.
 
 Aplicativos externos, Konsole, arquivos e jogos Godot são iniciados por systemd-run em scopes irmãos dentro de app.slice. Assim, não herdam o MemoryMax=4G do processo da IA. Se não for possível criar o scope separado, a ferramenta recusa abrir o aplicativo em vez de colocá-lo dentro do limite da IA.
+
+
+## Memória, histórico e telemetria
+
+A tabela `messages` guarda contexto operacional do agente; `chat_messages` guarda apenas
+mensagens visíveis do usuário e respostas finais da Luma. `archived_conversations` e
+`archived_messages` preservam transcrições antigas. `active_summary` mantém um resumo
+compacto depois de `/resume`. O comando `/clear` arquiva a conversa e limpa apenas o
+contexto ativo; fatos duradouros permanecem. `/resume ID` restaura uma conversa arquivada,
+e `/conversas` é a única interface de terminal para listar/abrir o arquivo.
+
+A TUI, o serviço de chat e o companion usam o mesmo SQLite. A tela visível recebe apenas
+`chat_history`; resultados brutos de ferramentas continuam fora da transcrição. A telemetria
+registra duração e sucesso das chamadas de ferramentas e do modelo, com retenção limitada.
+`/metricas` mostra chamadas, falhas, taxa de sucesso e latência média/p95/máxima. Métricas
+não equivalem a benchmark de hardware; RAM/CPU e desempenho real ainda precisam ser medidos
+no Acer durante uso representativo.
 
 ## Diagnóstico offline
 `python scripts/diagnose.py` verifica Python/Tkinter, llama-server, cgroup v2, systemd do usuário, hash do GGUF, dependências de voz, integração do desktop, porta local e telemetria disponível. Pode salvar relatório JSON; não faz chamadas de rede nem inclui caminhos pessoais no relatório.
