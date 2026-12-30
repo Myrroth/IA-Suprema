@@ -102,6 +102,9 @@ class ToolExecutor:
         # normal local tool boundary when no orchestration backend is attached.
         self.task_submitter = None
         self.task_reader = None
+        # Desktop Luma can wait for the worker and relay one-time approvals in its own UI.
+        self.task_waiter = None
+        self.task_permission_handler = None
 
     def _roots(self) -> list[Path]:
         roots = []
@@ -375,14 +378,36 @@ class ToolExecutor:
         task = result.get("task", result) if isinstance(result, dict) else result
         if not isinstance(task, dict):
             return str(task)[:3000]
+
+        task_id = str(task.get("id", ""))
+        if self.task_waiter is not None and task_id:
+            try:
+                task = self.task_waiter(
+                    task_id, permission_handler=self.task_permission_handler
+                )
+            except Exception as exc:
+                raise SafetyError(
+                    f"A tarefa {task_id} foi enviada, mas a Luma não conseguiu acompanhar o retorno: "
+                    + str(exc)[:500]
+                ) from exc
+
         return json.dumps({
-            "task_id": task.get("id"),
+            "task_id": task.get("id") or task_id,
             "state": task.get("state"),
             "agent_id": task.get("agent_id"),
             "branch": task.get("branch"),
             "worktree": task.get("worktree"),
             "workspace": task.get("workspace"),
-            "message": "Tarefa criada em worktree isolado. Revise a verificação e o diff antes de pedir publicação ou integração.",
+            "result": str(task.get("result", ""))[:12000],
+            "error": str(task.get("error", ""))[:2000],
+            "diff_check": str(task.get("diff_check", ""))[:4000],
+            "diff": str(task.get("diff", ""))[:10000],
+            "wait_timed_out": bool(task.get("wait_timed_out", False)),
+            "message": (
+                "O agente concluiu. A Luma recebeu o resultado e deve revisá-lo antes de responder."
+                if task.get("state") == "completed"
+                else "A tarefa foi enviada, mas ainda não terminou. Informe o identificador ao usuário e não alegue conclusão."
+            ),
         }, ensure_ascii=False)
 
     def _tool_get_delegated_task(self, task_id: str) -> str:
