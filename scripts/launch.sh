@@ -14,10 +14,20 @@ if ! systemctl --user cat luma.service >/dev/null 2>&1; then
   exit 1
 fi
 
-# The user manager may not yet know the display variables from this KDE session.
-systemctl --user import-environment \
-  DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
-  DBUS_SESSION_BUS_ADDRESS 2>/dev/null || true
+# This is a GUI service. Never start it from a headless shell or during early boot.
+if [[ -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" ]]; then
+  echo "Luma precisa ser iniciada dentro de uma sessão gráfica do KDE. Abra pelo menu de aplicativos." >&2
+  exit 1
+fi
+
+# Import only variables actually exported by this graphical session into the user manager.
+session_vars=()
+for name in DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DBUS_SESSION_BUS_ADDRESS; do
+  if [[ -n "${!name:-}" ]]; then
+    session_vars+=("$name")
+  fi
+done
+systemctl --user import-environment "${session_vars[@]}"
 
 unit_state="$(systemctl --user show --property=ActiveState --value luma.service 2>/dev/null || true)"
 case "$unit_state" in

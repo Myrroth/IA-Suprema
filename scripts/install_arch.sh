@@ -49,9 +49,11 @@ Restart=no
 KillMode=mixed
 TimeoutStopSec=10
 
-[Install]
-WantedBy=default.target
 UNIT
+
+# Remove an old default.target enablement from previous installations.
+# Luma must start through the KDE launcher, which imports the current display environment.
+systemctl --user disable luma.service >/dev/null 2>&1 || true
 systemctl --user daemon-reload
 
 if command -v update-desktop-database >/dev/null 2>&1; then
