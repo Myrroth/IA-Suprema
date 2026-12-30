@@ -160,6 +160,193 @@ def inspect_accessible_desktop(
     return result
 
 
+
+def inspect_accessible_window(
+    window_name: str,
+    accessibility_module: Any | None = None,
+    *,
+    max_nodes: int = MAX_ACCESSIBLE_NODES,
+    max_depth: int = MAX_ACCESSIBLE_DEPTH,
+) -> str:
+    """Inspect one exact AT-SPI window, exposing only bounded, privacy-safe metadata."""
+    window_name = _clean_label(window_name, 100)
+    if not window_name:
+        raise RuntimeError("Informe o nome exato da janela para inspecionar.")
+
+    if accessibility_module is None:
+        try:
+            import pyatspi as accessibility_module
+        except ImportError as exc:
+            raise RuntimeError(
+                "O leitor AT-SPI não está instalado. No CachyOS/Arch, execute "
+                "'sudo pacman -S --needed at-spi2-core python-atspi'."
+            ) from exc
+
+    node_limit = max(1, min(int(max_nodes), MAX_ACCESSIBLE_NODES, 250))
+    depth_limit = max(1, min(int(max_depth), MAX_ACCESSIBLE_DEPTH, 8))
+    try:
+        desktop = accessibility_module.Registry.getDesktop(0)
+    except Exception as exc:
+        raise RuntimeError("Não consegui acessar a árvore AT-SPI do desktop.") from exc
+
+    # Resolve a unique top-level window before inspecting its descendants.
+    # Truncation at this stage is ambiguous and therefore fails closed.
+    stack = [(desktop, 0)]
+    frame_matches: list[Any] = []
+    application_matches: list[Any] = []
+    visited = 0
+    truncated = False
+    while stack and visited < 250:
+        accessible, depth = stack.pop()
+        visited += 1
+        role = _role_name(accessible).casefold()
+        try:
+            name = _clean_label(accessible.getName(), 100)
+        except Exception:
+            name = ""
+        if name.casefold() == window_name.casefold():
+            if "frame" in role or "window" in role:
+                frame_matches.append(accessible)
+            elif "application" in role:
+                application_matches.append(accessible)
+
+        if depth >= 8:
+            try:
+                truncated = truncated or int(accessible.getChildCount()) > 0
+            except Exception:
+                pass
+            continue
+        try:
+            count = max(0, int(accessible.getChildCount()))
+        except Exception:
+            continue
+        if count > MAX_CHILDREN_PER_NODE:
+            truncated = True
+        for index in range(min(count, MAX_CHILDREN_PER_NODE) - 1, -1, -1):
+            try:
+                stack.append((accessible.getChildAtIndex(index), depth + 1))
+            except Exception:
+                continue
+
+    if stack or truncated:
+        raise RuntimeError(
+            "A árvore geral está truncada; não é possível garantir que o nome identifique "
+            "uma única janela. Nenhum conteúdo foi inspecionado."
+        )
+    matches = frame_matches or application_matches
+    if not matches:
+        raise RuntimeError(
+            f"Não encontrei uma janela acessível chamada '{window_name}'. "
+            "Use inspect_desktop para consultar os títulos disponíveis."
+        )
+    if len(matches) != 1:
+        raise RuntimeError(
+            f"Há {len(matches)} janelas chamadas '{window_name}'. "
+            "A inspeção foi cancelada por ambiguidade."
+        )
+    window = matches[0]
+
+    def safe_actions(item: Any, role: str) -> list[str]:
+        normalized = role.casefold()
+        if any(marker in normalized for marker in (
+            "password", "secure", "entry", "text", "editable",
+            "combo box", "spin button", "slider",
+        )):
+            return ["set_text"] if any(marker in normalized for marker in (
+                "entry", "text", "editable", "combo box",
+            )) and "password" not in normalized and "secure" not in normalized else []
+
+        safe = []
+        if any(marker in normalized for marker in (
+            "button", "menu item", "check box", "radio button", "link", "tab",
+        )):
+            try:
+                interface = item.queryAction()
+                names = []
+                for index in range(min(max(0, int(interface.nActions)), 32)):
+                    names.append(str(interface.getName(index)).strip().casefold())
+                candidates = [
+                    name for name in names
+                    if any(word in name for word in ("click", "press", "activate", "open"))
+                ]
+                if len(candidates) == 1:
+                    safe.append("activate")
+            except Exception:
+                pass
+
+        if "frame" in normalized or "window" in normalized:
+            try:
+                interface = item.queryAction()
+                names = [
+                    str(interface.getName(index)).strip().casefold().replace("_", " ")
+                    for index in range(min(max(0, int(interface.nActions)), 32))
+                ]
+                for action, aliases in (
+                    ("minimize", {"minimize", "iconify"}),
+                    ("maximize", {"maximize"}),
+                    ("restore", {"restore", "unminimize", "unmaximize"}),
+                    ("close", {"close"}),
+                ):
+                    if sum(1 for name in names if name in aliases) == 1:
+                        safe.append(action)
+            except Exception:
+                pass
+        return safe
+
+    lines = [
+        f"JANELA: {window_name}",
+        "INSPEÇÃO CONTEXTUAL AT-SPI — somente metadados.",
+        "Valores digitados, texto de páginas, senhas, conteúdo de campos e texto estático foram omitidos.",
+        "As ações listadas são somente as operações seguras que a interface AT-SPI expõe neste momento.",
+    ]
+    visited = 0
+    truncated = False
+    stack = [(window, 0)]
+    while stack and visited < node_limit:
+        accessible, depth = stack.pop()
+        visited += 1
+        role = _role_name(accessible)
+        name = _accessible_name(accessible, role)
+        states = _state_labels(accessible, accessibility_module)
+        actions = safe_actions(accessible, role)
+        suffixes = []
+        if states:
+            suffixes.append(", ".join(states))
+        if actions:
+            suffixes.append("ações: " + ", ".join(actions))
+        suffix = f" [{'; '.join(suffixes)}]" if suffixes else ""
+        label = f": {name}" if name else ""
+        lines.append(f"{'  ' * depth}- {role}{label}{suffix}")
+
+        if depth >= depth_limit:
+            try:
+                if int(accessible.getChildCount()) > 0:
+                    truncated = True
+            except Exception:
+                pass
+            continue
+        try:
+            count = max(0, int(accessible.getChildCount()))
+        except Exception:
+            continue
+        if count > MAX_CHILDREN_PER_NODE:
+            truncated = True
+        for index in range(min(count, MAX_CHILDREN_PER_NODE) - 1, -1, -1):
+            try:
+                stack.append((accessible.getChildAtIndex(index), depth + 1))
+            except Exception:
+                continue
+
+    if stack:
+        truncated = True
+    if truncated:
+        lines.append("… inspeção reduzida pelos limites de profundidade/tamanho.")
+    result = "\\n".join(lines)
+    if len(result) > MAX_OUTPUT_CHARS:
+        result = result[:MAX_OUTPUT_CHARS].rstrip() + "\\n… saída limitada."
+    return result
+
+
 def control_accessible_desktop(
     window_name: str,
     control_name: str,
