@@ -334,6 +334,17 @@ class TerminalLuma:
             ))
             self.status = "PRONTA"
             return True
+        if command == "/agentes-auto" and argument.casefold() in {"on", "off"}:
+            enabled = argument.casefold() == "on"
+            self.settings.agent_delegation_autonomous = enabled
+            self.settings.save()
+            self.messages.append(ChatLine(
+                "system",
+                "Delegação persistente " + ("autorizada." if enabled else "revogada.")
+                + " Permissões dos agentes e integração/publicação continuam exigindo aprovação.",
+            ))
+            self.status = "PRONTA"
+            return True
         if command in {"/ajuda", "/help"} and not argument:
             self.messages.append(ChatLine(
                 "system",
