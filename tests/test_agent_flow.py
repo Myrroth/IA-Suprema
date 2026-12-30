@@ -149,7 +149,7 @@ class AgentFlowTests(unittest.TestCase):
         self.tools.settings.desktop_access_enabled = True
         self.assertIn('"name":"inspect_desktop"', agent._system_message())
         self.assertIn('"name":"control_desktop"', agent._system_message())
-        self.assertNotIn("control_desktop", AUTONOMOUS_TOOL_NAMES)
+        self.assertIn("control_desktop", AUTONOMOUS_TOOL_NAMES)
 
     def test_time_question_uses_local_clock_without_calling_language_model(self):
         agent, runtime = self.make_agent([message("O modelo não deve ser chamado.")])
@@ -496,7 +496,7 @@ class AgentFlowTests(unittest.TestCase):
             "reason": "Preencher campo não sensível",
         }
         agent.execute_approved = patcher = Mock(
-            return_value={"next": message("Campo preenchido.")}
+            return_value={"next": {"kind": "message", "text": "Campo preenchido."}}
         )
         self.tools.settings.autonomous_mode = True
         self.tools.settings.desktop_access_enabled = True
