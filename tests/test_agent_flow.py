@@ -86,7 +86,7 @@ class AgentFlowTests(unittest.TestCase):
                 SupremaAgent._response_token_budget_for([
                     {"role": "user", "content": prompt}
                 ]),
-                2600,
+                4096,
             )
 
     def test_normal_questions_keep_a_bounded_but_substantial_output_budget(self):
@@ -94,7 +94,7 @@ class AgentFlowTests(unittest.TestCase):
             SupremaAgent._response_token_budget_for([
                 {"role": "user", "content": "O que é uma rede neural?"}
             ]),
-            1600,
+            2200,
         )
 
     def test_reasoning_budget_is_zero_for_greetings_and_simple_commands(self):
@@ -129,7 +129,7 @@ class AgentFlowTests(unittest.TestCase):
         )
         self.assertEqual(response["kind"], "message")
         self.assertEqual(runtime.chat_options[-1]["thinking_budget_tokens"], 768)
-        self.assertEqual(runtime.chat_options[-1]["response_tokens"], 1600)
+        self.assertEqual(runtime.chat_options[-1]["response_tokens"], 2200)
 
     def test_reasoning_budget_for_image_analysis_uses_complex_mode(self):
         self.assertEqual(

@@ -1,3 +1,4 @@
+import curses
 import queue
 import tempfile
 import unittest
@@ -62,6 +63,16 @@ class TerminalInterfaceTests(unittest.TestCase):
         self.assertFalse(app.running)
         self.assertEqual(app._escape_buffer, "")
 
+    def test_incomplete_csi_sequence_timeout_does_not_exit(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.running = True
+        app._escape_buffer = "\x1b["
+
+        app._finish_pending_escape()
+
+        self.assertTrue(app.running)
+        self.assertEqual(app._escape_buffer, "")
+
     def test_escape_followed_by_non_sequence_cancels(self):
         app = TerminalLuma.__new__(TerminalLuma)
         app.running = True
@@ -95,6 +106,67 @@ class TerminalInterfaceTests(unittest.TestCase):
         self.assertTrue(app.running)
         self.assertEqual(app.input_buffer, "texto colado")
         self.assertFalse(app._paste_active)
+
+    def test_mouse_wheel_scrolls_history_without_closing_the_tui(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.running = True
+        app.input_buffer = ""
+        app.scroll_offset = 0
+        app.messages = [ChatLine("assistant", "linha de histórico " * 120)]
+        app.screen = Mock()
+        app.screen.getmaxyx.return_value = (24, 80)
+        app.pending_action = None
+        app.pending_permission = None
+        app._escape_buffer = ""
+        app._paste_active = False
+
+        wheel_up = getattr(curses, "BUTTON4_PRESSED", 0) or getattr(curses, "BUTTON4_CLICKED", 0)
+        wheel_down = getattr(curses, "BUTTON5_PRESSED", 0) or getattr(curses, "BUTTON5_CLICKED", 0)
+        self.assertTrue(wheel_up)
+        self.assertTrue(wheel_down)
+
+        with patch("ia_suprema.tui.curses.getmouse", return_value=(0, 0, 0, 0, wheel_up)):
+            app._handle_key(curses.KEY_MOUSE)
+        self.assertEqual(app.scroll_offset, 3)
+        self.assertTrue(app.running)
+
+        with patch("ia_suprema.tui.curses.getmouse", return_value=(0, 0, 0, 0, wheel_down)):
+            app._handle_key(curses.KEY_MOUSE)
+        self.assertEqual(app.scroll_offset, 0)
+        self.assertTrue(app.running)
+
+    def test_raw_sgr_mouse_wheel_sequence_is_not_mistaken_for_escape(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.running = True
+        app.input_buffer = ""
+        app.scroll_offset = 0
+        app.messages = [ChatLine("assistant", "linha de histórico " * 120)]
+        app.screen = Mock()
+        app.screen.getmaxyx.return_value = (24, 80)
+        app.pending_action = None
+        app.pending_permission = None
+        app._escape_buffer = ""
+        app._paste_active = False
+
+        for char in "\x1b[<64;2;2M":
+            app._handle_key(char)
+
+        self.assertTrue(app.running)
+        self.assertEqual(app.scroll_offset, 3)
+        self.assertEqual(app._escape_buffer, "")
+
+    def test_scroll_history_clamps_to_the_available_transcript(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.input_buffer = ""
+        app.scroll_offset = 0
+        app.messages = [ChatLine("assistant", "mensagem curta")]
+        app.screen = Mock()
+        app.screen.getmaxyx.return_value = (24, 80)
+
+        app._scroll_history(1000)
+        self.assertEqual(app.scroll_offset, 0)
+        app._scroll_history(-1000)
+        self.assertEqual(app.scroll_offset, 0)
 
     def test_shift_enter_inserts_a_new_line_without_sending(self):
         app = TerminalLuma.__new__(TerminalLuma)

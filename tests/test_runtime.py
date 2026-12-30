@@ -7,7 +7,7 @@ from ia_suprema.runtime import LocalModelRuntime
 
 
 class RuntimeReasoningTests(unittest.TestCase):
-    def _run_chat(self, supported: bool, budget: int, response_tokens: int = 1600):
+    def _run_chat(self, supported: bool, budget: int, response_tokens: int = 2200):
         runtime = LocalModelRuntime(Settings())
         runtime.reasoning_supported = supported
         response = Mock()
@@ -32,21 +32,28 @@ class RuntimeReasoningTests(unittest.TestCase):
         self.assertEqual(result, "{\"kind\":\"message\",\"text\":\"ok\"}")
         self.assertEqual(payload["thinking_budget_tokens"], 768)
         self.assertNotIn("chat_template_kwargs", payload)
-        self.assertEqual(payload["max_tokens"], 2368)
+        self.assertEqual(payload["max_tokens"], 2968)
         self.assertEqual(payload["temperature"], 0.6)
         self.assertEqual(payload["top_k"], 20)
 
     def test_simple_request_can_disable_thinking_without_extra_tokens(self):
         _result, payload = self._run_chat(supported=True, budget=0)
         self.assertEqual(payload["thinking_budget_tokens"], 0)
-        self.assertEqual(payload["max_tokens"], 1600)
+        self.assertEqual(payload["max_tokens"], 2200)
         self.assertEqual(payload["temperature"], 0.25)
 
     def test_older_llama_cpp_uses_compatible_template_toggle(self):
         _result, payload = self._run_chat(supported=False, budget=256)
         self.assertEqual(payload["chat_template_kwargs"], {"enable_thinking": True})
         self.assertNotIn("thinking_budget_tokens", payload)
-        self.assertEqual(payload["max_tokens"], 1856)
+        self.assertEqual(payload["max_tokens"], 2456)
+
+    def test_long_response_budget_is_accepted_without_exceeding_the_generation_cap(self):
+        _result, payload = self._run_chat(
+            supported=True, budget=768, response_tokens=4096
+        )
+        self.assertEqual(payload["max_tokens"], 4864)
+        self.assertEqual(payload["thinking_budget_tokens"], 768)
 
     def test_reasoning_budget_rejects_invalid_values(self):
         runtime = LocalModelRuntime(Settings())
@@ -59,7 +66,7 @@ class RuntimeReasoningTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             runtime.chat([], response_tokens=100)
         with self.assertRaises(ValueError):
-            runtime.chat([], response_tokens=4000)
+            runtime.chat([], response_tokens=5000)
 
     def test_reasoning_support_requires_both_runtime_controls(self):
         with patch(
