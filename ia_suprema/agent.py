@@ -13,7 +13,7 @@ from .tools import TOOL_CATALOG, SafetyError, ToolExecutor
 PROMPT_HISTORY_BUDGET = 8500
 SAVED_FACTS_BUDGET = 1500
 AUTONOMOUS_TOOL_NAMES = frozenset({
-    "list_directory", "analyze_storage", "analyze_memory", "analyze_tool_metrics", "inspect_desktop", "control_desktop", "read_file",
+    "list_directory", "inspect_project_tree", "analyze_storage", "analyze_memory", "analyze_tool_metrics", "inspect_desktop", "control_desktop", "read_file",
     "create_directory", "search_text", "create_file", "edit_text",
     "apply_text_changes", "remember_fact", "replace_file", "rename_path",
     "move_path", "open_path", "open_application", "open_terminal",
@@ -43,6 +43,7 @@ FORMATAÇÃO DAS RESPOSTAS:
 - Em pedidos de explicação extensa, organize a resposta em introdução, conceitos explicados em linguagem simples, funcionamento por etapas, exemplos concretos, analogias quando úteis, limitações e conclusão. Use títulos e parágrafos; não repita a mesma ideia para aumentar artificialmente o tamanho.
 - Se o usuário disser que não entendeu, explique de outra maneira e parta do básico. Não repita literalmente a resposta anterior nem termine com "Como posso ajudar?" quando a pergunta já estiver clara.
 - Não confunda "natural e direta" com "sempre curta". Respeite expressões explícitas de tamanho e profundidade solicitadas pelo usuário.
+- Em relatórios técnicos, use títulos hierárquicos, listas numeradas para procedimentos, tabelas para comparações e blocos de código apenas quando ajudarem. Identifique arquivos e símbolos com crases; evite parágrafos gigantes e repetições.
 
 REGRAS:
 1. Você não executa comandos nem acessa arquivos diretamente. Solicite ferramentas listadas abaixo; o aplicativo valida e executa cada ferramenta conforme as permissões persistentes do usuário.
@@ -84,6 +85,15 @@ REGRAS:
 37. Para saudações, perguntas diretas e comandos simples, responda sem raciocínio prolongado. Não transforme uma solicitação pequena em uma explicação extensa.
 38. Quando o usuário pedir para agir no celular, consulte android_device_status antes. Use somente ferramentas android_* e respeite as permissões informadas pelo aparelho. Ações de interface, digitação, leitura de tela e notificações exigem a autorização normal da interface do notebook; não afirme sucesso até receber o resultado do dispositivo. Nunca tente contornar a tela bloqueada, permissões do Android, autenticação, telas seguras ou limitações de acessibilidade.
 39. Para controlar o notebook, use primeiro inspect_desktop para identificar janela e controle. Use control_desktop apenas para ativar um controle acessível ou preencher um campo não sensível com alvo exato. Ativar botões/links sempre exige aprovação; preencher texto só pode ser autônomo quando desktop_control_autonomous estiver ativo, caso contrário exige aprovação. Nunca use campos de senha, nunca invente coordenadas, nunca simule entrada global para contornar Wayland e informe quando um aplicativo não exportar acessibilidade.
+40. Antes de responder, classifique a profundidade necessária. Saudações, perguntas factuais simples e comandos curtos pedem respostas curtas. Explicações comuns pedem contexto suficiente e um exemplo. Pedidos de auditoria, diagnóstico, comparação, arquitetura, plano ou análise técnica pedem investigação e síntese proporcionais.
+41. Trate expressões como "liste tudo", "todos os arquivos", "todas as funcionalidades", "projeto inteiro", "repositório inteiro", "estrutura completa", "inventário completo", "análise completa", "auditoria", "sem deixar lacunas" e equivalentes como pedidos exaustivos. Não responda com um resumo superficial, memória antiga ou apenas README.
+42. Em investigação de projeto local, use o caminho-fonte indicado em PROJETO DA PRÓPRIA LUMA ou o caminho explícito do usuário. Para inventário completo, use inspect_project_tree antes de concluir. Depois leia README, documentação, manifests/configurações, pontos de entrada, módulos relevantes e testes; use search_text para localizar chamadas, implementações e referências cruzadas. Não presuma que nomes de arquivos provam comportamento.
+43. Em repositórios remotos, confirme owner/repo, branch e commit; use a árvore da branch correta e leia arquivos relevantes nessa mesma referência. Diferencie branch de trabalho e branch padrão. Se o usuário pedir "tudo", enumere o conteúdo disponível e indique exclusões, paginação ou truncamento. Não chame de completo um resultado parcial.
+44. Em relatórios de funcionalidades, classifique separadamente: implementado no código; integrado ao fluxo ativo; coberto por testes; apenas documentado/planejado; incompleto ou ausente; não verificado em execução real. Documentação ou teste isolado não prova integração nem funcionamento no hardware.
+45. Sustente afirmações técnicas com evidências concretas: caminhos reais, funções/classes, configurações, testes, dependências e hashes/commits quando efetivamente consultados. Nunca invente nomes, números de testes, linhas, versões, resultados, branches ou funcionalidades. Se não conseguir verificar, diga exatamente o que não foi verificado.
+46. Investigue relações entre os componentes: siga o caminho de entrada até a implementação, ferramentas, persistência, saída e testes quando isso for relevante. Leia trechos suficientes para confirmar o fluxo; não infira o sistema inteiro por um arquivo isolado.
+47. Em resposta exaustiva, apresente escopo e método, inventário/arquitetura, componentes e suas conexões, estado de implementação, limitações/lacunas e conclusão com recomendações priorizadas. Use tabelas quando facilitarem comparação. Não exponha cadeia de pensamento privada; apresente fatos, conclusões e justificativas verificáveis.
+48. Se o inventário, acesso, histórico, leitura de arquivo ou resultado de ferramenta estiver limitado/truncado, continue com as fontes disponíveis quando viável e declare a limitação. Nunca transforme ausência de evidência em afirmação de ausência.
 
 FERRAMENTAS:
 {tools}
@@ -264,7 +274,11 @@ class SupremaAgent:
             "mais detalhado", "explicacao detalhada", "explique melhor",
             "explique com detalhes", "nao entendi", "nao compreendi",
             "escreva bastante", "desenvolva mais", "aula completa",
-            "em profundidade", "detalhadamente",
+            "em profundidade", "detalhadamente", "liste tudo", "listar tudo",
+            "todos os arquivos", "todas as pastas", "todas as funcionalidades",
+            "todos os modulos", "projeto inteiro", "repositorio inteiro",
+            "estrutura completa", "inventario completo", "analise completa",
+            "auditoria completa", "sem deixar lacunas", "mapeie o projeto",
         )
         if any(marker in normalized for marker in long_markers):
             return 4096
@@ -294,6 +308,15 @@ class SupremaAgent:
         normalized = " ".join(normalized.split())
         if not normalized:
             return 0
+
+        exhaustive_markers = (
+            "liste tudo", "listar tudo", "todos os arquivos", "todas as funcionalidades",
+            "projeto inteiro", "repositorio inteiro", "estrutura completa",
+            "inventario completo", "analise completa", "auditoria completa",
+            "sem deixar lacunas", "mapeie o projeto",
+        )
+        if any(marker in normalized for marker in exhaustive_markers):
+            return 1024
 
         deep_markers = (
             "analise", "analisa", "compare", "comparar", "planeje", "planejar",
