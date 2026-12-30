@@ -236,10 +236,10 @@ def search_web(query: str, limit: int = 6) -> str:
         ]
         for number, item in enumerate(results, 1):
             lines.append(
-                f"{number}. {item['title']}\\nURL: {item['url']}\\n"
+                f"{number}. {item['title']}\nURL: {item['url']}\n"
                 f"Resumo: {item.get('snippet') or '(sem resumo)'}"
             )
-        return "\\n\\n".join(lines)[:10000]
+        return "\n\n".join(lines)[:10000]
 
     detail = "; ".join(diagnostics)
     if any("falhou" in item for item in diagnostics):
