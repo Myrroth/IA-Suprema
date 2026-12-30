@@ -408,7 +408,7 @@ class AgentProtocol:
 class BrainService:
     """Memória compartilhada, roteamento local, execução delegada e revisão Git."""
 
-    def __init__(self, manager, database: Path | None = None, max_parallel: int = 1):
+    def __init__(self, manager, database: Path | None = None, max_parallel: int = 2):
         self.manager = manager
         use_shared_default = database is None
         path = Path(database) if database is not None else DEFAULT_DB
