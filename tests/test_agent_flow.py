@@ -669,6 +669,12 @@ class AgentFlowTests(unittest.TestCase):
             SupremaAgent._requested_window_name('Analise a janela "Visual Studio Code".'),
             "Visual Studio Code",
         )
+        self.assertEqual(
+            SupremaAgent._requested_window_name(
+                "Clique no botão Salvar na janela do Editor e confirme o estado."
+            ),
+            "Editor",
+        )
         self.assertIsNone(
             SupremaAgent._requested_window_name("O que tem na tela agora?")
         )
