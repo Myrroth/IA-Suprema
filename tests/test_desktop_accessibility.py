@@ -1,7 +1,7 @@
 import unittest
 
 from ia_suprema.desktop_accessibility import (
-    control_accessible_desktop, control_accessible_window, inspect_accessible_desktop,
+    control_accessible_desktop, control_accessible_window, inspect_accessible_desktop, inspect_accessible_window,
 )
 
 
@@ -279,6 +279,69 @@ class DesktopAccessibilityTests(unittest.TestCase):
             control_accessible_window("Editor", "maximize", accessibility_module=FakeAtspi)
 
         self.assertIsNone(window.action_interface.called_index)
+
+    def test_inspects_one_window_with_safe_actions_and_states(self):
+        button = ActionNode("Salvar", "push button")
+        button.states = FakeStateSet(("showing", "sensitive"))
+        entry = ActionNode("conteúdo digitado privado", "entry")
+        window = WindowActionNode(
+            "Editor", actions=("close", "minimize", "maximize"),
+            children=[button, entry],
+        )
+        FakeRegistry.desktop = FakeNode(role="desktop", children=[window])
+
+        result = inspect_accessible_window("Editor", accessibility_module=FakeAtspi)
+
+        self.assertIn("JANELA: Editor", result)
+        self.assertIn("push button: Salvar", result)
+        self.assertIn("visível", result)
+        self.assertIn("habilitado", result)
+        self.assertIn("ações: activate", result)
+        self.assertIn("ações: set_text", result)
+        self.assertIn("minimize", result)
+        self.assertIn("maximize", result)
+        self.assertIn("close", result)
+        self.assertNotIn("conteúdo digitado privado", result)
+        self.assertIn("[conteúdo omitido]", result)
+        self.assertEqual(entry.text_reads, 0)
+
+    def test_inspects_application_when_it_is_the_only_matching_accessible_root(self):
+        button = ActionNode("Abrir", "push button")
+        app = FakeNode("Gerenciador", "application", children=[button])
+        FakeRegistry.desktop = FakeNode(role="desktop", children=[app])
+
+        result = inspect_accessible_window("Gerenciador", accessibility_module=FakeAtspi)
+
+        self.assertIn("JANELA: Gerenciador", result)
+        self.assertIn("push button: Abrir", result)
+
+    def test_window_inspection_rejects_duplicate_titles(self):
+        first = WindowActionNode("Editor")
+        second = WindowActionNode("Editor")
+        FakeRegistry.desktop = FakeNode(role="desktop", children=[first, second])
+
+        with self.assertRaisesRegex(RuntimeError, "ambiguidade"):
+            inspect_accessible_window("Editor", accessibility_module=FakeAtspi)
+
+    def test_window_inspection_refuses_ambiguous_global_tree(self):
+        child = FakeNode("child", "panel")
+        nested = FakeNode("nested", "panel", children=[child])
+        window = WindowActionNode("Editor", children=[nested])
+        FakeRegistry.desktop = FakeNode(role="desktop", children=[window])
+
+        with self.assertRaisesRegex(RuntimeError, "árvore geral está truncada"):
+            inspect_accessible_window("Editor", accessibility_module=FakeAtspi, max_nodes=3)
+
+    def test_window_inspection_reports_bounded_local_tree(self):
+        controls = [FakeNode(f"Botão {index}", "push button") for index in range(8)]
+        window = WindowActionNode("Editor", children=controls)
+        FakeRegistry.desktop = FakeNode(role="desktop", children=[window])
+
+        result = inspect_accessible_window(
+            "Editor", accessibility_module=FakeAtspi, max_nodes=4,
+        )
+        self.assertIn("inspeção reduzida", result)
+        self.assertLessEqual(result.count("\n  - "), 4)
 
 if __name__ == "__main__":
     unittest.main()
