@@ -791,6 +791,7 @@ class ToolExecutor:
             self.task_submitter is not None
             and self.task_reader is not None
             and self.task_waiter is not None
+            and self.task_permission_handler is not None
         )
         agents = []
         for item in catalog:
