@@ -42,6 +42,7 @@ A conversa visível é persistida no SQLite e compartilhada entre a TUI e o comp
 - `/metricas`: mostra quantidade de chamadas, taxa de sucesso e latência média/p95/máxima das ferramentas e chamadas do modelo.
 - `/desktop on|off`: habilita ou revoga a leitura/controle acessível AT-SPI.
 - `/desktop-text-auto on|off`: concede ou revoga autorização persistente para preencher campos não sensíveis; ativar botões/links continua exigindo aprovação.
+- `/agentes-auto on|off`: concede ou revoga autorização persistente para iniciar delegações e revisões independentes.
 - `/ajuda`: mostra os comandos disponíveis.
 
 Os comandos são locais à TUI e não são enviados ao modelo. O histórico é preservado até que o usuário o remova explicitamente do banco.
@@ -85,4 +86,4 @@ A Luma pode encaminhar tarefas aos conectores detectados: Codex App Server, Goos
 
 Peça, por exemplo, `Consulte o Codex para revisar esta implementação` ou `Peça ao Goose para investigar este erro`. A Luma inclui no pedido o objetivo, até oito mensagens recentes da sessão atual e a identidade Git do projeto (repositório, branch e commit). Padrões comuns de credenciais são mascarados. O pacote completo aparece na prévia; pressione `Y` para enviar ou `N` para cancelar, mesmo quando o modo autônomo está ativo.
 
-O resultado, a branch, a verificação e um trecho do diff retornam à memória da conversa. Para tarefas não triviais de programação, arquitetura ou depuração, a política do agente exige um segundo agente diferente para revisão independente, quando houver outro conector delegável. Tarefas independentes usam worktrees e branches separados. Para alterações, a integração no workspace continua separada e exige nova autorização. O contexto transferido é limitado e não inclui automaticamente todo o histórico ou memórias persistentes.
+O resultado, a branch, a verificação e um trecho do diff retornam à memória da conversa. Para tarefas não triviais de programação, arquitetura ou depuração, a política do agente exige um segundo agente diferente para revisão independente, quando houver outro conector delegável. Tarefas independentes usam worktrees e branches separados. `/agentes-auto on` autoriza persistentemente o início dessas delegações; permissões solicitadas pelos agentes, integração no workspace, publicação e merge continuam exigindo aprovação separada. O contexto transferido é limitado e não inclui automaticamente todo o histórico ou memórias persistentes.
