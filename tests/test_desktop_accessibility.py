@@ -265,7 +265,7 @@ class DesktopAccessibilityTests(unittest.TestCase):
         second = WindowActionNode("Editor", actions=("close",))
         FakeRegistry.desktop = FakeNode(role="desktop", children=[first, second])
 
-        with self.assertRaisesRegex(RuntimeError, "várias janelas"):
+        with self.assertRaisesRegex(RuntimeError, "ambiguidade"):
             control_accessible_window("Editor", "close", accessibility_module=FakeAtspi)
 
         self.assertIsNone(first.action_interface.called_index)
