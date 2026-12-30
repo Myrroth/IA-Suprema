@@ -213,7 +213,7 @@ class TerminalInterfaceTests(unittest.TestCase):
         action = {
             "kind": "action",
             "tool": "delegate_code_task",
-            "arguments": {"prompt": "Analise a falha.", "agent_id": "auto"},
+            "arguments": {"prompt": f"Analise a falha sem expor senha=nao-compartilhar nem token={token}.", "agent_id": "auto"},
             "reason": "Delegar",
         }
 
@@ -222,6 +222,29 @@ class TerminalInterfaceTests(unittest.TestCase):
         self.assertNotIn("nao-compartilhar", prompt)
         self.assertNotIn(token, prompt)
         self.assertIn("[CREDENCIAL REMOVIDA]", prompt)
+
+    def test_agent_handoff_respects_the_transfer_size_without_truncating_the_task(self):
+        agent = SupremaAgent.__new__(SupremaAgent)
+        agent.memory = Mock()
+        agent.memory.recent.return_value = [
+            {"role": "user", "content": "Contexto longo e irrelevante. " * 400},
+        ]
+        agent.tools = Mock()
+        agent.tools.project_context.return_value = "branch: test"
+        task = "Corrija a implementação e preserve esta instrução completa. " * 170
+        action = {
+            "kind": "action",
+            "tool": "delegate_code_task",
+            "arguments": {"prompt": task, "agent_id": "auto"},
+            "reason": "Delegar",
+        }
+
+        prepared = agent._prepare_agent_handoff(action)
+        prompt = prepared["arguments"]["prompt"]
+
+        self.assertEqual(prompt, task)
+        self.assertIn("contexto adicional foi omitido", prepared["reason"].lower())
+        self.assertLessEqual(len(prompt), 12000)
 
     def test_second_agent_receives_previous_agent_result_as_context(self):
         agent = SupremaAgent.__new__(SupremaAgent)
