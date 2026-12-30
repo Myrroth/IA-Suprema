@@ -382,7 +382,7 @@ def create_app(
 
     @app.get("/api/luma/history", dependencies=[Depends(require_login)])
     async def luma_history():
-        return {"messages": await asyncio.to_thread(app.state.luma.history, 30)}
+        return {"messages": await asyncio.to_thread(app.state.luma.history, 120)}
 
     @app.post("/api/luma/chat", dependencies=[Depends(require_login)])
     async def luma_chat(payload: LumaChatPayload):
