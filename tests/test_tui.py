@@ -53,6 +53,18 @@ class TerminalInterfaceTests(unittest.TestCase):
         self.assertFalse(app.running)
         self.assertEqual(app._escape_buffer, "")
 
+    def test_escape_followed_by_non_sequence_cancels(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.running = True
+        app._escape_buffer = ""
+        app.input_buffer = ""
+
+        app._handle_key("\\x1b")
+        app._handle_key("x")
+
+        self.assertFalse(app.running)
+        self.assertEqual(app.input_buffer, "")
+
     def test_escape_sequence_is_not_treated_as_exit(self):
         app = TerminalLuma.__new__(TerminalLuma)
         app.running = True
