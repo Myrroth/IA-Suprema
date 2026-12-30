@@ -7,6 +7,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from fastapi import HTTPException
+
 from ia_suprema.web.server import LumaActionPayload, create_app
 
 
@@ -74,6 +76,18 @@ class ApprovalBridgeRouteTests(unittest.TestCase):
                 asyncio.run(route.endpoint(payload))
             self.assertEqual(app.state.luma.resolved, [])
 
+
+
+    def test_public_chat_endpoint_cannot_approve_actions(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app = self._app(temporary)
+            route = next(
+                item for item in app.routes
+                if getattr(item, "path", None) == "/api/luma/action"
+            )
+            with self.assertRaises(HTTPException) as raised:
+                asyncio.run(route.endpoint(LumaActionPayload(approved=True)))
+            self.assertEqual(raised.exception.status_code, 403)
 
 if __name__ == "__main__":
     unittest.main()
