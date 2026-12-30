@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import importlib.metadata
 import datetime as dt
@@ -243,12 +244,17 @@ class ToolExecutor:
         if name == "control_desktop":
             optional.add("text")
             required.discard("text")
-        if name == "delegate_research_team" and arguments.get("agent_ids") != "auto":
-            selected = [item.strip() for item in arguments.get("agent_ids", "").split(",")]
-            if len(selected) != 2 or any(not item for item in selected) or len(set(selected)) != 2:
-                raise SafetyError("A equipe exige exatamente dois IDs de agentes distintos, separados por vírgula.")
-        if name == "delegate_research_team" and not 1 <= len(arguments.get("prompt", "").strip()) <= 10000:
-            raise SafetyError("A investigação em equipe deve ter de 1 a 10.000 caracteres.")
+        if name == "delegate_research_team":
+            team_prompt = arguments.get("prompt")
+            team_agents = arguments.get("agent_ids")
+            if not isinstance(team_prompt, str) or not isinstance(team_agents, str):
+                raise SafetyError("Os campos prompt e agent_ids da equipe devem ser textos.")
+            if team_agents.casefold() != "auto":
+                selected = [item.strip() for item in team_agents.split(",")]
+                if len(selected) != 2 or any(not item for item in selected) or len(set(selected)) != 2:
+                    raise SafetyError("A equipe exige exatamente dois IDs de agentes distintos, separados por vírgula.")
+            if not 1 <= len(team_prompt.strip()) <= 10000:
+                raise SafetyError("A investigação em equipe deve ter de 1 a 10.000 caracteres.")
         if name == "read_file":
             optional.update({"start_line", "end_line"})
             required.discard("start_line")
@@ -589,37 +595,44 @@ class ToolExecutor:
                     "error": str(exc)[:1000],
                 })
 
-        # Both submissions happen before the first wait. BrainService runs the
-        # two background jobs under its bounded concurrency semaphore.
+        # Both submissions happen before either wait, and both result pollers run
+        # concurrently. TUI permission prompts are serialized by its approval lock.
         started = [item for item in assignments if item.get("task_id")]
-        for item in started:
-            try:
-                task = self.task_waiter(
-                    item["task_id"],
-                    permission_handler=self.task_permission_handler,
-                )
-                if not isinstance(task, dict):
-                    raise RuntimeError("O Cérebro retornou um estado inválido.")
-                changed_files = bool(str(task.get("diff", "")).strip())
-                item.update({
-                    "state": str(task.get("state", "unknown")),
-                    "result": str(task.get("result", ""))[:4200],
-                    "error": str(task.get("error", ""))[:1000],
-                    "branch": str(task.get("branch", ""))[:160],
-                    "wait_timed_out": bool(task.get("wait_timed_out", False)),
-                    "unexpected_changes": changed_files,
-                })
-                if changed_files:
-                    item["warning"] = (
-                        "O agente alterou arquivos apesar da instrução somente leitura; "
-                        "trate o relatório com cautela. Nenhuma alteração foi integrada."
-                    )
-                if item["wait_timed_out"]:
-                    item["warning"] = (
-                        "A tarefa ainda não terminou. Não trate este resultado parcial como conclusão."
-                    )
-            except Exception as exc:
-                item.update({"state": "wait_failed", "error": str(exc)[:1000]})
+
+        def wait_for_assignment(item):
+            task = self.task_waiter(
+                item["task_id"],
+                permission_handler=self.task_permission_handler,
+            )
+            if not isinstance(task, dict):
+                raise RuntimeError("O Cérebro retornou um estado inválido.")
+            return task
+
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="luma-research-team") as pool:
+            futures = {pool.submit(wait_for_assignment, item): item for item in started}
+            for future, item in futures.items():
+                try:
+                    task = future.result()
+                    changed_files = bool(str(task.get("diff", "")).strip())
+                    item.update({
+                        "state": str(task.get("state", "unknown")),
+                        "result": str(task.get("result", ""))[:4200],
+                        "error": str(task.get("error", ""))[:1000],
+                        "branch": str(task.get("branch", ""))[:160],
+                        "wait_timed_out": bool(task.get("wait_timed_out", False)),
+                        "unexpected_changes": changed_files,
+                    })
+                    if changed_files:
+                        item["warning"] = (
+                            "O agente alterou arquivos apesar da instrução somente leitura; "
+                            "trate o relatório com cautela. Nenhuma alteração foi integrada."
+                        )
+                    if item["wait_timed_out"]:
+                        item["warning"] = (
+                            "A tarefa ainda não terminou. Não trate este resultado parcial como conclusão."
+                        )
+                except Exception as exc:
+                    item.update({"state": "wait_failed", "error": str(exc)[:1000]})
 
         complete = sum(1 for item in assignments if item.get("state") == "completed")
         return json.dumps({
