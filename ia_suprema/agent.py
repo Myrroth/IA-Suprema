@@ -193,7 +193,7 @@ class SupremaAgent:
             item for item in TOOL_CATALOG
             if ((item["name"] not in {"inspect_desktop", "inspect_window", "control_desktop", "manage_window"} or self.tools.settings.desktop_access_enabled) and (item["name"] != "control_desktop_visual" or (self.tools.settings.screen_capture_enabled and self.tools.settings.desktop_visual_control_enabled)))
             and (
-                item["name"] not in {"delegate_code_task", "delegate_research_team", "get_delegated_task"}
+                item["name"] not in {"delegate_code_task", "delegate_code_team", "delegate_research_team", "get_delegated_task"}
                 or (
                     self.tools.task_submitter is not None
                     and self.tools.task_reader is not None
