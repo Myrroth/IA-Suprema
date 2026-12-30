@@ -576,7 +576,18 @@ class VoiceController:
             import pyaudio
             from vosk import KaldiRecognizer, Model, SetLogLevel
         except ImportError as exc:
-            self._emit("error", f"Dependência de áudio ausente: {exc.name}. Reinstale as dependências opcionais de voz.")
+            if exc.name == "pyaudio":
+                detail = (
+                    "PyAudio não está visível no ambiente virtual da Luma. No CachyOS/Arch, "
+                    "execute 'sudo pacman -S --needed python-pyaudio portaudio' e depois "
+                    "'bash scripts/install_arch.sh' para habilitar os módulos nativos do sistema no venv."
+                )
+            else:
+                detail = (
+                    f"Módulo Python '{exc.name}' ausente. Execute 'bash scripts/install_arch.sh' "
+                    "para instalar o extra de voz do projeto."
+                )
+            self._emit("error", f"Dependência de áudio ausente: {exc.name}. {detail}")
             return
         try:
             SetLogLevel(-1)
