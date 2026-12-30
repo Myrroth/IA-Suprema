@@ -891,37 +891,53 @@ Pronto: uma lista simples, sem precisar definir preços."""
         return any(alias in normalized for alias in aliases)
 
     def _request_illuminati_history_research(self, text: str) -> dict[str, Any]:
-        # search_web enforces a hard 400-character limit. Keep the query
-        # short, source-oriented, and independent of the user's original wording.
-        query = (
-            "Illuminati da Baviera: Adam Weishaupt, fundação em Ingolstadt 1776, "
-            "objetivos iluministas, maçonaria, proibições bávaras 1784-1785 e "
-            "Gotha 1787. Fontes universitárias e documentos históricos; diferenciar "
-            "a sociedade histórica de teorias conspiratórias modernas."
+        """Delegate historical research to two independent agents before synthesis."""
+        prompt = (
+            "Investigue historicamente os Illuminati da Baviera. Responda com base em "
+            "evidências verificáveis e registre URLs completas das fontes consultadas. "
+            "Cubra: Adam Weishaupt e a fundação em Ingolstadt em 1776; contexto iluminista, "
+            "objetivos documentados, organização e membros conhecidos; relação real com "
+            "a maçonaria; repressão e proibições na Baviera em 1784 e 1785; documentos "
+            "apreendidos/publicados e o destino histórico da sociedade, incluindo Gotha "
+            "em 1787 quando pertinente. Diferencie claramente a sociedade histórica das "
+            "teorias conspiratórias modernas. Priorize fontes primárias, arquivos, "
+            "universidades, museus e obras acadêmicas. Para cada afirmação central, "
+            "informe a fonte, autor/entidade, data e o que ela efetivamente comprova. "
+            "Não invente citações, URLs, datas nem consenso acadêmico. Se uma informação "
+            "não puder ser confirmada, marque como incerta.\n\n"
+            "Pergunta original do usuário: " + text.strip()
         )
         action = {
             "kind": "action",
             "text": "",
-            "tool": "web_search",
-            "arguments": {"query": query},
+            "tool": "delegate_research_team",
+            "arguments": {"prompt": prompt, "agent_ids": "auto"},
             "reason": (
-                "Pesquisar a história documentada dos Illuminati e separar fontes históricas "
-                "de teorias modernas antes de responder."
+                "Consultar dois agentes auxiliares distintos em paralelo: um fará o "
+                "levantamento histórico e o outro verificará fontes, contraevidências "
+                "e lacunas antes de a Luma sintetizar a resposta."
             ),
         }
         try:
             self.tools.validate(action["tool"], action["arguments"])
         except SafetyError as exc:
-            answer = f"Não consegui verificar fontes históricas agora: {exc}"
+            answer = f"Não consegui preparar a investigação com os agentes: {exc}"
             self.memory.add("assistant", answer)
             return {"kind": "message", "text": answer}
         if self._action_count >= self.max_actions_per_task:
-            answer = "A tarefa atingiu o limite de ações antes da pesquisa histórica."
+            answer = "A tarefa atingiu o limite de ações antes da pesquisa em equipe."
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
+        action = self._prepare_agent_handoff(action)
+        try:
+            self.tools.validate(action["tool"], action["arguments"])
+        except SafetyError as exc:
+            answer = f"Não consegui preparar a investigação com os agentes: {exc}"
             self.memory.add("assistant", answer)
             return {"kind": "message", "text": answer}
         self._action_count += 1
         self._pending_action = action
-        self.memory.add("assistant", "Pesquisa histórica preparada para consulta de fontes.")
+        self.memory.add("assistant", "Investigação histórica distribuída para dois agentes; aguardando autorização.")
         return action
 
     @classmethod
