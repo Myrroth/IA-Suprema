@@ -55,6 +55,28 @@ def _inline_segments(text: str, *, streaming: bool = False,
     cursor = 0
 
     while cursor < len(text):
+        if "md_code" not in inherited:
+            link = re.search(r"(!?)\\[([^\\]]+)\\]\\(([^)]+)\\)", text[cursor:])
+            if link:
+                opening_index = None
+                for index in range(cursor, len(text)):
+                    for marker, _tags in _INLINE_MARKERS:
+                        if text.startswith(marker, index) and _is_opening(
+                            text, index, marker, allow_empty=streaming,
+                        ):
+                            opening_index = index
+                            break
+                    if opening_index is not None:
+                        break
+                link_index = cursor + link.start()
+                if opening_index is None or link_index <= opening_index:
+                    _append(parts, text[cursor:link_index], inherited)
+                    label, url = link.group(2), link.group(3)
+                    visible = f"{label} [imagem: {url}]" if link.group(1) else f"{label} <{url}>"
+                    _append(parts, visible, inherited + ("md_link",))
+                    cursor = cursor + link.end()
+                    continue
+
         opening = None
         for index in range(cursor, len(text)):
             for marker, tags in _INLINE_MARKERS:
