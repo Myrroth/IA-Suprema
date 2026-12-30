@@ -22,6 +22,116 @@ main{width:min(1320px,94vw);margin:28px auto 50px;display:grid;grid-template-col
 aside{display:flex;flex-direction:column;gap:14px}.side-card{padding:17px}.side-card h2{font-size:13px;margin:0 0 10px}.side-card p{font-size:12px;color:var(--muted);margin:6px 0}.status-line{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid #23354a;font-size:12px}.status-line span:first-child{color:var(--muted)}.status-line b{font-weight:600;text-align:right;overflow-wrap:anywhere}.links{display:grid;gap:10px}.task{padding:9px 0;border-top:1px solid #23354a;font-size:12px}.task b{display:block;overflow-wrap:anywhere}.task span{color:var(--muted)}#notice{min-height:20px;color:var(--cyan);font-size:12px;padding:0 18px 10px}
 @media(max-width:900px){main{grid-template-columns:1fr}aside{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}#chatLog{height:58vh}}
 @media(max-width:580px){header{padding:0 4vw}header nav{gap:10px}header nav a:nth-child(2){display:none}aside{display:flex}#chatLog{padding:14px;min-height:360px}.message{max-width:95%}.composer{padding:10px}.composer button{min-width:78px;padding:8px}.chat-head{padding:14px}}
+
+/* Controles consistentes em Chromium/KDE, sem moldura nativa quadrada. */
+button, input, textarea, select {
+  -webkit-appearance: none;
+  appearance: none;
+  font: inherit;
+  box-shadow: none;
+}
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-radius: 9px !important;
+  outline: none;
+  background-clip: padding-box;
+  -webkit-tap-highlight-color: transparent;
+}
+button:focus { outline: none; }
+button:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+  border-radius: 11px !important;
+}
+input, textarea, select {
+  color-scheme: dark;
+  border-radius: 10px;
+}
+.chat-shell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+#chatLog {
+  height: min(54vh, 680px);
+  min-height: 280px;
+  max-height: 680px;
+  flex: 0 1 auto;
+}
+#composer {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 78px;
+  visibility: visible !important;
+  opacity: 1 !important;
+  position: relative;
+  z-index: 3;
+}
+#message {
+  display: block !important;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  visibility: visible !important;
+  opacity: 1 !important;
+  outline: none;
+  resize: vertical;
+}
+#message:focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 2px #67d7e733;
+}
+#send {
+  display: inline-flex !important;
+  min-height: 48px;
+  white-space: nowrap;
+  border-radius: 9px !important;
+}
+.message.assistant {
+  position: relative;
+  padding-bottom: 43px;
+}
+.copy-message {
+  position: absolute;
+  right: 9px;
+  bottom: 8px;
+  min-height: 27px;
+  padding: 3px 10px;
+  border: 1px solid #314c62;
+  border-radius: 7px !important;
+  background: #0b1725;
+  color: #a9dfe8;
+  font-size: 11px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.copy-message:hover {
+  border-color: var(--cyan);
+  background: #142b3b;
+  color: #e5fbff;
+}
+.copy-message:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+@media(max-width:900px) {
+  #chatLog { height: 48vh; min-height: 280px; }
+}
+@media(max-width:580px) {
+  #chatLog { height: 43vh; min-height: 250px; padding: 12px; }
+  #composer { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 10px; }
+  #message { font-size: 14px; }
+  #send { min-width: 78px; padding: 8px 10px; }
+}
+
 </style>
 </head>
 <body>
@@ -47,7 +157,7 @@ aside{display:flex;flex-direction:column;gap:14px}.side-card{padding:17px}.side-
 <script>
 const $=id=>document.getElementById(id);
 const api=async(url,options={})=>{const r=await fetch(url,{...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.detail||"Falha na solicitação");return data};
-const log=(role,text)=>{const box=document.createElement("div");box.className="message "+role;const source=String(text||"");const pattern=/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;let cursor=0,match;while((match=pattern.exec(source))!==null){box.append(document.createTextNode(source.slice(cursor,match.index)));try{const url=new URL(match[2]);if(url.protocol!=="https:"&&url.protocol!=="http:")throw new Error("scheme");const link=document.createElement("a");link.href=url.href;link.target="_blank";link.rel="noopener noreferrer";link.textContent=match[1];box.append(link);}catch{box.append(document.createTextNode(match[0]));}cursor=pattern.lastIndex;}box.append(document.createTextNode(source.slice(cursor)));$("chatLog").append(box);$("chatLog").scrollTop=$("chatLog").scrollHeight};
+const log=(role,text)=>{const box=document.createElement("div");box.className="message "+role;const source=String(text||"");const pattern=/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;let cursor=0,match;while((match=pattern.exec(source))!==null){box.append(document.createTextNode(source.slice(cursor,match.index)));try{const url=new URL(match[2]);if(url.protocol!=="https:"&&url.protocol!=="http:")throw new Error("scheme");const link=document.createElement("a");link.href=url.href;link.target="_blank";link.rel="noopener noreferrer";link.textContent=match[1];box.append(link);}catch{box.append(document.createTextNode(match[0]));}cursor=pattern.lastIndex;}box.append(document.createTextNode(source.slice(cursor)));if(role==="assistant"){const copy=document.createElement("button");copy.type="button";copy.className="copy-message";copy.textContent="Copiar resposta";copy.title="Copiar esta resposta da Luma";copy.setAttribute("aria-label","Copiar resposta da Luma");copy.addEventListener("click",async()=>{const clipboardText=source.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,"$1 ($2)");try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(clipboardText);}else{const helper=document.createElement("textarea");helper.value=clipboardText;helper.setAttribute("readonly","");helper.style.position="fixed";helper.style.opacity="0";helper.style.pointerEvents="none";document.body.append(helper);helper.select();const copied=document.execCommand("copy");helper.remove();if(!copied)throw new Error("copy-failed");}copy.textContent="Copiado ✓";setTimeout(()=>{copy.textContent="Copiar resposta";},1800);}catch{copy.textContent="Falha ao copiar";setTimeout(()=>{copy.textContent="Copiar resposta";},2200);}});box.append(copy);}$("chatLog").append(box);$("chatLog").scrollTop=$("chatLog").scrollHeight};
 const say=t=>$("notice").textContent=t;
 let busy=false;
 function showResult(result){$("approval").style.display="none";if(result.kind==="action"){showAction(result);return}log("assistant",result.text||"Concluído.");}
