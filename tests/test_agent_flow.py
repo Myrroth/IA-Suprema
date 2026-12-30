@@ -1,7 +1,7 @@
 import json
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from pathlib import Path
 
 from ia_suprema.agent import AUTONOMOUS_TOOL_NAMES, SupremaAgent
@@ -495,7 +495,7 @@ class AgentFlowTests(unittest.TestCase):
             "arguments": {"action": "set_text"},
             "reason": "Preencher campo não sensível",
         }
-        agent.execute_approved = patcher = __import__("unittest.mock", fromlist=["Mock"]).Mock(
+        agent.execute_approved = patcher = Mock(
             return_value={"next": message("Campo preenchido.")}
         )
         self.tools.settings.autonomous_mode = True
@@ -518,7 +518,7 @@ class AgentFlowTests(unittest.TestCase):
             "arguments": {"action": "activate"},
             "reason": "Ativar botão",
         }
-        agent.execute_approved = __import__("unittest.mock", fromlist=["Mock"]).Mock()
+        agent.execute_approved = Mock()
         self.tools.settings.autonomous_mode = True
         self.tools.settings.desktop_access_enabled = True
         self.tools.settings.desktop_control_autonomous = True
