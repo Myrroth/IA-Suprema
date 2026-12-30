@@ -686,7 +686,7 @@ class VoiceController:
                     if self.input_device_index is None:
                         raise
                     stream_options.pop("input_device_index", None)
-                    stream = _quiet_native_audio_call(audio.open,**stream_options)
+                    stream = _quiet_native_audio_call(audio.open, **stream_options)
                     self._emit(
                         "microphone_fallback",
                         f"O microfone escolhido não abriu ({exc}). "
