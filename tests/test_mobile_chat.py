@@ -12,7 +12,7 @@ class MobileChatSurfaceTests(unittest.TestCase):
         self.assertIn('/api/luma/chat', html)
         self.assertIn('/api/luma/history', html)
         self.assertIn('/api/login', html)
-        self.assertIn("somente como chat", html)
+        self.assertIn("somente chat", html)
         self.assertNotIn("getUserMedia", html)
         self.assertNotIn("/api/luma/action", html)
         self.assertNotIn("/ws/sessions/", html)
@@ -20,7 +20,7 @@ class MobileChatSurfaceTests(unittest.TestCase):
     def test_mobile_page_does_not_offer_phone_side_effect_approval(self):
         page = Path(__file__).parents[1] / "ia_suprema" / "web" / "static" / "mobile.html"
         html = page.read_text(encoding="utf-8")
-        self.assertIn("autorize essa ação no notebook", html)
+        self.assertIn("autorização no notebook", html)
         self.assertNotIn('id="approve"', html)
         self.assertNotIn('id="reject"', html)
 
