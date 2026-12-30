@@ -209,6 +209,7 @@ class VoiceController:
         self._tts_lock = threading.Lock()
         self._speech_stop = threading.Event()
         self._speaking = threading.Event()
+        self._last_speech_end = 0.0
         self._speech_stream = None
         self._tts_audio = None
         self._tts_voice = None
@@ -464,6 +465,8 @@ class VoiceController:
                     self._speech_process = None
                 if self._speech_process is None and self._speech_stream is None:
                     self._speaking.clear()
+                    if process.returncode == 0:
+                        self._last_speech_end = time.monotonic()
 
     def _transcribe_with_whisper(self, frames: list[bytes]) -> str:
         executable = shutil.which("whisper-cli")
@@ -535,12 +538,16 @@ class VoiceController:
         self.events.put((event, payload))
 
     def _handle_speech_echo(self, phrase: str) -> bool:
-        """Ignore microphone text while TTS plays; only a fresh wake word interrupts speech."""
-        if not self._speaking.is_set():
+        """Ignore speaker echo during playback and its short acoustic tail."""
+        speaking = self._speaking.is_set()
+        last_speech_end = getattr(self, "_last_speech_end", 0.0)
+        echo_tail = last_speech_end > 0.0 and time.monotonic() - last_speech_end < 0.8
+        if not speaking and not echo_tail:
             return False
         if is_wake_trigger(phrase):
-            self.stop_speaking()
-            self._emit("interrupted")
+            if speaking:
+                self.stop_speaking()
+                self._emit("interrupted")
             self._emit("wake")
         return True
 
@@ -659,9 +666,8 @@ class VoiceController:
                                     self._emit("wake")
 
                     if waveform_complete:
-                        if phrase and self._speaking.is_set():
+                        if phrase and self._handle_speech_echo(phrase):
                             wake_triggered = is_wake_trigger(phrase)
-                            self._handle_speech_echo(phrase)
                             if wake_triggered:
                                 waiting = True
                                 waiting_until = time.monotonic() + 30
