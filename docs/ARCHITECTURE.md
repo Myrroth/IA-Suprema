@@ -2,10 +2,14 @@
 
 ## Orbe e execução em segundo plano
 
-O atalho do KDE inicia um serviço systemd do usuário, limitado por cgroup, sem criar
-uma segunda instância se ele já estiver ativo. O serviço não é habilitado no login.
-Enquanto estiver residente, Tk mantém o loop de eventos oculto e o Vosk aguarda a
-palavra de ativação; não existe janela visível em repouso.
+O atalho do KDE chama `scripts/launch.sh`, que exige uma sessão gráfica e importa
+as variáveis disponíveis de `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY` e da sessão
+para o gerenciador systemd do usuário antes de iniciar o serviço limitado por cgroup.
+O instalador remove habilitações antigas em `default.target`; o serviço não deve ser
+habilitado para iniciar no boot, pois o ambiente gráfico ainda pode não existir.
+O serviço é iniciado sob demanda pelo menu do KDE e não cria uma segunda instância se
+já estiver ativo. Enquanto estiver residente, Tk mantém o loop de eventos oculto e o
+Vosk aguarda a palavra de ativação; não existe janela visível em repouso.
 
 Ao detectar “Luma”, o app abre o orbe circular e inicia o carregamento de
 `llama-server` em uma thread. A fala de comando é reconhecida localmente e a
