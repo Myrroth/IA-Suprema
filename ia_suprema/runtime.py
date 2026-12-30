@@ -19,6 +19,7 @@ class LocalModelRuntime:
         self.base_url = f"http://127.0.0.1:{settings.port}"
         self.attach_existing = bool(attach_existing)
         self._attached_to_external = False
+        self.reasoning_supported = False
 
     def start(self, startup_timeout: int = 180) -> None:
         if self.process and self.process.poll() is None and self.ready():
@@ -31,16 +32,23 @@ class LocalModelRuntime:
             fcntl.flock(startup_lock.fileno(), fcntl.LOCK_EX)
             if self.process and self.process.poll() is None and self.ready():
                 return
+            # Reuse an already healthy model without requiring the launcher
+            # binary to be installed in this process environment.
             if self.attach_existing and self.ready():
                 self._attached_to_external = True
+                binary = shutil.which(self.settings.server_binary)
+                self.reasoning_supported = (
+                    self._supports_bounded_reasoning(binary) if binary else False
+                )
                 return
+            binary = shutil.which(self.settings.server_binary)
+            if not binary:
+                raise RuntimeError("llama-server não encontrado. Execute bash scripts/install_arch.sh.")
+            self.reasoning_supported = self._supports_bounded_reasoning(binary)
             self._attached_to_external = False
             model = Path(self.settings.model_path).expanduser()
             if not model.is_file():
                 raise RuntimeError(f"Modelo não encontrado: {model}. Execute scripts/download_model.py.")
-            binary = shutil.which(self.settings.server_binary)
-            if not binary:
-                raise RuntimeError("llama-server não encontrado. Execute bash scripts/install_arch.sh.")
             log_path = APP_DATA_DIR / "llama-server.log"
             self.log_handle = log_path.open("ab")
             args = [
@@ -52,6 +60,10 @@ class LocalModelRuntime:
                 "--batch-size", "256", "--ubatch-size", "64",
                 "--cache-type-k", "q8_0", "--cache-type-v", "q8_0",
             ]
+            if self.reasoning_supported:
+                # Qwen3.5-2B defaults to non-thinking mode. Enabling reasoning here
+                # lets each request apply its own bounded thinking token budget.
+                args.extend(["--reasoning", "on"])
             # The visual projector is optional. When installed, llama.cpp enables
             # image input while keeping the encoder on CPU on this CPU-first setup.
             if VISION_PROJECTOR.is_file():
@@ -70,6 +82,21 @@ class LocalModelRuntime:
             self.stop()
             raise RuntimeError(f"Tempo limite ao carregar o modelo. Consulte {log_path}.")
 
+    @staticmethod
+    def _supports_bounded_reasoning(binary: str) -> bool:
+        """Detect llama.cpp builds with reasoning controls before enabling Qwen thinking."""
+        try:
+            result = subprocess.run(
+                [binary, "--help"], capture_output=True, text=True,
+                timeout=8, check=False,
+            )
+        except (OSError, subprocess.SubprocessError, TypeError):
+            # Test doubles and restricted containers may not support the
+            # subprocess context-manager protocol; keep reasoning disabled.
+            return False
+        help_text = (result.stdout or "") + "\n" + (result.stderr or "")
+        return "--reasoning" in help_text and "--reasoning-budget" in help_text
+
     def ready(self) -> bool:
         try:
             request = urllib.request.Request(f"{self.base_url}/health", method="GET")
@@ -78,15 +105,40 @@ class LocalModelRuntime:
         except (OSError, urllib.error.URLError):
             return False
 
-    def chat(self, messages: list[dict[str, str]], response_format: dict[str, Any] | None = None) -> str:
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        response_format: dict[str, Any] | None = None,
+        *,
+        thinking_budget_tokens: int = 0,
+    ) -> str:
+        """Generate a response with a bounded, per-request reasoning budget."""
+        if isinstance(thinking_budget_tokens, bool) or not isinstance(thinking_budget_tokens, int):
+            raise ValueError("thinking_budget_tokens precisa ser um inteiro.")
+        if not 0 <= thinking_budget_tokens <= 2048:
+            raise ValueError("thinking_budget_tokens precisa ficar entre 0 e 2048.")
+
+        # Keep simple exchanges cheap. Complex prompts can spend a bounded
+        # reasoning budget, with extra room reserved for the final JSON answer.
+        max_tokens = max(512, thinking_budget_tokens + 512)
         payload = {
             "model": "local",
             "messages": messages,
-            "temperature": 0.2,
-            "max_tokens": 512,
+            "temperature": 0.6 if thinking_budget_tokens else 0.25,
+            "top_p": 0.95,
+            "top_k": 20,
+            "presence_penalty": 0.0,
+            "max_tokens": max_tokens,
             "stream": False,
-            "chat_template_kwargs": {"enable_thinking": False},
         }
+        if self.reasoning_supported:
+            payload["thinking_budget_tokens"] = thinking_budget_tokens
+        else:
+            # Compatibility path for older llama.cpp builds. Their request
+            # templates do not expose a reliable per-request token budget.
+            payload["chat_template_kwargs"] = {
+                "enable_thinking": thinking_budget_tokens > 0
+            }
         if response_format is not None:
             payload["response_format"] = response_format
         request = urllib.request.Request(
