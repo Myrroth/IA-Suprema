@@ -532,7 +532,7 @@ class TerminalLuma:
         action = self.pending_action
         if action is None or self.busy:
             return
-        source = self.pending_action_source or "local"
+        source = getattr(self, "pending_action_source", None) or "local"
         self.pending_action = None
         self.pending_action_source = None
         self.busy = True
