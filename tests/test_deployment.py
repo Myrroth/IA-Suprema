@@ -54,7 +54,13 @@ class DeploymentSafetyTests(unittest.TestCase):
                  patch("ia_suprema.runtime.subprocess.Popen", return_value=process) as popen, \
                  patch.object(runtime, "ready", side_effect=[False, True]):
                 runtime.start()
-                popen.assert_called_once()
+                # One process may inspect llama-server capabilities with --help;
+                # the actual model process must still be created exactly once.
+                model_launches = [
+                    call for call in popen.call_args_list
+                    if "--model" in call.args[0]
+                ]
+                self.assertEqual(len(model_launches), 1)
                 runtime.stop()
 
     def test_runtime_forces_cpu_only_and_localhost(self):
