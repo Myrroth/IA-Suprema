@@ -616,7 +616,7 @@ class TerminalLuma:
             else:
                 answer = str(payload.get("text", "")).strip() or "Não recebi uma resposta."
                 self.messages.append(ChatLine("assistant", answer))
-                self.memory.record_chat_message("assistant", answer)
+                self._record_visible_message("assistant", answer)
                 self.status = "PRONTA"
         elif kind == "action_result":
             self.busy = False
@@ -629,7 +629,7 @@ class TerminalLuma:
                 answer = str(next_step.get("text", "")).strip()
                 if answer:
                     self.messages.append(ChatLine("assistant", answer))
-                    self.memory.record_chat_message("assistant", answer)
+                    self._record_visible_message("assistant", answer)
                 self.status = "PRONTA"
         elif kind == "local_resume":
             self.busy = False
