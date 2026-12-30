@@ -18,8 +18,7 @@ web = [
 ]
 
 [project.scripts]
-ia-suprema = "ia_suprema.ui:main"
-ia-suprema-web = "ia_suprema.web.server:main"
+luma = "ia_suprema.tui:main"
 
 [tool.setuptools.packages.find]
 include = ["ia_suprema*"]
