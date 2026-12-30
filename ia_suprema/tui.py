@@ -1004,6 +1004,8 @@ class TerminalLuma:
                     attr = curses.color_pair(2) | curses.A_BOLD
                 if "md_quote" in tags:
                     attr = curses.color_pair(1) | curses.A_DIM
+                if "md_link" in tags:
+                    attr = curses.color_pair(1) | curses.A_UNDERLINE
                 if "md_list" in tags:
                     attr = curses.color_pair(1) | curses.A_BOLD
                 if "md_rule" in tags:
