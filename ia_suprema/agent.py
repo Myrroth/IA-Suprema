@@ -149,7 +149,7 @@ class SupremaAgent:
     def _response_format(self) -> dict[str, Any]:
         allowed = [
             item["name"] for item in TOOL_CATALOG
-            if (item["name"] not in {"inspect_desktop", "inspect_window", "control_desktop", "manage_window"} or self.tools.settings.desktop_access_enabled or (item["name"] == "control_desktop_visual" and self.tools.settings.screen_capture_enabled and self.tools.settings.desktop_visual_control_enabled))
+            if ((item["name"] not in {"inspect_desktop", "inspect_window", "control_desktop", "manage_window"} or self.tools.settings.desktop_access_enabled) and (item["name"] != "control_desktop_visual" or (self.tools.settings.screen_capture_enabled and self.tools.settings.desktop_visual_control_enabled)))
             and (
                 item["name"] not in {"delegate_code_task", "delegate_research_team", "get_delegated_task"}
                 or (
@@ -191,7 +191,7 @@ class SupremaAgent:
         roots = [str(root) for root in self.tools._roots()]
         available_tools = [
             item for item in TOOL_CATALOG
-            if (item["name"] not in {"inspect_desktop", "inspect_window", "control_desktop", "manage_window"} or self.tools.settings.desktop_access_enabled or (item["name"] == "control_desktop_visual" and self.tools.settings.screen_capture_enabled and self.tools.settings.desktop_visual_control_enabled))
+            if ((item["name"] not in {"inspect_desktop", "inspect_window", "control_desktop", "manage_window"} or self.tools.settings.desktop_access_enabled) and (item["name"] != "control_desktop_visual" or (self.tools.settings.screen_capture_enabled and self.tools.settings.desktop_visual_control_enabled)))
             and (
                 item["name"] not in {"delegate_code_task", "delegate_research_team", "get_delegated_task"}
                 or (
