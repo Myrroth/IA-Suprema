@@ -42,5 +42,35 @@ class MarkdownFormattingTests(unittest.TestCase):
         self.assertNotIn("*", spoken)
 
 
+    def test_markdown_tables_are_rendered_as_aligned_terminal_rows(self):
+        source = "| Componente | Estado |\n| --- | --- |\n| Voz | Funciona |\n"
+        segments = markdown_segments(source, width=60)
+        output = "".join(value for value, _tags in segments)
+        tags = [tag for _value, segment_tags in segments for tag in segment_tags]
+
+        self.assertIn("│ Componente", output)
+        self.assertIn("│ Estado", output)
+        self.assertIn("├", output)
+        self.assertIn("│ Voz", output)
+        self.assertIn("md_heading", tags)
+        self.assertIn("md_rule", tags)
+        self.assertNotIn("| --- |", output)
+
+    def test_markdown_tables_wrap_long_cells_to_the_available_width(self):
+        source = "| Item | Explicação |\n| --- | --- |\n| Luma | Esta célula contém uma explicação suficientemente longa para quebrar em várias linhas. |\n"
+        output = visible(source)
+        self.assertIn("Explicação", output)
+        self.assertIn("suficientemente", output)
+        self.assertIn("várias", output)
+
+    def test_pipe_table_inside_fenced_code_is_not_parsed_as_a_table(self):
+        fence = chr(96) * 3
+        source = fence + "text\n| A | B |\n| --- | --- |\n" + fence
+        output = visible(source)
+        self.assertIn("| A | B |", output)
+        self.assertIn("| --- | --- |", output)
+
+
+
 if __name__ == "__main__":
     unittest.main()
