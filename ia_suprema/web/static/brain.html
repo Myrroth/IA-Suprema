@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IA-Suprema · Memória e tarefas da Luma</title>
+<style>
+:root{color-scheme:dark;--bg:#080d17;--panel:#101a2a;--line:#24364b;--muted:#93a4ba;--text:#e5edf7;--cyan:#67d7e7;--green:#73d8b2;--red:#ff9b9b}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 20% 0%,#14283b 0,transparent 40%),var(--bg);color:var(--text);font:14px/1.5 Inter,system-ui,sans-serif}
+header{padding:22px 4vw;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:16px}
+a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}h1{margin:0;font-size:22px}h2{font-size:16px;margin:0 0 14px}p{color:var(--muted)}main{width:min(1450px,94vw);margin:24px auto;display:grid;grid-template-columns:minmax(280px,360px) minmax(0,1fr);gap:18px}
+.panel,.task{background:linear-gradient(145deg,#121e30,#0e1726);border:1px solid var(--line);border-radius:15px;padding:18px;box-shadow:0 14px 38px #0003}
+.stack{display:grid;gap:16px}.field{display:grid;gap:6px;margin:10px 0}label{color:#b8c7d9;font-size:12px}input,textarea,select{width:100%;border:1px solid #31445c;background:#091321;color:var(--text);border-radius:8px;padding:10px;font:inherit}textarea{min-height:120px;resize:vertical}
+button{border:1px solid #3e6877;background:#163243;color:#dffbff;border-radius:8px;padding:9px 12px;font:inherit;cursor:pointer}button:hover{background:#1b4657}button.danger{border-color:#74434a;background:#3a2029}button:disabled{opacity:.45;cursor:not-allowed}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.muted{color:var(--muted)}.status{font-size:12px;color:var(--green)}.warning{border-color:#695531;background:#241e13;color:#f4dca8}.item{padding:11px 0;border-top:1px solid #23354a}.item strong{display:block;overflow-wrap:anywhere}.row{display:flex;align-items:center;justify-content:space-between;gap:10px}.pill{font-size:11px;border:1px solid var(--line);padding:2px 8px;border-radius:30px;color:#a9c0d8}
+.task{margin-bottom:12px}.task pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:340px;overflow:auto;background:#08111e;padding:12px;border-radius:8px;border:1px solid #22344b;color:#c8d7e8;font-size:12px}
+.perm{border:1px solid #876a38;background:#282113;padding:12px;border-radius:10px;margin:10px 0}
+#notice{min-height:20px;color:var(--cyan);margin:8px 0}#agents{display:flex;flex-wrap:wrap;gap:7px}.agent{font-size:12px;padding:4px 8px;border:1px solid var(--line);border-radius:30px}
+@media(max-width:850px){main{grid-template-columns:1fr}header{align-items:flex-start;flex-direction:column}}
+</style>
+</head>
+<body>
+<header><div><div class="status">LUMA · INFRAESTRUTURA OPERACIONAL</div><h1>Luma / Memória e tarefas</h1><div class="muted">Recursos usados pela inteligência central da Luma</div></div><a href="/luma">← Voltar à Luma</a></header>
+<main>
+<aside class="stack">
+<section class="panel"><h2>Memória compartilhada</h2><p>Esta memória pertence à Luma. Os fatos e o histórico recente são compartilhados com a interface desktop e com a interface web.</p>
+<form id="memoryForm"><div class="field"><label for="memKey">Chave</label><input id="memKey" maxlength="80" placeholder="projeto atual" required></div>
+<div class="field"><label for="memValue">Informação</label><textarea id="memValue" maxlength="600" placeholder="O que a IA deve manter em contexto..." required></textarea></div><button type="submit">Salvar memória</button></form>
+<div class="actions"><button type="button" id="copyContext">Copiar contexto para terminal</button></div>
+<p>Em sessões PTY independentes, copie este contexto e cole somente quando o agente já estiver autenticado e pronto para receber mensagens.</p>
+<div id="memories" class="muted">Carregando memórias…</div></section>
+<section class="panel"><h2>Trabalhadores auxiliares da Luma</h2><p>A Luma delega a eles tarefas especializadas. Eles não são inteligências principais nem respondem diretamente ao usuário.</p><div id="agents">Verificando…</div></section>
+<section class="panel warning"><strong>Atenção: worktree não é sandbox.</strong><p>O Git worktree isola arquivos e branch, não as permissões do sistema operacional. Cada CLI mantém seus próprios acessos. Deixe os modos de aprovação/sandbox do agente habilitados. Aprovações desta central valem uma vez e expiram após 10 minutos.</p></section>
+</aside>
+<section class="stack">
+<section class="panel"><h2>Luma coordena as tarefas</h2><p>Novas tarefas começam na conversa principal. A Luma entende o objetivo, escolhe o agente auxiliar, acompanha a execução e apresenta o resultado para revisão.</p><div class="actions"><a href="/luma">Abrir conversa com a Luma ↗</a></div><p class="muted">Este painel é somente para acompanhar tarefas, aprovações pontuais, resultados e diffs. Ele não envia tarefas diretamente aos agentes.</p></section>
+<section class="panel"><div class="row"><h2>Tarefas e revisões</h2><button type="button" id="refresh">Atualizar</button></div><div id="tasks" class="muted">Carregando tarefas…</div><div id="notice" role="status"></div></section>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const api=async(url,options={})=>{const r=await fetch(url,{...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});const body=await r.json().catch(()=>({}));if(!r.ok)throw new Error(body.detail||"Falha na solicitação");return body};
+const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n};
+const say=t=>$("notice").textContent=t;
+async function loadMemory(){const data=await api("/api/brain/memory");const box=$("memories");box.replaceChildren();if(!data.memories.length){box.append(el("p","muted","Nenhuma memória foi salva."));return}for(const m of data.memories){const row=el("div","item");const title=el("strong","",m.key);row.append(title,el("div","muted",m.value));const b=el("button","danger","Esquecer");b.type="button";b.addEventListener("click",async()=>{try{await api("/api/brain/memory/"+encodeURIComponent(m.key),{method:"DELETE"});await loadMemory()}catch(e){say(e.message)}});row.append(b);box.append(row)}}
+async function loadAgents(){const data=await api("/api/brain/agents");$("agents").replaceChildren();for(const a of data.agents){const p=el("span","agent",a.id+" · "+(a.installed?"detectado":"ausente"));p.title=a.protocol;$("agents").append(p)}}
+function addPermission(task,container,p){const box=el("div","perm");box.append(el("strong","", "Permissão solicitada por "+p.provider),el("div","muted",p.method));const detail=el("pre","");detail.textContent=JSON.stringify(p.payload.request||{},null,2);box.append(detail);const options=p.payload.options||[];for(const option of options){const b=el("button",option.kind==="reject_once"?"danger":"",option.name||option.optionId);b.type="button";b.addEventListener("click",async()=>{try{await api("/api/brain/tasks/"+task.id+"/permissions/"+p.id,{method:"POST",body:JSON.stringify({option_id:option.optionId})});say("Decisão enviada ao agente.");await loadTasks()}catch(e){say(e.message)}});box.append(b)}container.append(box)}
+function taskCard(t){const card=el("article","task");const head=el("div","row");head.append(el("strong","",t.id+" · "+t.agent_id),el("span","pill",t.state));card.append(head,el("p","muted",t.prompt));if(t.error)card.append(el("pre","",t.error));if(t.result)card.append(el("pre","",t.result));for(const p of (t.pending_permissions||[]))addPermission(t,card,p);
+const visibleEvents=(t.events||[]).filter(x=>["started","output","agent_event","permission_required","permission_resolved","completed","failed"].includes(x.kind));if(visibleEvents.length){card.append(el("strong","","Atividade recente"));const log=el("pre","");log.textContent=visibleEvents.slice(-18).map(x=>{const value=x.payload||{};const detail=value.text||value.method||value.error||value.agent||"";return "["+x.created_at+"] "+x.kind+(detail?" — "+detail:"")}).join("\n");card.append(log)}if(t.diff){card.append(el("strong","","Diff para revisão"));card.append(el("pre","",t.diff));card.append(el("small","muted","Verificação automática: "+t.diff_check))}
+const actions=el("div","actions");
+if(t.state==="completed"&&t.diff_check==="passed"){const merge=el("button","","Revisar e integrar no workspace principal");merge.type="button";merge.addEventListener("click",async()=>{if(!confirm("Integrar este branch ao workspace principal? Revise o diff antes de confirmar."))return;try{await api("/api/brain/tasks/"+t.id+"/merge",{method:"POST"});say("Integração concluída.");await loadTasks()}catch(e){say(e.message)}});actions.append(merge)}
+if(!["queued","running"].includes(t.state)){const clean=el("button","danger","Limpar worktree");clean.type="button";clean.addEventListener("click",async()=>{try{await api("/api/brain/tasks/"+t.id+"/worktree",{method:"DELETE"});say("Worktree removido.");await loadTasks()}catch(e){say(e.message)}});actions.append(clean)}
+card.append(actions);return card}
+async function loadTasks(){const data=await api("/api/brain/tasks");const box=$("tasks");box.replaceChildren();if(!data.tasks.length){box.append(el("p","muted","Nenhuma tarefa enviada ainda."));return}for(const task of data.tasks)box.append(taskCard(task))}
+$("memoryForm").addEventListener("submit",async e=>{e.preventDefault();try{await api("/api/brain/memory",{method:"POST",body:JSON.stringify({key:$("memKey").value,value:$("memValue").value})});$("memKey").value="";$("memValue").value="";say("Memória salva.");await loadMemory()}catch(err){say(err.message)}});
+
+$("copyContext").addEventListener("click",async()=>{try{const data=await api("/api/brain/context");await navigator.clipboard.writeText(data.context);say("Contexto compartilhado copiado. Cole na sessão PTY depois que o agente estiver pronto.")}catch(e){say("Não foi possível copiar automaticamente. Confira a permissão de área de transferência do navegador.")}});
+$("refresh").addEventListener("click",()=>loadTasks().catch(e=>say(e.message)));
+async function refreshAll(){try{await Promise.all([loadMemory(),loadAgents(),loadTasks()])}catch(e){say(e.message)}}
+refreshAll();setInterval(()=>loadTasks().catch(()=>{}),2500);
+</script>
+</body></html>

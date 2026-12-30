@@ -1,4 +1,5 @@
 from __future__ import annotations
+import os
 import sqlite3
 import uuid
 from pathlib import Path
@@ -6,8 +7,9 @@ from pathlib import Path
 class ConversationMemory:
     """Histórico local. Cada operação abre sua própria conexão SQLite."""
     def __init__(self, database: Path):
-        self.database = database
-        self.database.parent.mkdir(parents=True, exist_ok=True)
+        self.database = Path(database).expanduser()
+        self.database.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(self.database.parent, 0o700)
         with self._connect() as connection:
             connection.execute(
                 """CREATE TABLE IF NOT EXISTS messages (
@@ -32,6 +34,8 @@ class ConversationMemory:
                 connection.execute(
                     "ALTER TABLE messages ADD COLUMN session_id TEXT NOT NULL DEFAULT 'legacy'"
                 )
+        if self.database.is_file():
+            os.chmod(self.database, 0o600)
         self.session_id = uuid.uuid4().hex
 
     def _connect(self) -> sqlite3.Connection:
@@ -50,14 +54,25 @@ class ConversationMemory:
             )
 
     def recent(self, limit: int = 10) -> list[dict[str, str]]:
+        """Return shared conversation history across every Luma surface/device."""
         limit = min(20, max(1, int(limit)))
         with self._connect() as connection:
             rows = connection.execute(
-                "SELECT role, content FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT ?",
-                (self.session_id, limit),
+                "SELECT role, content FROM messages ORDER BY id DESC LIMIT ?",
+                (limit,),
             ).fetchall()
         return [{"role": role, "content": content} for role, content in reversed(rows)]
 
+
+    def recent_shared(self, limit: int = 16) -> list[dict[str, str]]:
+        """Return the most recent Luma turns across desktop and web surfaces."""
+        limit = min(30, max(1, int(limit)))
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT role, content FROM messages ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [{"role": role, "content": content} for role, content in reversed(rows)]
 
     @staticmethod
     def _normalize_fact_key(key: str) -> str:
@@ -124,7 +139,6 @@ class ConversationMemory:
         return result
 
     def clear(self) -> None:
+        """Clear the shared conversation for all Luma surfaces, preserving durable facts."""
         with self._connect() as connection:
-            connection.execute(
-                "DELETE FROM messages WHERE session_id = ?", (self.session_id,)
-            )
+            connection.execute("DELETE FROM messages")

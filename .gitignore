@@ -229,3 +229,20 @@ __marimo__/
 *.onnx.json
 *.zip
 evals/results/
+
+
+# Certificados e segredos locais de desenvolvimento
+*.key
+*.crt
+.suprema-local/
+
+# Worktrees temporários para tarefas delegadas do cérebro IA-Suprema
+.suprema-worktrees/
+
+
+# Artefatos locais do treinamento; pesos e checkpoints nunca entram no Git
+training/prepared/
+training/runs/
+training/checkpoints/
+*.safetensors
+*.adapter_model.bin

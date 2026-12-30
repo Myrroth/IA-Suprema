@@ -16,24 +16,22 @@ class ConversationMemoryTests(unittest.TestCase):
                 [{"role": "user", "content": "oi"}, {"role": "assistant", "content": "olá"}],
             )
 
-    def test_new_app_session_does_not_reuse_old_conversation(self):
+    def test_new_app_session_shares_conversation_history(self):
         with tempfile.TemporaryDirectory() as temporary:
             database = Path(temporary) / "memory.sqlite3"
             first = ConversationMemory(database)
             first.add("user", "conversa antiga")
             second = ConversationMemory(database)
-            self.assertEqual(second.recent(), [])
+            self.assertEqual(second.recent(), [{"role": "user", "content": "conversa antiga"}])
             second.add("user", "conversa nova")
-            self.assertEqual(
-                second.recent(),
-                [{"role": "user", "content": "conversa nova"}],
-            )
-            self.assertEqual(
-                first.recent(),
-                [{"role": "user", "content": "conversa antiga"}],
-            )
+            expected = [
+                {"role": "user", "content": "conversa antiga"},
+                {"role": "user", "content": "conversa nova"},
+            ]
+            self.assertEqual(second.recent(), expected)
+            self.assertEqual(first.recent(), expected)
 
-    def test_clear_only_removes_the_current_session(self):
+    def test_clear_removes_shared_history_for_all_surfaces(self):
         with tempfile.TemporaryDirectory() as temporary:
             database = Path(temporary) / "memory.sqlite3"
             first = ConversationMemory(database)
@@ -42,10 +40,7 @@ class ConversationMemoryTests(unittest.TestCase):
             second.add("user", "histórico atual")
             second.clear()
             self.assertEqual(second.recent(), [])
-            self.assertEqual(
-                first.recent(),
-                [{"role": "user", "content": "histórico anterior"}],
-            )
+            self.assertEqual(first.recent(), [])
 
     def test_clear_removes_history(self):
         with tempfile.TemporaryDirectory() as temporary:

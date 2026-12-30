@@ -2,10 +2,14 @@
 
 ## Orbe e execução em segundo plano
 
-O atalho do KDE inicia um serviço systemd do usuário, limitado por cgroup, sem criar
-uma segunda instância se ele já estiver ativo. O serviço não é habilitado no login.
-Enquanto estiver residente, Tk mantém o loop de eventos oculto e o Vosk aguarda a
-palavra de ativação; não existe janela visível em repouso.
+O atalho do KDE chama `scripts/launch.sh`, que exige uma sessão gráfica e importa
+as variáveis disponíveis de `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY` e da sessão
+para o gerenciador systemd do usuário antes de iniciar o serviço limitado por cgroup.
+O instalador remove habilitações antigas em `default.target`; o serviço não deve ser
+habilitado para iniciar no boot, pois o ambiente gráfico ainda pode não existir.
+O serviço é iniciado sob demanda pelo menu do KDE e não cria uma segunda instância se
+já estiver ativo. Enquanto estiver residente, Tk mantém o loop de eventos oculto e o
+Vosk aguarda a palavra de ativação; não existe janela visível em repouso.
 
 Ao detectar “Luma”, o app abre o orbe circular e inicia o carregamento de
 `llama-server` em uma thread. A fala de comando é reconhecida localmente e a
@@ -75,9 +79,54 @@ por abrir e encerrar a sessão. Esses passos ainda não estão implementados.
 
 A inspeção AT-SPI atual é independente dessa autorização de captura/entrada: ela só lê
 metadados de acessibilidade e não concede acesso a pixels, mouse, teclado ou área de
-transferência. A pesquisa interna terá uma allowlist de domínios e manterá os metadados das fontes apenas para auditoria; a conversa normal exibirá somente a síntese.
+transferência. A Luma web já oferece pesquisa DuckDuckGo e leitura de páginas públicas via
+`web_search` e `web_fetch`. A validação de URL rejeita endereços locais/privados e
+redirecionamentos para destinos não públicos; os conteúdos recuperados são dados não
+confiáveis e a Luma deve apresentar links para as fontes consultadas.
 
 Aplicativos externos, Konsole, arquivos e jogos Godot são iniciados por systemd-run em scopes irmãos dentro de app.slice. Assim, não herdam o MemoryMax=4G do processo da IA. Se não for possível criar o scope separado, a ferramenta recusa abrir o aplicativo em vez de colocá-lo dentro do limite da IA.
 
 ## Diagnóstico offline
 `python scripts/diagnose.py` verifica Python/Tkinter, llama-server, cgroup v2, systemd do usuário, hash do GGUF, dependências de voz, integração do desktop, porta local e telemetria disponível. Pode salvar relatório JSON; não faz chamadas de rede nem inclui caminhos pessoais no relatório.
+
+
+## Servidor web e sessões de agentes
+
+O pacote opcional ia_suprema.web adiciona o painel HTTPS local. FastAPI entrega os assets estáticos; WebSocket encaminha bytes de sessões PTY aos terminais xterm.js no navegador. A camada AgentManager mantém uma lista fechada de executáveis (Codex, Devin, Antigravity, Copilot, Kiro, Claude Code, Goose, Aider e Ollama), detecta instalações pelo PATH e limita o número de sessões ativas. O workspace inicial é a raiz do repositório e caminhos externos são recusados.
+
+A senha do painel é gerada no primeiro início; somente o hash PBKDF2 com salt é persistido em ~/.config/ia-suprema/web-auth.json. O cookie de sessão é HttpOnly, Secure e SameSite=Strict. O servidor aceita apenas clientes loopback, privados ou link-local. O TLS local é criado por mkcert e o nome de host é anunciado por mDNS quando Avahi está habilitado.
+
+As sessões PTY iniciam as CLIs oficiais, sem interceptar ou armazenar logins e tokens do provedor. O usuário conclui a autenticação no terminal do próprio agente. Cada CLI continua sujeita ao seu próprio mecanismo de sandbox, aprovação, plano e cota. A central também oferece uma página Cérebro com conectores iniciais ACP e Codex App Server para delegar tarefas; consulte a seção seguinte. A interoperabilidade real depende das versões instaladas e ainda requer validação no Acer.
+
+
+## Cérebro compartilhado e orquestração web
+
+O painel web usa a Luma como inteligência central pela rota `/luma`, instanciando a mesma classe `SupremaAgent`, `ConversationMemory`, `ToolExecutor` e `LocalModelRuntime` do desktop. As interfaces compartilham o banco SQLite `~/.local/share/ia-suprema/memory.sqlite3`, incluindo fatos e histórico recente. O antigo `brain.sqlite3` é migrado uma única vez e preservado. Tabelas adicionais registram tarefas, eventos e decisões de permissão. O console `/brain` é infraestrutura operacional, não uma segunda IA. A Luma desktop chama o mesmo BrainService por uma API HTTPS local com token privado em `~/.config/ia-suprema/luma-internal-token`; essa API aceita apenas loopback, e o token fica em diretório 0700/arquivo 0600.
+
+O roteador tenta usar o primeiro modelo do Ollama local para selecionar entre executáveis ACP detectados (Goose, Copilot, Kiro, Antigravity) e Codex App Server. Para CLIs abertas em sessões PTY independentes, o usuário pode copiar o bloco de contexto pelo painel e colá-lo após concluir o login; não há injeção automática em terminais interativos. Quando o modelo não está disponível, usa fallback determinístico. Um semáforo limita a execução simultânea a uma tarefa por padrão; a fila aceita até oito registros.
+
+Cada tarefa opera em um Git worktree e branch próprios. Pedidos de permissão suportados são mostrados ao usuário, aceitos apenas uma vez ou recusados, com expiração. Após o resultado, o serviço executa os testes independentes do próprio IA-Suprema (`compileall`, `bash -n`, `unittest discover`) e `git diff --check`; o diff é capturado depois dos testes. A integração local nunca é automática: exige verificação aprovada, HEAD principal inalterado e workspace sem alterações locais; conflito causa abort. Para publicar no GitHub, a Luma precisa de autorização e de uma tarefa concluída/verificada; o commit é criado no worktree da tarefa, depois de uma verificação de arquivos/segredos, e só a branch `ia-suprema/*` é enviada. O worktree é isolamento de código/branch, **não** sandbox do sistema operacional. Os agentes conservam as permissões e os controles de segurança dos seus próprios CLIs.
+
+A versão atual não treina nem altera os pesos do modelo. Sessões PTY comuns continuam independentes e recebem contexto somente por cópia manual. A interoperabilidade com os protocolos e a operação ponta a ponta precisam ser validadas com as versões de CLI, logins e hardware reais.
+
+
+## Luma como inteligência central no painel web
+
+A rota autenticada `/luma` instancia a mesma `SupremaAgent`, `Settings`, `ConversationMemory`,
+`ToolExecutor` e `LocalModelRuntime` da Luma desktop. Ambas usam o mesmo llama-server
+loopback em `127.0.0.1:12345`: o runtime conecta-se a uma instância saudável já existente
+em vez de carregar um segundo modelo. Histórico recente e fatos ficam no mesmo SQLite.
+A conversa mantém o limite de contexto definido pela Luma.
+
+O console `/brain` não é um segundo agente. É a infraestrutura operacional para fatos,
+tarefas, eventos e revisão. A Luma web pode delegar tarefas aos agentes ACP/Codex em
+worktrees isolados, acompanhar resultados, pesquisar a web e consultar o GitHub via GitHub
+CLI autenticado. Publicação de branches e criação de PRs pedem autorização; merge continua
+manual. O serviço web também aplica MemoryHigh=3584M, MemoryMax=4G e MemorySwapMax=0
+quando instalado pelo script atualizado. Um lock serializa a inicialização do llama-server;
+o HUD desktop não o descarrega enquanto o coordenador web da Luma estiver disponível.
+
+Autoaperfeiçoamento significa mudanças verificáveis no software: investigar, abrir branch,
+implementar, testar, revisar diff e esperar autorização para integrar. Isso não altera os
+pesos do modelo e não permite enfraquecer as proteções. Worktrees continuam sendo
+isolamento de branch/arquivos, não sandbox do sistema operacional.

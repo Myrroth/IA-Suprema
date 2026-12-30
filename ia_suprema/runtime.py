@@ -1,4 +1,5 @@
 from __future__ import annotations
+import fcntl
 import json
 import shutil
 import subprocess
@@ -11,50 +12,90 @@ from .config import APP_DATA_DIR, VISION_PROJECTOR, Settings
 
 class LocalModelRuntime:
     """Gerencia llama-server local; nunca expõe a API na rede."""
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, *, attach_existing: bool = False):
         self.settings = settings
         self.process: subprocess.Popen[bytes] | None = None
         self.log_handle = None
         self.base_url = f"http://127.0.0.1:{settings.port}"
+        self.attach_existing = bool(attach_existing)
+        self._attached_to_external = False
+        self.reasoning_supported = False
 
     def start(self, startup_timeout: int = 180) -> None:
-        model = Path(self.settings.model_path).expanduser()
-        if not model.is_file():
-            raise RuntimeError(f"Modelo não encontrado: {model}. Execute scripts/download_model.py.")
-        binary = shutil.which(self.settings.server_binary)
-        if not binary:
-            raise RuntimeError("llama-server não encontrado. Execute bash scripts/install_arch.sh.")
         if self.process and self.process.poll() is None and self.ready():
             return
         APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
-        log_path = APP_DATA_DIR / "llama-server.log"
-        self.log_handle = log_path.open("ab")
-        args = [
-            binary, "--model", str(model), "--host", "127.0.0.1",
-            "--port", str(self.settings.port), "--ctx-size", str(self.settings.context_size),
-            "--threads", str(self.settings.threads),
-            "--threads-batch", str(min(4, self.settings.threads)),
-            "--parallel", "1", "--n-gpu-layers", "0",
-            "--batch-size", "256", "--ubatch-size", "64",
-            "--cache-type-k", "q8_0", "--cache-type-v", "q8_0",
-        ]
-        # The visual projector is optional. When installed, llama.cpp enables
-        # image input while keeping the encoder on CPU on this CPU-first setup.
-        if VISION_PROJECTOR.is_file():
-            args.extend(["--mmproj", str(VISION_PROJECTOR), "--no-mmproj-offload"])
-        self.process = subprocess.Popen(
-            args, stdin=subprocess.DEVNULL, stdout=self.log_handle,
-            stderr=subprocess.STDOUT, close_fds=True,
-        )
-        deadline = time.monotonic() + startup_timeout
-        while time.monotonic() < deadline:
-            if self.process.poll() is not None:
-                raise RuntimeError(f"llama-server encerrou. Consulte {log_path}.")
-            if self.ready():
+        lock_path = APP_DATA_DIR / "llama-server.start.lock"
+        # Serialize startup across the desktop and web processes. A second
+        # caller waits for the first model to become healthy, then attaches.
+        with lock_path.open("a+b") as startup_lock:
+            fcntl.flock(startup_lock.fileno(), fcntl.LOCK_EX)
+            if self.process and self.process.poll() is None and self.ready():
                 return
-            time.sleep(1)
-        self.stop()
-        raise RuntimeError(f"Tempo limite ao carregar o modelo. Consulte {log_path}.")
+            # Reuse an already healthy model without requiring the launcher
+            # binary to be installed in this process environment.
+            if self.attach_existing and self.ready():
+                self._attached_to_external = True
+                binary = shutil.which(self.settings.server_binary)
+                self.reasoning_supported = (
+                    self._supports_bounded_reasoning(binary) if binary else False
+                )
+                return
+            binary = shutil.which(self.settings.server_binary)
+            if not binary:
+                raise RuntimeError("llama-server não encontrado. Execute bash scripts/install_arch.sh.")
+            self.reasoning_supported = self._supports_bounded_reasoning(binary)
+            self._attached_to_external = False
+            model = Path(self.settings.model_path).expanduser()
+            if not model.is_file():
+                raise RuntimeError(f"Modelo não encontrado: {model}. Execute scripts/download_model.py.")
+            log_path = APP_DATA_DIR / "llama-server.log"
+            self.log_handle = log_path.open("ab")
+            args = [
+                binary, "--model", str(model), "--host", "127.0.0.1",
+                "--port", str(self.settings.port), "--ctx-size", str(self.settings.context_size),
+                "--threads", str(self.settings.threads),
+                "--threads-batch", str(min(4, self.settings.threads)),
+                "--parallel", "1", "--n-gpu-layers", "0",
+                "--batch-size", "256", "--ubatch-size", "64",
+                "--cache-type-k", "q8_0", "--cache-type-v", "q8_0",
+            ]
+            if self.reasoning_supported:
+                # Qwen3.5-2B defaults to non-thinking mode. Enabling reasoning here
+                # lets each request apply its own bounded thinking token budget.
+                args.extend(["--reasoning", "on"])
+            # The visual projector is optional. When installed, llama.cpp enables
+            # image input while keeping the encoder on CPU on this CPU-first setup.
+            if VISION_PROJECTOR.is_file():
+                args.extend(["--mmproj", str(VISION_PROJECTOR), "--no-mmproj-offload"])
+            self.process = subprocess.Popen(
+                args, stdin=subprocess.DEVNULL, stdout=self.log_handle,
+                stderr=subprocess.STDOUT, close_fds=True,
+            )
+            deadline = time.monotonic() + startup_timeout
+            while time.monotonic() < deadline:
+                if self.process.poll() is not None:
+                    raise RuntimeError(f"llama-server encerrou. Consulte {log_path}.")
+                if self.ready():
+                    return
+                time.sleep(1)
+            self.stop()
+            raise RuntimeError(f"Tempo limite ao carregar o modelo. Consulte {log_path}.")
+
+    @staticmethod
+    def _supports_bounded_reasoning(binary: str) -> bool:
+        """Detect llama.cpp builds with reasoning controls before enabling Qwen thinking."""
+        try:
+            result = subprocess.run(
+                [binary, "--help"], capture_output=True, text=True,
+                timeout=8, check=False,
+            )
+        except (OSError, subprocess.SubprocessError, TypeError):
+            # Test doubles and restricted containers may not support the
+            # subprocess context-manager protocol; keep reasoning disabled.
+            return False
+        help_text = (result.stdout or "") + "\n" + (result.stderr or "")
+        return "--reasoning" in help_text and "--reasoning-budget" in help_text
 
     def ready(self) -> bool:
         try:
@@ -64,15 +105,47 @@ class LocalModelRuntime:
         except (OSError, urllib.error.URLError):
             return False
 
-    def chat(self, messages: list[dict[str, str]], response_format: dict[str, Any] | None = None) -> str:
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        response_format: dict[str, Any] | None = None,
+        *,
+        thinking_budget_tokens: int = 0,
+        response_tokens: int = 1600,
+    ) -> str:
+        """Generate a response with a bounded, per-request reasoning budget."""
+        if isinstance(thinking_budget_tokens, bool) or not isinstance(thinking_budget_tokens, int):
+            raise ValueError("thinking_budget_tokens precisa ser um inteiro.")
+        if not 0 <= thinking_budget_tokens <= 2048:
+            raise ValueError("thinking_budget_tokens precisa ficar entre 0 e 2048.")
+
+        if isinstance(response_tokens, bool) or not isinstance(response_tokens, int):
+            raise ValueError("response_tokens precisa ser um inteiro.")
+        if not 256 <= response_tokens <= 3072:
+            raise ValueError("response_tokens precisa ficar entre 256 e 3072.")
+
+        # Reasoning and the visible answer both consume the generation budget.
+        # Reserve a substantial answer space even for ordinary questions; long
+        # requests receive a larger, still bounded output allowance.
+        max_tokens = min(4096, thinking_budget_tokens + response_tokens)
         payload = {
             "model": "local",
             "messages": messages,
-            "temperature": 0.2,
-            "max_tokens": 512,
+            "temperature": 0.6 if thinking_budget_tokens else 0.25,
+            "top_p": 0.95,
+            "top_k": 20,
+            "presence_penalty": 0.0,
+            "max_tokens": max_tokens,
             "stream": False,
-            "chat_template_kwargs": {"enable_thinking": False},
         }
+        if self.reasoning_supported:
+            payload["thinking_budget_tokens"] = thinking_budget_tokens
+        else:
+            # Compatibility path for older llama.cpp builds. Their request
+            # templates do not expose a reliable per-request token budget.
+            payload["chat_template_kwargs"] = {
+                "enable_thinking": thinking_budget_tokens > 0
+            }
         if response_format is not None:
             payload["response_format"] = response_format
         request = urllib.request.Request(
@@ -107,6 +180,11 @@ class LocalModelRuntime:
         return content.strip()
 
     def stop(self) -> None:
+        if self._attached_to_external:
+            # This instance did not start the shared model; it must not kill a
+            # process that may still be serving the other Luma interface.
+            self._attached_to_external = False
+            return
         if self.process and self.process.poll() is None:
             self.process.terminate()
             try:

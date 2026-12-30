@@ -1,15 +1,56 @@
 # Treinamento e os 1.500 ciclos
 
-## O que existe hoje
+## Estado atual
 
-A IA Suprema ainda usa um modelo base Qwen3.5 2B Q4_K_M. O repositório não contém pesos ajustados por nós, e nenhuma etapa de fine-tuning foi executada.
+A instalação utiliza o Qwen3.5-2B Q4_K_M em GGUF. O projeto ainda não possui um adaptador LoRA treinado por nós nem pesos próprios resultantes de fine-tuning.
 
-Há três atividades diferentes:
+Há quatro atividades diferentes:
 
-1. **Inferência:** carregar o modelo e responder localmente. É esta atividade que precisa respeitar o teto de 4 GiB.
-2. **Avaliação:** enviar casos conhecidos ao modelo e medir se ele escolhe a resposta, ferramenta e argumentos corretos. `scripts/evaluate.py` faz isso e salva relatórios JSON.
-3. **Treinamento:** alterar pesos por fine-tuning (por exemplo, LoRA). Isso requer dados preparados, treino de verdade, validação e exportação de um novo modelo. Repetir a avaliação não treina pesos.
+1. **Inferência:** carregar o modelo e responder localmente. A execução final continua sujeita ao teto de 4 GiB.
+2. **Raciocínio adaptativo:** escolher quanto raciocínio interno o modelo pode usar em cada pedido. Isso muda a geração, não os pesos.
+3. **Avaliação:** medir acerto, seleção de ferramentas, argumentos e latência com `scripts/evaluate.py`.
+4. **Fine-tuning:** alterar os pesos via SFT/LoRA, com dataset, treino, validação e exportação de um novo GGUF. Repetir a avaliação ou mudar o prompt não treina pesos.
 
+## Raciocínio e velocidade
+
+O Qwen3.5-2B oferece modos de raciocínio e resposta direta. O runtime escolhe um orçamento limitado por pedido:
+
+- **0 tokens:** saudações e tarefas curtas; resposta direta e mais rápida.
+- **256 tokens:** pedidos comuns; pequena margem para verificar a resposta.
+- **768 tokens:** análise, comparação, diagnóstico, matemática e planejamento.
+
+O runtime detecta se o `llama-server` instalado oferece os controles de raciocínio. Em versões atuais ele inicia com raciocínio habilitado e passa `thinking_budget_tokens` por solicitação; em versões antigas usa o controle de template compatível. O orçamento limita o tempo gasto em pensamento e reserva espaço adicional para a resposta JSON final.
+
+O limite existe por uma razão: a documentação do Qwen alerta que o 2B pode entrar em ciclos de raciocínio em algumas tarefas. Mais pensamento não significa automaticamente melhor resposta; o objetivo é usar mais raciocínio apenas quando isso pode ajudar e comparar resultados e latência.
+
+## Comparar qualidade e velocidade
+
+Com a Luma e o servidor local em execução, use outra janela de terminal e aponte a avaliação para uma pasta descartável:
+
+```bash
+python scripts/evaluate.py \
+  --base-url http://127.0.0.1:12345 \
+  --workspace "$HOME/Projetos/luma-eval-sandbox" \
+  --thinking-budget 0 \
+  --repeat 1 \
+  --output "$HOME/.local/share/ia-suprema/evaluations/quick.json"
+
+python scripts/evaluate.py \
+  --base-url http://127.0.0.1:12345 \
+  --workspace "$HOME/Projetos/luma-eval-sandbox" \
+  --thinking-budget 256 \
+  --repeat 1 \
+  --output "$HOME/.local/share/ia-suprema/evaluations/normal.json"
+
+python scripts/evaluate.py \
+  --base-url http://127.0.0.1:12345 \
+  --workspace "$HOME/Projetos/luma-eval-sandbox" \
+  --thinking-budget 768 \
+  --repeat 1 \
+  --output "$HOME/.local/share/ia-suprema/evaluations/deep.json"
+```
+
+Os relatórios registram taxa de acerto, tempo total, latência média, p50 e p95, e orçamento usado. Os três testes devem usar o mesmo modelo, computador, pasta de teste e condições. Isso permite descobrir se 768 tokens melhoram as respostas o suficiente para justificar a demora.
 ## Como interpretar 1.500 ciclos
 
 A meta é um processo de melhoria controlada, não executar o mesmo prompt 1.500 vezes. Cada ciclo supervisionado deve:
@@ -18,7 +59,7 @@ A meta é um processo de melhoria controlada, não executar o mesmo prompt 1.500
 2. Identificar erros reproduzíveis em um caso de avaliação.
 3. Preparar uma mudança pequena e rastreável: prompt, ferramenta, memória, exemplos de avaliação ou, numa fase posterior, pesos.
 4. Executar os testes unitários e de segurança.
-5. Rodar a matriz fixa de 39 casos e comparar com a linha de base.
+5. Rodar a matriz fixa de casos (inclui problemas objetivos de matemática e comparação) e comparar com a linha de base.
 6. Aceitar a mudança somente quando melhorar o comportamento desejado sem regressões relevantes; caso contrário, reverter.
 
 A avaliação repetida é útil para medir consistência, mas não conta como ciclo de melhoria por si só.
@@ -31,18 +72,50 @@ Com o servidor local já iniciado, escolha uma pasta de projeto que esteja autor
 python scripts/evaluate.py \
   --base-url http://127.0.0.1:12345 \
   --workspace "$HOME/Projetos/meu-projeto" \
+  --thinking-budget 0 \
   --repeat 1 \
   --output "$HOME/.local/share/ia-suprema/evaluations/baseline.json"
 ```
 
-Cada repetição executa todos os casos do arquivo `evals/tasks.json`. Com 39 casos, `--repeat 10` significa até 390 solicitações ao modelo; `--repeat 1500` significa até 58.500. Isso **não** atualiza os pesos do modelo. Checkpoints são gravados no intervalo configurado para que o relatório sobreviva a interrupções.
+Cada repetição executa todos os casos do arquivo `evals/tasks.json`. Com 42 casos, `--repeat 10` significa até 420 solicitações ao modelo; `--repeat 1500` significa até 58.500. Isso **não** atualiza os pesos do modelo. Checkpoints são gravados no intervalo configurado para que o relatório sobreviva a interrupções.
 
 Os casos que criam ou movem arquivos são avaliados pela intenção e pelos argumentos, sem executar a ação real. A avaliação não deve ser apontada para uma pasta com dados importantes; use uma pasta de teste descartável.
 
-## Futuro fine-tuning
+## Fine-tuning real (LoRA)
 
-O fine-tuning só será considerado quando existir um conjunto de exemplos licenciado e revisado, separado em treino, validação e teste. Não incluiremos senhas, tokens, dados privados de terceiros ou arquivos de projeto sem autorização.
+O Acer com Intel UHD integrada, sem GPU dedicada e 8 GB de RAM não é um ambiente adequado para treinar um adaptador Qwen3.5-2B com estabilidade. A execução local de inferência em GGUF é muito mais leve que o treino em BF16. A documentação atual do Unsloth estima cerca de 5 GB de VRAM para LoRA BF16 no Qwen3.5-2B e oferece um notebook gratuito de Colab para esse modelo. Portanto, a rota realista é treinar em uma GPU de nuvem e depois trazer apenas o GGUF quantizado para o Acer.
 
-O treinamento não pode contaminar o conjunto de teste. Um modelo candidato precisará superar a linha de base em tarefas definidas, manter as recusas de segurança e caber no limite de 4 GiB durante a inferência final.
+Antes de iniciar o fine-tuning, ainda precisamos montar e revisar um dataset próprio. O formato recomendado é conversa `messages` com pares user/assistant, em português brasileiro, com exemplos de:
+- respostas naturais, claras e objetivas;
+- análise com premissas, verificação e justificativa final curta;
+- resolução de problemas e comparação de alternativas;
+- uso correto das ferramentas e respeito às permissões;
+- recusas corretas para ações não permitidas.
 
-O treino de adaptadores pode exigir mais memória que a inferência e não deve ser confundido com a execução final. Não vamos prometer que o Acer consegue treinar um modelo de 2B dentro de 4 GiB: primeiro mediremos a viabilidade e só então escolheremos uma estratégia. O requisito fixo é que o aplicativo final continue executando localmente em CPU com teto de 4 GiB.
+A recomendação publicada pelo Unsloth para preservar a capacidade de raciocínio é manter pelo menos 75% de exemplos de estilo reasoning e misturá-los com exemplos de resposta direta. Para a Luma, esses exemplos devem ensinar etapas resumidas e justificativas verificáveis, não respostas longas e repetitivas. O dataset deve ser separado em treino, validação e teste antes de qualquer treino; o conjunto de teste fica intocado.
+
+Fluxo proposto:
+1. Preparar e revisar o dataset em JSONL, removendo segredos e dados privados.
+2. Treinar um adaptador LoRA SFT do Qwen3.5-2B em GPU de nuvem, com contexto curto e gradient checkpointing.
+3. Validar o adaptador em exemplos que não aparecem no treino e comparar com o modelo atual.
+4. Exportar/mesclar o adaptador e gerar um GGUF Q4_K_M.
+5. Testar a inferência no Acer, confirmar o limite de 4 GiB, a velocidade e as recusas de segurança antes de substituir o modelo atual.
+
+Referências de implementação:
+- [Qwen3.5-2B — modelo e modos de raciocínio](https://huggingface.co/Qwen/Qwen3.5-2B)
+- [Guia de fine-tuning Qwen3.5 do Unsloth](https://unsloth.ai/docs/models/qwen3.5/fine-tune)
+- [Notebook Colab para Qwen3.5-2B](https://colab.research.google.com/github/unslothai/notebooks/blob/main/nb/Qwen3_5_%282B%29_Vision.ipynb)
+
+O fine-tuning não será considerado concluído até que exista um adaptador treinado, seus logs/loss, métricas em validação e um novo GGUF validado. Nenhum peso foi alterado nesta etapa; as melhorias de raciocínio adaptativo são mudanças no runtime, não treinamento dos pesos.
+
+
+
+## Pipeline de fine-tuning versionado
+
+A base de dados inicial, o validador, o split treino/validação/teste e o notebook Colab estão em [training/README.md](../training/README.md). Execute `python scripts/prepare_sft_dataset.py` antes de enviar os arquivos ao Colab.
+
+O corpus de partida possui 40 exemplos (80% reasoning-style). Ele serve para conferir o formato e executar um smoke test de dois passos; não é grande o suficiente para alegar melhoria de capacidade geral. O notebook exige 500 exemplos de treino, 50 de validação e 50 de teste antes de liberar o treino real. Aumente o conjunto com exemplos revisados, sem incluir credenciais, dados privados ou respostas de cadeia de pensamento privada.
+
+O notebook usa Qwen3.5-2B em BF16/FP16 com LoRA e desativa treinamento das camadas visuais porque os exemplos atuais são textuais. QLoRA 4-bit não é recomendado no guia atual do Unsloth para Qwen3.5. O export é Q4_K_M para inferência CPU; preserve todo artefato auxiliar multimodal (por exemplo, `mmproj`) quando gerado e necessário.
+
+**Estado:** os artefatos do pipeline estão no Git; o treinamento de produção ainda depende de expandir os exemplos e executar o Colab com GPU. Não há adaptador treinado nem peso alterado até que logs, métricas no teste isolado e GGUF exportado tenham sido validados.

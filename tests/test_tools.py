@@ -1,8 +1,9 @@
 import hashlib
+import json
 import stat
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from pathlib import Path
 from ia_suprema.config import Settings
 from ia_suprema.memory import ConversationMemory
@@ -38,6 +39,89 @@ class ToolSecurityTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+
+    def test_inspect_self_reports_real_installation_state_without_credentials(self):
+        memory = ConversationMemory(self.root / "memory.sqlite3")
+        tools = ToolExecutor(Settings(full_home_access=False), memory)
+        result = json.loads(tools.execute("inspect_self", {}))
+        self.assertEqual(result["identity"], "Luma — agente local e cérebro principal da IA-Suprema")
+        self.assertEqual(result["interface_in_use"], "terminal TUI (entrada oficial: luma)")
+        self.assertIn("inspect_self", result["available_tools"])
+        self.assertIn("list_available_agents", result["available_tools"])
+        self.assertNotIn("luma-internal-token", json.dumps(result, ensure_ascii=False))
+
+    def test_agent_inventory_distinguishes_detected_clis_from_delegation_connectors(self):
+        fake_manager = Mock()
+        fake_manager.catalog.return_value = [
+            {"id": "codex", "name": "Codex", "installed": True, "executable": "/usr/bin/codex"},
+            {"id": "claude", "name": "Claude Code", "installed": True, "executable": "/usr/bin/claude"},
+        ]
+        fake_manager._find_executable.side_effect = lambda name: (
+            "/usr/bin/" + name if name == "codex" else None
+        )
+        with patch("ia_suprema.web.agents.AgentManager", return_value=fake_manager):
+            self.tools.task_submitter = lambda *_args: {}
+            self.tools.task_reader = lambda *_args: {}
+            self.tools.task_waiter = lambda *_args, **_kwargs: {}
+            self.tools.task_permission_handler = lambda *_args: False
+            report = json.loads(self.tools.execute("list_available_agents", {}))
+        agents = {item["id"]: item for item in report["detected_agents"]}
+        self.assertTrue(agents["codex"]["usable_for_task_delegation"])
+        self.assertEqual(agents["codex"]["authentication_status"], "not_checked")
+        self.assertFalse(agents["codex"]["connector_handshake_verified"])
+        self.assertTrue(agents["claude"]["installed"])
+        self.assertFalse(agents["claude"]["usable_for_task_delegation"])
+
+    def test_delegate_task_transmits_context_and_returns_the_agent_result(self):
+        task_id = "0123456789ab"
+        handoff = (
+            "[PACOTE DE CONTEXTO DA LUMA]\n"
+            "OBJETIVO: revisar a implementação\n"
+            "CONTEXTO: decisão anterior preserva a TUI\n"
+            "CRITÉRIOS: relatar testes e limitações"
+        )
+        self.tools.task_submitter = Mock(return_value={
+            "task": {"id": task_id, "state": "queued"},
+        })
+        self.tools.task_reader = Mock(return_value={"id": task_id, "state": "queued"})
+        self.tools.task_waiter = Mock(return_value={
+            "id": task_id,
+            "state": "completed",
+            "agent_id": "codex",
+            "branch": "ia-suprema/task-" + task_id,
+            "result": "A implementação foi revisada e os testes passaram.",
+            "diff_check": "passed",
+            "diff": "diff --git a/example.py b/example.py",
+        })
+        self.tools.task_permission_handler = lambda _permission: False
+
+        result = json.loads(self.tools.execute("delegate_code_task", {
+            "prompt": handoff,
+            "agent_id": "codex",
+        }))
+
+        self.tools.task_submitter.assert_called_once_with(handoff, "codex")
+        self.tools.task_waiter.assert_called_once()
+        self.assertEqual(result["state"], "completed")
+        self.assertEqual(result["agent_id"], "codex")
+        self.assertEqual(result["diff_check"], "passed")
+        self.assertIn("testes passaram", result["result"])
+
+    def test_integrate_delegated_task_requires_completed_verified_task(self):
+        task_id = "0123456789ab"
+        self.tools.task_reader = lambda _requested: {
+            "id": task_id, "state": "completed", "diff_check": "passed",
+            "branch": "ia-suprema/task-" + task_id,
+        }
+        self.tools.task_merger = lambda _requested: {"id": task_id, "state": "merged"}
+        self.tools.validate("integrate_delegated_task", {"task_id": task_id})
+        self.tools.task_reader = lambda _requested: {
+            "id": task_id, "state": "completed", "diff_check": "failed",
+            "branch": "ia-suprema/task-" + task_id,
+        }
+        with self.assertRaisesRegex(SafetyError, "verificação independente"):
+            self.tools.validate("integrate_delegated_task", {"task_id": task_id})
 
     def test_path_inside_root(self):
         self.assertEqual(self.tools.resolve_path("note.txt"), self.root / "note.txt")
@@ -84,6 +168,103 @@ class ToolSecurityTests(unittest.TestCase):
             tools = ToolExecutor(Settings(approved_roots=[], desktop_access_enabled=True))
             self.assertEqual(tools.execute("inspect_desktop", {}), "JANELAS ATIVAS")
         inspect.assert_called_once_with()
+
+    def test_luma_cannot_edit_its_own_repository_directly(self):
+        import subprocess
+        repository = self.root / "IA-Suprema"
+        (repository / "ia_suprema").mkdir(parents=True)
+        (repository / "ia_suprema" / "agent.py").write_text("# Luma\\n", encoding="utf-8")
+        (repository / "pyproject.toml").write_text("[project]\\nname='ia-suprema'\\n", encoding="utf-8")
+        subprocess.run(["git", "init", str(repository)], capture_output=True, check=True)
+        with self.assertRaisesRegex(SafetyError, "worktree isolado"):
+            self.tools.validate("create_file", {
+                "path": str(repository / "new_module.py"), "content": "pass\\n",
+            })
+
+    def test_luma_can_edit_its_own_repository_inside_task_worktree(self):
+        import subprocess
+        repository = self.root / "IA-Suprema"
+        (repository / "ia_suprema").mkdir(parents=True)
+        (repository / "ia_suprema" / "agent.py").write_text("# Luma\\n", encoding="utf-8")
+        (repository / "pyproject.toml").write_text("[project]\\nname='ia-suprema'\\n", encoding="utf-8")
+        subprocess.run(["git", "init", str(repository)], capture_output=True, check=True)
+        subprocess.run([
+            "git", "-C", str(repository), "-c", "user.name=Test", "-c",
+            "user.email=test@example.invalid", "add", "-A",
+        ], capture_output=True, check=True)
+        subprocess.run([
+            "git", "-C", str(repository), "-c", "user.name=Test", "-c",
+            "user.email=test@example.invalid", "commit", "-m", "initial",
+        ], capture_output=True, check=True)
+        worktrees = repository / ".suprema-worktrees"
+        worktrees.mkdir()
+        worktree = worktrees / "task-test"
+        subprocess.run([
+            "git", "-C", str(repository), "worktree", "add", "-b",
+            "ia-suprema/task-test", str(worktree), "HEAD",
+        ], capture_output=True, check=True)
+        self.tools.validate("create_file", {
+            "path": str(worktree / "new_module.py"), "content": "pass\\n",
+        })
+
+    def test_github_push_requires_a_completed_verified_task_and_exact_worktree(self):
+        from pathlib import Path
+        task_id = "0123456789ab"
+        worktree = self.root / ".suprema-worktrees" / task_id
+        worktree.mkdir(parents=True)
+        branch = "ia-suprema/task-" + task_id
+        self.tools.task_reader = lambda requested: {
+            "id": requested, "state": "completed", "diff_check": "passed",
+            "branch": branch, "worktree": str(worktree), "workspace": str(self.root),
+        }
+        self.tools.validate("github_push_branch", {
+            "path": str(worktree), "branch": branch,
+            "repo": "Myrroth/IA-Suprema", "task_id": task_id,
+        })
+
+    def test_github_push_rejects_unverified_tasks(self):
+        from pathlib import Path
+        task_id = "0123456789ab"
+        worktree = self.root / ".suprema-worktrees" / task_id
+        worktree.mkdir(parents=True)
+        branch = "ia-suprema/task-" + task_id
+        self.tools.task_reader = lambda requested: {
+            "id": requested, "state": "completed", "diff_check": "failed",
+            "branch": branch, "worktree": str(worktree), "workspace": str(self.root),
+        }
+        with self.assertRaisesRegex(SafetyError, "verificação independente"):
+            self.tools.validate("github_push_branch", {
+                "path": str(worktree), "branch": branch,
+                "repo": "Myrroth/IA-Suprema", "task_id": task_id,
+            })
+
+    def test_github_push_rejects_a_path_that_is_not_the_registered_worktree(self):
+        task_id = "0123456789ab"
+        worktree = self.root / ".suprema-worktrees" / task_id
+        worktree.mkdir(parents=True)
+        other = self.root / "other-worktree"
+        other.mkdir()
+        branch = "ia-suprema/task-" + task_id
+        self.tools.task_reader = lambda requested: {
+            "id": requested, "state": "completed", "diff_check": "passed",
+            "branch": branch, "worktree": str(worktree), "workspace": str(self.root),
+        }
+        with self.assertRaisesRegex(SafetyError, "exatamente o worktree"):
+            self.tools.validate("github_push_branch", {
+                "path": str(other), "branch": branch,
+                "repo": "Myrroth/IA-Suprema", "task_id": task_id,
+            })
+
+    def test_project_context_detects_github_origin_without_exposing_credentials(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        remote = "https://x-access-token:secret-value@github.com/Myrroth/IA-Suprema.git\n"
+        with patch("ia_suprema.tools.subprocess.run", return_value=SimpleNamespace(
+            returncode=0, stdout=remote, stderr="",
+        )):
+            context = self.tools.project_context()
+        self.assertIn("Myrroth/IA-Suprema", context)
+        self.assertNotIn("secret-value", context)
 
     def test_unlisted_tool_blocked(self):
         with self.assertRaises(SafetyError):
@@ -481,6 +662,36 @@ class ToolSecurityTests(unittest.TestCase):
         finally:
             outside.cleanup()
 
+
+    def test_delegate_code_task_waits_and_returns_agent_result_to_luma(self):
+        task = {
+            "id": "0123456789ab", "state": "queued", "agent_id": "goose",
+            "branch": "ia-suprema/task-0123456789ab",
+        }
+        completed = {
+            "id": "0123456789ab", "state": "completed", "agent_id": "goose",
+            "branch": "ia-suprema/task-0123456789ab",
+            "result": "Implementação concluída.", "diff_check": "passed",
+            "diff": "diff --git a/file b/file",
+        }
+        self.tools.task_submitter = lambda prompt, agent_id: {"task": task}
+        seen = {}
+        def wait(task_id, *, permission_handler=None):
+            seen["task_id"] = task_id
+            seen["permission_handler"] = permission_handler
+            return completed
+        handler = lambda permission: True
+        self.tools.task_waiter = wait
+        self.tools.task_permission_handler = handler
+
+        result = self.tools._tool_delegate_code_task("Revise e corrija o projeto", "goose")
+        payload = __import__("json").loads(result)
+
+        self.assertEqual(seen["task_id"], "0123456789ab")
+        self.assertIs(seen["permission_handler"], handler)
+        self.assertEqual(payload["state"], "completed")
+        self.assertEqual(payload["result"], "Implementação concluída.")
+        self.assertEqual(payload["diff_check"], "passed")
 
 if __name__ == "__main__":
     unittest.main()

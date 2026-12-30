@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#080d17">
+<title>Luma · Assistente central</title>
+<style>
+:root{color-scheme:dark;--bg:#080d17;--panel:#101a2a;--panel2:#0b1421;--line:#24364b;--muted:#93a4ba;--text:#e5edf7;--cyan:#67d7e7;--green:#73d8b2;--red:#ff9b9b;--gold:#f1d28c}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 18% 0%,#14283b 0,transparent 38%),var(--bg);color:var(--text);font:14px/1.55 Inter,system-ui,sans-serif;min-height:100vh}
+a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}button{border:1px solid #3e6877;background:#163243;color:#dffbff;border-radius:9px;padding:10px 14px;font:inherit;cursor:pointer}button:hover{background:#1b4657}button:disabled{opacity:.45;cursor:wait}button.danger{border-color:#74434a;background:#3a2029}button.primary{background:#1d5665;border-color:#3c9bac}
+header{height:76px;padding:0 4vw;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:18px;background:#080d17d9;backdrop-filter:blur(14px);position:sticky;top:0;z-index:2}
+.brand{display:flex;align-items:center;gap:12px}.orb{width:38px;height:38px;border-radius:50%;border:1px solid var(--cyan);box-shadow:0 0 24px #67d7e744,inset 0 0 14px #67d7e733;display:grid;place-items:center;color:var(--cyan);font-weight:800;font-size:18px}.brand b{letter-spacing:.18em;color:var(--cyan)}.brand small{display:block;font-size:10px;color:var(--muted);letter-spacing:.12em}
+header nav{display:flex;gap:18px;align-items:center}header nav a{font-size:13px;color:var(--muted)}
+main{width:min(1320px,94vw);margin:28px auto 50px;display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:20px}
+.chat-shell,.side-card{background:linear-gradient(145deg,#121e30,#0e1726);border:1px solid var(--line);border-radius:17px;overflow:hidden;box-shadow:0 14px 38px #0003}
+.chat-head{padding:18px 22px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px}.eyebrow{font-size:10px;letter-spacing:.18em;color:var(--cyan);font-weight:700}.chat-head h1{font-size:22px;margin:2px 0}.sub{color:var(--muted);font-size:12px}
+#modelState{font-size:11px;border:1px solid var(--line);border-radius:30px;padding:5px 10px;color:var(--gold);white-space:nowrap}
+#chatLog{height:min(66vh,760px);min-height:430px;overflow:auto;padding:22px;display:flex;flex-direction:column;gap:16px;background:linear-gradient(180deg,#080f1b99,#0a1320)}
+.message{max-width:min(86%,760px);white-space:pre-wrap;overflow-wrap:anywhere;padding:12px 15px;border-radius:13px;line-height:1.6}.message.user{align-self:flex-end;background:#123447;border:1px solid #23526a}.message.assistant{align-self:flex-start;background:#121f2e;border:1px solid #23374c}.message.system{align-self:center;background:#1c2029;border:1px solid #4a4651;color:var(--gold);font-size:12px;max-width:95%}.message a{color:var(--cyan);text-decoration:underline}
+.composer{display:flex;gap:10px;padding:16px;border-top:1px solid var(--line);background:#0d1725}.composer textarea{flex:1;min-height:48px;max-height:150px;resize:vertical;border:1px solid #31445c;background:#091321;color:var(--text);border-radius:10px;padding:12px;font:inherit}.composer button{min-width:108px}
+#approval{margin:14px 16px;padding:14px;border:1px solid #806537;background:#241e13;border-radius:12px;display:none}#approval strong{color:var(--gold)}#approval pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;color:#d3c6a8;background:#17140f;border-radius:8px;padding:10px;font-size:11px}#approval .actions{display:flex;gap:8px;justify-content:flex-end}
+aside{display:flex;flex-direction:column;gap:14px}.side-card{padding:17px}.side-card h2{font-size:13px;margin:0 0 10px}.side-card p{font-size:12px;color:var(--muted);margin:6px 0}.status-line{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid #23354a;font-size:12px}.status-line span:first-child{color:var(--muted)}.status-line b{font-weight:600;text-align:right;overflow-wrap:anywhere}.links{display:grid;gap:10px}.task{padding:9px 0;border-top:1px solid #23354a;font-size:12px}.task b{display:block;overflow-wrap:anywhere}.task span{color:var(--muted)}#notice{min-height:20px;color:var(--cyan);font-size:12px;padding:0 18px 10px}
+@media(max-width:900px){main{grid-template-columns:1fr}aside{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}#chatLog{height:58vh}}
+@media(max-width:580px){header{padding:0 4vw}header nav{gap:10px}header nav a:nth-child(2){display:none}aside{display:flex}#chatLog{padding:14px;min-height:360px}.message{max-width:95%}.composer{padding:10px}.composer button{min-width:78px;padding:8px}.chat-head{padding:14px}}
+
+/* Controles consistentes em Chromium/KDE, sem moldura nativa quadrada. */
+button, input, textarea, select {
+  -webkit-appearance: none;
+  appearance: none;
+  font: inherit;
+  box-shadow: none;
+}
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-radius: 9px !important;
+  outline: none;
+  background-clip: padding-box;
+  -webkit-tap-highlight-color: transparent;
+}
+button:focus { outline: none; }
+button:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+  border-radius: 11px !important;
+}
+input, textarea, select {
+  color-scheme: dark;
+  border-radius: 10px;
+}
+.chat-shell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+#chatLog {
+  height: min(54vh, 680px);
+  min-height: 280px;
+  max-height: 680px;
+  flex: 0 1 auto;
+}
+#composer {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 78px;
+  visibility: visible !important;
+  opacity: 1 !important;
+  position: relative;
+  z-index: 3;
+}
+#message {
+  display: block !important;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  visibility: visible !important;
+  opacity: 1 !important;
+  outline: none;
+  resize: vertical;
+}
+#message:focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 2px #67d7e733;
+}
+#send {
+  display: inline-flex !important;
+  min-height: 48px;
+  white-space: nowrap;
+  border-radius: 9px !important;
+}
+.message.assistant {
+  position: relative;
+  padding-bottom: 43px;
+}
+.copy-message {
+  position: absolute;
+  right: 9px;
+  bottom: 8px;
+  min-height: 27px;
+  padding: 3px 10px;
+  border: 1px solid #314c62;
+  border-radius: 7px !important;
+  background: #0b1725;
+  color: #a9dfe8;
+  font-size: 11px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.copy-message:hover {
+  border-color: var(--cyan);
+  background: #142b3b;
+  color: #e5fbff;
+}
+.copy-message:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+@media(max-width:900px) {
+  #chatLog { height: 48vh; min-height: 280px; }
+}
+@media(max-width:580px) {
+  #chatLog { height: 43vh; min-height: 250px; padding: 12px; }
+  #composer { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 10px; }
+  #message { font-size: 14px; }
+  #send { min-width: 78px; padding: 8px 10px; }
+}
+
+</style>
+</head>
+<body>
+<header>
+ <div class="brand"><div class="orb">L</div><div><b>L U M A</b><small>INTELIGÊNCIA CENTRAL DA IA-SUPREMA</small></div></div>
+ <nav><a href="/">Central</a><a href="/brain">Memória e tarefas</a><a href="/api/logout" id="logout">Sair</a></nav>
+</header>
+<main>
+<section class="chat-shell">
+ <div class="chat-head"><div><div class="eyebrow">ASSISTENTE PRINCIPAL</div><h1>Converse com a Luma</h1><div class="sub">Uma inteligência central · modelo local · contexto compartilhado</div></div><span id="modelState">MODELO SOB DEMANDA</span></div>
+ <div id="chatLog" aria-live="polite"><div class="message system">Luma é a inteligência principal. Ela pode pesquisar, consultar o GitHub e delegar tarefas de programação quando você autorizar.</div></div>
+ <section id="approval"><strong id="approvalTitle">Autorização necessária</strong><p id="approvalReason"></p><pre id="approvalDetails"></pre><div class="actions"><button class="danger" id="reject">Recusar</button><button class="primary" id="approve">Autorizar uma vez</button></div></section>
+ <form id="composer" class="composer"><textarea id="message" rows="2" maxlength="3000" placeholder="Peça algo à Luma…" required></textarea><button class="primary" id="send" type="submit">Enviar ↗</button></form>
+ <div id="notice" role="status"></div>
+</section>
+<aside>
+ <section class="side-card"><h2>Estado da Luma</h2><div class="status-line"><span>Modelo</span><b id="modelName">Local</b></div><div class="status-line"><span>Motor</span><b id="modelReady">Sob demanda</b></div><div class="status-line"><span>Memória</span><b>Compartilhada</b></div><div class="status-line"><span>Pesquisa</span><b>Web pública</b></div><div class="status-line"><span>GitHub</span><b>GitHub CLI</b></div></section>
+ <section class="side-card"><h2>Ferramentas e tarefas</h2><div class="links"><a href="/brain">Abrir memória e tarefas delegadas ↗</a><a href="/">Gerenciar agentes auxiliares ↗</a></div><p>Codex, Goose, Copilot, Kiro e outros são trabalhadores auxiliares. Luma mantém o planejamento e a resposta.</p></section>
+ <section class="side-card"><h2>Últimas tarefas</h2><div id="tasks"><p>Carregando…</p></div></section>
+ <section class="side-card"><h2>Limites importantes</h2><p>Pesquisa e leitura do GitHub não alteram dados. Delegação, publicação de branches e criação de PRs exigem autorização. Nenhuma integração ou mudança no código é feita silenciosamente.</p></section>
+</aside>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const api=async(url,options={})=>{const r=await fetch(url,{...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.detail||"Falha na solicitação");return data};
+const log=(role,text)=>{const box=document.createElement("div");box.className="message "+role;const source=String(text||"");const pattern=/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;let cursor=0,match;while((match=pattern.exec(source))!==null){box.append(document.createTextNode(source.slice(cursor,match.index)));try{const url=new URL(match[2]);if(url.protocol!=="https:"&&url.protocol!=="http:")throw new Error("scheme");const link=document.createElement("a");link.href=url.href;link.target="_blank";link.rel="noopener noreferrer";link.textContent=match[1];box.append(link);}catch{box.append(document.createTextNode(match[0]));}cursor=pattern.lastIndex;}box.append(document.createTextNode(source.slice(cursor)));if(role==="assistant"){const copy=document.createElement("button");copy.type="button";copy.className="copy-message";copy.textContent="Copiar resposta";copy.title="Copiar esta resposta da Luma";copy.setAttribute("aria-label","Copiar resposta da Luma");copy.addEventListener("click",async()=>{const clipboardText=source.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,"$1 ($2)");try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(clipboardText);}else{const helper=document.createElement("textarea");helper.value=clipboardText;helper.setAttribute("readonly","");helper.style.position="fixed";helper.style.opacity="0";helper.style.pointerEvents="none";document.body.append(helper);helper.select();const copied=document.execCommand("copy");helper.remove();if(!copied)throw new Error("copy-failed");}copy.textContent="Copiado ✓";setTimeout(()=>{copy.textContent="Copiar resposta";},1800);}catch{copy.textContent="Falha ao copiar";setTimeout(()=>{copy.textContent="Copiar resposta";},2200);}});box.append(copy);}$("chatLog").append(box);$("chatLog").scrollTop=$("chatLog").scrollHeight};
+const say=t=>$("notice").textContent=t;
+let busy=false;
+function showResult(result){$("approval").style.display="none";if(result.kind==="action"){showAction(result);return}log("assistant",result.text||"Concluído.");}
+function showAction(action){$("approval").style.display="block";$("approvalTitle").textContent="A Luma solicita autorização: "+action.tool;$("approvalReason").textContent=action.reason||"Executar a próxima etapa planejada.";$("approvalDetails").textContent=JSON.stringify(action.arguments||{},null,2);$("approval").scrollIntoView({behavior:"smooth",block:"nearest"});}
+async function sendMessage(text){if(busy)return;busy=true;$("send").disabled=true;$("message").disabled=true;$("modelState").textContent="LUMA PROCESSANDO";say("A Luma está pensando e pode iniciar o modelo local…");try{const result=await api("/api/luma/chat",{method:"POST",body:JSON.stringify({message:text})});showResult(result);await loadTasks();}catch(e){log("system","Não consegui concluir a solicitação: "+e.message);}finally{busy=false;$("send").disabled=false;$("message").disabled=false;$("modelState").textContent="LUMA DISPONÍVEL";$("message").focus();say("");}}
+$("composer").addEventListener("submit",async e=>{e.preventDefault();const text=$("message").value.trim();if(!text)return;$("message").value="";log("user",text);await sendMessage(text);});
+$("message").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$("composer").requestSubmit();}});
+async function decide(approved){if(busy)return;busy=true;$("approve").disabled=true;$("reject").disabled=true;try{const result=await api("/api/luma/action",{method:"POST",body:JSON.stringify({approved})});showResult(result);await loadTasks();}catch(e){say(e.message);}finally{busy=false;$("approve").disabled=false;$("reject").disabled=false;}}
+$("approve").addEventListener("click",()=>decide(true));$("reject").addEventListener("click",()=>decide(false));
+async function loadHistory(){const data=await api("/api/luma/history");$("chatLog").replaceChildren();for(const m of data.messages||[])log(m.role==="user"?"user":"assistant",m.content);}
+async function loadStatus(){try{const d=await api("/api/luma/status");$("modelName").textContent=d.model;$("modelReady").textContent=d.model_loaded?"Carregado":"Sob demanda";$("modelState").textContent=d.model_loaded?"MODELO LOCAL ATIVO":"MODELO SOB DEMANDA";}catch(e){say(e.message);}}
+async function loadTasks(){try{const d=await api("/api/brain/tasks");const box=$("tasks");box.replaceChildren();const items=(d.tasks||[]).slice(0,5);if(!items.length){const p=document.createElement("p");p.textContent="Nenhuma tarefa delegada ainda.";box.append(p);return;}for(const t of items){const row=document.createElement("div");row.className="task";const b=document.createElement("b");b.textContent=t.agent_id+" · "+t.id;const span=document.createElement("span");span.textContent=t.state+" · "+(t.branch||"");row.append(b,span);box.append(row);}}catch(e){$("tasks").textContent=e.message;}}
+$("logout").addEventListener("click",async e=>{e.preventDefault();try{await api("/api/logout",{method:"POST"});}finally{location.href="/";}});
+(async()=>{try{await loadHistory();await loadStatus();await loadTasks();}catch(e){say(e.message);}})();
+</script>
+</body>
+</html>

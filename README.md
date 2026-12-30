@@ -6,42 +6,53 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 
 > Estado honesto: esta é a fundação de software. O repositório pode ser testado por CI, mas ainda não há medições reais no Acer. Não prometemos velocidade, estabilidade ou consumo medido antes de executar no hardware-alvo.
 
-## Fundação incluída
+## Primeira fase: Luma no terminal
 
-- HUD flutuante Python/Tkinter, sem moldura de janela, com núcleo holográfico ciano, conversa integrada e campo de comando no próprio painel.
-- Seleção persistente do microfone, detecção parcial da palavra de ativação durante a escuta normal e encerramento de fala tolerante a pausas.
-- Inferência local por llama.cpp, somente em 127.0.0.1.
-- Modelo inicial Qwen3.5 2B Q4_K_M (arquivo de 1,31 GB), validado por SHA-256.
-- Contexto de 16.384 tokens por padrão (ajustável até 32.768), seis threads, uma requisição paralela, lote 256 e micro-lote 64.
-- Limite cgroup: MemoryMax=4G e MemorySwapMax=0; o painel completo mostra RAM atual e pico acumulado quando aberto.
-- Memória SQLite em dois níveis: histórico de conversa e fatos duradouros salvos quando você pedir explicitamente.
-- Tela **Memórias** para consultar e esquecer fatos salvos; **Limpar conversa** não apaga essas memórias.
-- Acesso persistente à pasta pessoal (~/), com controle visível para revogar esse acesso e pastas extras autorizadas separadamente.
-- Diagnóstico somente leitura da RAM física, cache, swap e processos que mais consomem memória; análise do armazenamento; ferramentas controladas para buscar/ler arquivos por trecho, editar código por substituição exata com SHA-256 e backup, criar pastas/arquivos, mover, enviar à lixeira, abrir aplicativos, Konsole e projetos Godot.
-- Comandos de diagnóstico em allowlist fixa; nenhum shell genérico.
-- Autonomia contínua: encadeia até oito ferramentas locais permitidas sem confirmação repetida; a lixeira e outras ações fora da allowlist autônoma continuam protegidas.
-- Voz offline: Vosk detecta somente **Luma** como palavra de ativação; Whisper base multilíngue transcreve comandos em português, recebe contexto de nomes do ambiente e expressões de horário, com correções contextuais para erros conhecidos; tiny-voca pt-BR gera fala neural. eSpeak NG permanece como alternativa.
-- Inspeção visual inicial: leitura AT-SPI opcional, ativada pelo usuário, para obter nomes e estados de janelas/controles sem ler campos de texto e sem clicar ou digitar.
-- Visão local opcional: anexos PNG/JPG/WEBP são analisados pelo Qwen3.5-2B com projetor multimodal local. Ative uma vez com `python scripts/download_vision_model.py` (aprox. 668 MB); as imagens não são guardadas no histórico.
-- Calibração de voz reproduzível: grava 19 comandos no microfone selecionado, compara os perfis Whisper por WER/CER e avalia falsos alarmes da palavra de ativação.
-- Testes unitários e GitHub Actions.
-- HUD holográfico flutuante, sem janela principal, com núcleo circular animado, conversa e entrada de texto no próprio painel. A Luma fica residente em segundo plano sem mostrar interface; o detector Vosk local aguarda somente a palavra “Luma”. O HUD aparece quando chamada, pode ser arrastado e pode ser ocultado sem desligar a escuta. O modelo principal é carregado sob demanda e descarregado após dois minutos sem atividade.
+A interface oficial da Luma é um agente interativo de terminal (TUI), com visual escuro e painel de conversa inspirado em agentes de programação.
 
-## Instalação futura no CachyOS
+- Inicie com `luma` depois de instalar o projeto.
+- A Luma usa o modelo local llama.cpp, a memória SQLite e o mesmo catálogo de ferramentas do agente principal.
+- Digite pedidos em português; use Shift+Enter para criar novas linhas, Enter para enviar e Esc ou Ctrl+C para sair. Pressione Esc ou Ctrl+C para sair.
+- Cole texto com Ctrl+Shift+V no Konsole: a colagem mantém as quebras de linha. Use PgUp/PgDn para navegar no histórico e Ctrl+C para sair.
+- Para anexar uma imagem copiada, pressione Ctrl+V dentro da Luma e depois Enter. O suporte usa wl-paste no Wayland ou xclip no X11; imagens PNG, JPEG e WebP de até 8 MiB são aceitas.
+- Ações que exigem aprovação aparecem na própria interface: Y permite a etapa e N recusa.
+- Pedidos de permissão de agentes auxiliares também retornam à interface da Luma.
+- O acesso ao diretório pessoal segue a configuração persistente `full_home_access`; isso não equivale a executar qualquer comando como root. Não há shell irrestrito nem elevação silenciosa.
+- O backend local de tarefas é infraestrutura privada, não uma segunda interface de chat.
 
-1. Clone este repositório e entre na pasta.
-2. Execute `bash scripts/install_arch.sh`. Além das dependências e dos três modelos de voz offline, ele instala o serviço `luma.service` do usuário e atualiza o atalho do KDE. O serviço não é iniciado automaticamente no login.
-3. Baixe o modelo de linguagem com `python scripts/download_model.py`.
-4. Se algum download de voz falhar, execute novamente `bash scripts/setup_voice.sh` depois de corrigir a conexão ou dependência indicada.
-5. Execute `python scripts/diagnose.py` para um diagnóstico offline.
-6. Abra Luma pelo menu de aplicativos. Ela inicia silenciosa em segundo plano; diga “Luma” para chamar o HUD e depois faça seu pedido. Você também pode digitar no campo inferior. Abrir Luma pelo menu novamente enquanto o serviço estiver ativo mostra o mesmo HUD. Use o botão × para ocultá-lo sem desligar a escuta. Para encerrar, diga “Luma, desligar” ou use o menu ⋯. A escuta local permanece ativa enquanto o serviço estiver ligado; o modelo de conversa é carregado apenas após a chamada e descarregado depois de dois minutos ocioso.
-7. Para habilitar análise de imagens, execute opcionalmente `python scripts/download_vision_model.py` e reinicie a IA.
-8. Para calibrar reconhecimento e fala com o seu microfone, execute `python scripts/voice_benchmark.py all`.
+A instalação não cria atalho gráfico nem inicia Tkinter. Esta fase entrega o ponto de entrada e a interface TUI; voz, HUD antigo e outras interfaces não são iniciados por `luma`.
 
-O lançador exige cgroup v2 e systemd do usuário. Se não conseguir impor 4 GiB, recusa-se a iniciar sem proteção. O detector de palavra de ativação continua usando microfone e memória em segundo plano; não é consumo zero. Jogos, Godot e outros aplicativos abertos pela IA usam scopes separados e não entram no limite de memória da IA. Consulte docs/SECURITY.md, docs/ARCHITECTURE.md e docs/VOICE.md.
+## Instalação no CachyOS / Arch
+
+```bash
+git clone https://github.com/Myrroth/IA-Suprema.git
+cd IA-Suprema
+bash scripts/install_arch.sh
+python scripts/download_model.py
+luma
+```
+
+O instalador inclui wl-clipboard e xclip para permitir anexar imagens da área de transferência no Wayland e no X11. O modelo é executado localmente em CPU, com o limite de memória definido pelo runtime do projeto. O primeiro carregamento pode demorar.
 
 ## Os 1.500 ciclos
 
 A meta é melhoria supervisionada e mensurável, não repetir o benchmark cegamente. O avaliador atual executa a matriz de casos e mede comportamento; ele não treina os pesos. O protocolo, os comandos e a distinção entre avaliação e fine-tuning estão em [docs/TRAINING.md](docs/TRAINING.md). A inferência final continuará limitada a 4 GiB.
 
 O arquivo do modelo é distribuído separadamente e tem seus próprios termos de licença. Consulte a página do fornecedor antes de redistribuir os pesos.
+
+
+## Backend local do Cérebro
+
+O servidor HTTPS local é infraestrutura privada para o Cérebro: recebe tarefas da TUI, coordena CLIs com ACP/Codex, acompanha permissões e devolve diffs e verificações. Ele não é uma segunda interface de conversa. As páginas de chat e painel no navegador foram retiradas do fluxo de uso; a interface principal é somente o terminal com `luma`.
+
+A TUI verifica o endpoint autenticado de loopback em `https://127.0.0.1:8443` antes de anunciar delegação. Se o serviço não estiver ativo, a conversa com o modelo local continua disponível e a Luma informa que a delegação está offline. Para ativar o backend no CachyOS/Arch, instale as dependências `uv`, `mkcert` e `nss`, configure os certificados com `bash scripts/setup_web_tls.sh` e instale/inicie `bash scripts/install_web_service.sh`.
+
+O Cérebro cria worktrees e branches `ia-suprema/*`, executa as verificações independentes e só integra uma tarefa no workspace quando a Luma recebe autorização explícita na TUI. Publicação de branch e criação de PR são operações separadas, também sujeitas à aprovação. Worktree não é sandbox do sistema operacional; CLIs mantêm suas próprias permissões. Nada disso treina os pesos do modelo.
+
+### Delegação e troca de contexto
+
+A Luma pode encaminhar tarefas aos conectores detectados: Codex App Server, Goose ACP, GitHub Copilot ACP, Kiro ACP e Antigravity ACP. Claude Code, Devin e Aider podem aparecer como CLIs instaladas, mas não possuem adaptador de delegação neste fluxo. Uma CLI instalada não significa que esteja autenticada; o login e o handshake só são confirmados quando a tarefa começa.
+
+Peça, por exemplo, `Consulte o Codex para revisar esta implementação` ou `Peça ao Goose para investigar este erro`. A Luma inclui no pedido o objetivo, até oito mensagens recentes da sessão atual e a identidade Git do projeto (repositório, branch e commit). Padrões comuns de credenciais são mascarados. O pacote completo aparece na prévia; pressione `Y` para enviar ou `N` para cancelar, mesmo quando o modo autônomo está ativo.
+
+O resultado, a branch, a verificação e um trecho do diff retornam à memória da conversa. A Luma pode então pedir uma segunda opinião a outro agente, transmitindo o resultado anterior como contexto. Para alterações, a integração no workspace continua separada e exige nova autorização. O contexto transferido é limitado e não inclui automaticamente todo o histórico ou memórias persistentes.

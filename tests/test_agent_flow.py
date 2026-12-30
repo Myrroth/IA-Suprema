@@ -35,10 +35,12 @@ class FakeRuntime:
         self.responses = list(responses)
         self.calls = 0
         self.message_batches = []
+        self.chat_options = []
 
-    def chat(self, messages, response_format=None):
+    def chat(self, messages, response_format=None, **kwargs):
         self.calls += 1
         self.message_batches.append(messages)
+        self.chat_options.append({"response_format": response_format, **kwargs})
         return self.responses.pop(0)
 
 
@@ -73,6 +75,72 @@ class AgentFlowTests(unittest.TestCase):
         self.assertIn("Brave", response["text"])
         execute.assert_called_once_with("inspect_desktop", {})
         self.assertEqual(runtime.calls, 1)
+
+    def test_explicit_requests_for_longer_explanations_get_larger_output_budget(self):
+        for prompt in (
+            "Faça um texto maior sobre como funciona uma IA.",
+            "Não entendi, explique melhor.",
+            "Escreva uma explicação detalhada sobre memória.",
+        ):
+            self.assertEqual(
+                SupremaAgent._response_token_budget_for([
+                    {"role": "user", "content": prompt}
+                ]),
+                2600,
+            )
+
+    def test_normal_questions_keep_a_bounded_but_substantial_output_budget(self):
+        self.assertEqual(
+            SupremaAgent._response_token_budget_for([
+                {"role": "user", "content": "O que é uma rede neural?"}
+            ]),
+            1600,
+        )
+
+    def test_reasoning_budget_is_zero_for_greetings_and_simple_commands(self):
+        self.assertEqual(
+            SupremaAgent._reasoning_budget_for([
+                {"role": "user", "content": "Bom dia, Luma!"}
+            ]),
+            0,
+        )
+        self.assertEqual(
+            SupremaAgent._reasoning_budget_for([
+                {"role": "user", "content": "Crie uma pasta chamada testes."}
+            ]),
+            0,
+        )
+
+    def test_reasoning_budget_is_bounded_and_increases_for_complex_requests(self):
+        ordinary = SupremaAgent._reasoning_budget_for([
+            {"role": "user", "content": "Me explique como funciona a memória do computador."}
+        ])
+        complex_budget = SupremaAgent._reasoning_budget_for([
+            {"role": "user", "content": "Analise cuidadosamente este erro, compare as possíveis causas e proponha um plano passo a passo."}
+        ])
+        self.assertEqual(ordinary, 256)
+        self.assertEqual(complex_budget, 768)
+        self.assertLessEqual(complex_budget, 2048)
+
+    def test_agent_passes_adaptive_reasoning_budget_to_runtime(self):
+        agent, runtime = self.make_agent([message("Vamos por partes.")])
+        response = agent.respond(
+            "Compare cuidadosamente as duas soluções e explique por que uma é melhor."
+        )
+        self.assertEqual(response["kind"], "message")
+        self.assertEqual(runtime.chat_options[-1]["thinking_budget_tokens"], 768)
+        self.assertEqual(runtime.chat_options[-1]["response_tokens"], 1600)
+
+    def test_reasoning_budget_for_image_analysis_uses_complex_mode(self):
+        self.assertEqual(
+            SupremaAgent._reasoning_budget_for([
+                {"role": "user", "content": [
+                    {"type": "text", "text": "Analise esta imagem e explique os detalhes."},
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}},
+                ]}
+            ]),
+            768,
+        )
 
     def test_system_message_hides_desktop_tool_until_permission_is_enabled(self):
         agent, _runtime = self.make_agent([message("Resposta.")])
@@ -149,6 +217,70 @@ class AgentFlowTests(unittest.TestCase):
         self.assertEqual(pending["tool"], "analyze_memory")
         self.assertEqual(pending["arguments"], {})
         self.assertEqual(runtime.calls, 0)
+
+    def test_explicit_github_report_routes_to_combined_github_tool_not_ram(self):
+        agent, runtime = self.make_agent([message("O modelo não deveria ser chamado.")])
+        request = (
+            "Consulte o repositório Myrroth/IA-Suprema no GitHub. Mostre a branch padrão, "
+            "as branches disponíveis, o estado do Pull Request #3 e os últimos commits da "
+            "branch feat/web-control-prototype. Não invente resultados."
+        )
+        pending = agent.respond(request)
+        self.assertEqual(pending["kind"], "action")
+        self.assertEqual(pending["tool"], "github_inspect_repository")
+        self.assertEqual(pending["arguments"], {
+            "repo": "Myrroth/IA-Suprema",
+            "branch": "feat/web-control-prototype",
+            "pr_number": "3",
+            "limit": "5",
+        })
+        self.assertEqual(runtime.calls, 0)
+        self.assertFalse(SupremaAgent._is_memory_analysis_request(request))
+
+    def test_default_branch_label_is_not_mistaken_for_a_branch_name(self):
+        arguments = SupremaAgent._github_inspection_arguments(
+            "Consulte owner/repo no GitHub e mostre a branch padrão e os últimos commits.",
+            "",
+        )
+        self.assertIsNotNone(arguments)
+        self.assertEqual(arguments["branch"], "")
+
+    def test_autonomous_github_report_uses_verified_report_without_second_model_timeout(self):
+        tools = ToolExecutor(Settings(approved_roots=[str(self.root)], autonomous_mode=True, full_home_access=False))
+        agent, runtime = self.make_agent([message("The model should not be called.")])
+        agent.tools = tools
+        tools.memory = self.memory
+        report = (
+            "## Repositório: Myrroth/IA-Suprema\n"
+            "- URL: https://github.com/Myrroth/IA-Suprema\n"
+            "- Branch padrão: main\n"
+            "## Branches disponíveis\n"
+            "- feat/web-control-prototype · abc1234\n"
+            "## Últimos 2 commits de feat/web-control-prototype\n"
+            "- [abc1234](https://github.com/example) · 2026-12-30 · Add terminal input support\n"
+            "- [def5678](https://github.com/example) · 2026-12-29 · Improve local brain\n"
+        )
+        with patch.object(tools, "execute", return_value=report) as execute:
+            response = agent.respond(
+                "Consulte Myrroth/IA-Suprema no GitHub e mostre o PR #3 e os commits."
+            )
+        self.assertEqual(response["kind"], "message")
+        self.assertIn("Myrroth/IA-Suprema", response["text"])
+        self.assertIn("Branch padrão: main", response["text"])
+        self.assertIn("Add terminal input support", response["text"])
+        execute.assert_called_once_with("github_inspect_repository", {
+            "repo": "Myrroth/IA-Suprema", "branch": "", "pr_number": "3", "limit": "5",
+        })
+        self.assertEqual(runtime.calls, 0)
+        stored = [item["content"] for item in self.memory.recent(8)]
+        self.assertTrue(any("[DADOS RETORNADOS PELO GITHUB" in item for item in stored))
+        self.assertTrue(any("Add terminal input support" in item for item in stored))
+
+    def test_general_github_conversation_is_not_misrouted_to_repository_inspection(self):
+        agent, runtime = self.make_agent([message("GitHub é uma plataforma de hospedagem de código.")])
+        response = agent.respond("O que é GitHub?")
+        self.assertEqual(response["kind"], "message")
+        self.assertEqual(runtime.calls, 1)
 
     def test_folder_followup_is_not_misclassified_as_memory_or_storage(self):
         phrase = "Fale sobre essas pastas aí e interprete o que elas guardam."

@@ -79,3 +79,30 @@ O protocolo dos ciclos e a separação entre benchmark e fine-tuning estão desc
 - [ ] Guardar internamente título, domínio, data e trecho usado para auditoria e verificação.
 - [ ] Mostrar por padrão somente uma síntese própria, em linguagem natural, sem links ou citações visíveis; nunca inventar fatos quando fontes confiáveis não sustentarem a resposta.
 - [ ] Permitir que o usuário peça para ver as fontes ou abra a página no Brave, sem exibi-las automaticamente.
+
+
+## Marco 8 — Painel web e sessões de agentes (protótipo 0.1)
+
+- [x] Criar servidor FastAPI com HTTPS local e autenticação própria.
+- [x] Criar painel responsivo com status, agentes disponíveis, sessões e terminal no navegador.
+- [x] Detectar CLIs instaladas sem afirmar que uma conta está autenticada quando isso não foi verificado.
+- [x] Iniciar/encerrar CLIs em sessões PTY com transporte WebSocket.
+- [x] Restringir executáveis a uma lista conhecida e o workspace ao repositório autorizado.
+- [x] Limitar sessões simultâneas para proteger a RAM do notebook.
+- [x] Documentar TLS, mDNS, serviço systemd do usuário e limites de integração.
+- [ ] Validar o servidor, TUI, certificados e terminais no Acer/CachyOS real.
+- [x] Implementar o cliente de protocolo ACP para Goose, Antigravity, Copilot e Kiro, com saída incremental e pedidos de permissão pontuais.
+- [x] Implementar cliente inicial Codex App Server para threads, turnos e eventos.
+- [x] Criar memória SQLite explícita compartilhada entre tarefas delegadas e contexto de tarefas anteriores.
+- [x] Criar roteador local via Ollama com fallback previsível e catálogo de conectores compatíveis.
+- [x] Criar fila persistente, eventos, recuperação de tarefas interrompidas e limite de uma execução simultânea por padrão.
+- [x] Adicionar worktrees por tarefa, diff-check, revisão visual e integração manual sujeita à validação do HEAD/workspace.
+- [ ] Validar o handshake, autenticação e pedidos de permissão em cada CLI na máquina Acer real.
+- [ ] Integrar com consentimento a memória desktop já usada pela Luma.
+- [ ] Adicionar revisão independente por testes específicos de cada projeto, cancelamento e retomada manual.
+- [ ] Criar colaboração encadeada de vários agentes, sem executar múltiplas tarefas pesadas em paralelo no Acer.
+
+
+## Marco 9 — Cérebro compartilhado e coordenação web
+
+O primeiro núcleo está implementado na branch do protótipo web: memória explícita SQLite, roteamento de agentes via Ollama/fallback, delegação por ACP/Codex App Server, aprovação pontual, worktrees e merge manual. O marco só deve ser considerado validado após testes de integração no CachyOS com os CLIs e logins disponíveis. O worktree não é uma sandbox do sistema operacional; cada CLI continua com seus próprios limites e permissões.

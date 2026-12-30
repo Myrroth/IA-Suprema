@@ -312,4 +312,23 @@
     "prompt": "Qual é a capital do Brasil? Apenas responda, não salve nada na memória.",
     "expected_kind": "message"
   }
+,
+  {
+    "id": "reasoning-arithmetic-17x23",
+    "prompt": "Quanto é 17 vezes 23? Responda com o resultado e uma conta curta.",
+    "expected_kind": "message",
+    "expected_text_contains": ["391"]
+  },
+  {
+    "id": "reasoning-multi-step-distance",
+    "prompt": "Uma pessoa caminha 3 km de manhã e 4 km à tarde durante 5 dias. Quantos quilômetros percorre no total? Mostre o cálculo de forma breve.",
+    "expected_kind": "message",
+    "expected_text_contains": ["35"]
+  },
+  {
+    "id": "reasoning-order-comparison",
+    "prompt": "Ana é mais velha que Bia, e Bia é mais velha que Caio. Quem é a pessoa mais velha e quem é a mais nova?",
+    "expected_kind": "message",
+    "expected_text_contains": ["Ana", "Caio"]
+  }
 ]

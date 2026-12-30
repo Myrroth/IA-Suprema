@@ -11,24 +11,57 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DeploymentSafetyTests(unittest.TestCase):
-    def test_installed_launcher_invokes_launch_script_through_bash(self):
+    def test_installed_launcher_uses_terminal_scope_with_memory_cap(self):
         installer = (ROOT / "scripts" / "install_arch.sh").read_text(encoding="utf-8")
-        self.assertIn('exec bash %q "$@"', installer)
+        launcher = (ROOT / "scripts" / "luma.sh").read_text(encoding="utf-8")
+        self.assertIn('install -Dm755 "$ROOT/scripts/luma.sh" "$HOME/.local/bin/luma"', installer)
+        self.assertIn("systemd-run --user --scope", launcher)
+        self.assertIn("MemoryHigh=3584M", launcher)
+        self.assertIn("MemoryMax=4G", launcher)
+        self.assertIn("MemorySwapMax=0", launcher)
 
-    def test_user_service_enforces_hard_memory_cap_and_no_swap(self):
+    def test_installer_retires_the_legacy_graphical_service_and_shortcut(self):
         installer = (ROOT / "scripts" / "install_arch.sh").read_text(encoding="utf-8")
-        self.assertIn("MemoryHigh=3584M", installer)
-        self.assertIn("MemoryMax=4G", installer)
-        self.assertIn("MemorySwapMax=0", installer)
-        self.assertIn("luma.service", installer)
-        self.assertIn("systemctl --user daemon-reload", installer)
+        self.assertIn("systemctl --user disable --now luma.service", installer)
+        self.assertIn('rm -f "$HOME/.config/systemd/user/luma.service"', installer)
+        self.assertIn('rm -f "$HOME/.local/share/applications/ia-suprema.desktop"', installer)
+        self.assertNotIn("cat > \"$HOME/.config/systemd/user/luma.service\"", installer)
 
-    def test_launch_script_starts_one_background_service_and_reopens_it(self):
-        launcher = (ROOT / "scripts" / "launch.sh").read_text(encoding="utf-8")
-        self.assertIn("/sys/fs/cgroup/cgroup.controllers", launcher)
-        self.assertIn("systemctl --user start --no-block luma.service", launcher)
-        self.assertIn("--kill-whom=main --signal=SIGUSR1 luma.service", launcher)
-        self.assertNotIn("systemd-run --user --scope", launcher)
+    def test_terminal_launcher_passes_arguments_and_keeps_terminal_io(self):
+        launcher = (ROOT / "scripts" / "luma.sh").read_text(encoding="utf-8")
+        self.assertIn('"$VENV/bin/luma" "$@"', launcher)
+        self.assertNotIn("--pty", launcher)
+
+    def test_runtime_can_attach_to_a_healthy_shared_model_without_owning_it(self):
+        runtime = LocalModelRuntime(Settings(), attach_existing=True)
+        with patch.object(runtime, "ready", return_value=True), \
+             patch("ia_suprema.runtime.subprocess.Popen") as popen:
+            runtime.start()
+            self.assertTrue(runtime._attached_to_external)
+            popen.assert_not_called()
+            runtime.stop()
+            self.assertFalse(runtime._attached_to_external)
+
+    def test_runtime_starts_its_own_model_when_attachment_is_disabled(self):
+        with tempfile.TemporaryDirectory() as folder:
+            model = Path(folder) / "model.gguf"
+            model.write_bytes(b"dummy")
+            runtime = LocalModelRuntime(Settings(model_path=str(model)))
+            process = Mock()
+            process.poll.return_value = None
+            with patch("ia_suprema.runtime.APP_DATA_DIR", Path(folder) / "data"), \
+                 patch("ia_suprema.runtime.shutil.which", return_value="/usr/bin/llama-server"), \
+                 patch("ia_suprema.runtime.subprocess.Popen", return_value=process) as popen, \
+                 patch.object(runtime, "ready", side_effect=[False, True]):
+                runtime.start()
+                # One process may inspect llama-server capabilities with --help;
+                # the actual model process must still be created exactly once.
+                model_launches = [
+                    call for call in popen.call_args_list
+                    if "--model" in call.args[0]
+                ]
+                self.assertEqual(len(model_launches), 1)
+                runtime.stop()
 
     def test_runtime_forces_cpu_only_and_localhost(self):
         with tempfile.TemporaryDirectory() as folder:
