@@ -13,13 +13,14 @@ class TerminalInterfaceTests(unittest.TestCase):
              patch("ia_suprema.tui.ToolExecutor") as tools_type, \
              patch("ia_suprema.tui.SupremaAgent") as agent_type:
             settings_load.return_value = object()
-            client_type.return_value = Mock(available=True)
+            client_type.return_value = Mock(available=True, server_ready=lambda: True)
             tools = tools_type.return_value
             TerminalLuma()
             assert callable(tools.task_submitter)
             assert callable(tools.task_reader)
             assert callable(tools.task_waiter)
             assert callable(tools.task_permission_handler)
+            assert callable(tools.task_merger)
             agent_type.assert_called_once()
 
     def test_action_preview_waits_for_explicit_approval(self):
