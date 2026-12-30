@@ -345,7 +345,7 @@ class DesktopPortal:
                 pass
 
     async def _capture(self) -> tuple[str, dict[str, int]]:
-        await self._open_session(with_input=False)
+        await self._open_session(with_input=self._session_kind == "remote")
         gst = shutil.which("gst-launch-1.0")
         if not gst:
             raise RuntimeError(
@@ -357,15 +357,10 @@ class DesktopPortal:
         width, height = self._image_size
         with tempfile.TemporaryDirectory(prefix="luma-frame-") as temporary:
             output = Path(temporary) / "screen.jpg"
-            source = (
-                f"pipewiresrc fd={self._pipewire_fd} num-buffers=1 "
-                + (
-                    f"target-object={self._stream_target} "
-                    if self._stream_target else f"path={self._stream_id} "
-                )
-            )
             command = [
-                gst, "-q", source.strip(), "!", "queue", "max-size-buffers=1",
+                gst, "-q", "pipewiresrc", f"fd={self._pipewire_fd}",
+                *([f"target-object={self._stream_target}"] if self._stream_target else [f"path={self._stream_id}"]),
+                "num-buffers=1", "!", "queue", "max-size-buffers=1",
                 "!", "videoconvert", "!", "videoscale", "!",
                 f"video/x-raw,width={width},height={height}",
                 "!", "jpegenc", "quality=72", "!", "filesink",
@@ -466,10 +461,7 @@ class DesktopPortal:
         if action == "scroll":
             if isinstance(scroll_y, bool) or not -600 <= scroll_y <= 600 or scroll_y == 0:
                 raise ValueError("scroll_y deve ficar entre -600 e 600 e não pode ser zero.")
-            await self._notify("NotifyPointerAxis", "dd", [0.0, float(scroll_y)])
-            await self._notify(
-                "NotifyPointerAxis", "dd", [0.0, 0.0],
-            )
+            await self._notify("NotifyPointerAxisDiscrete", "ui", [0, int(scroll_y)])
             return f"Rolagem vertical executada em ({x}, {y})."
         if action == "press_key":
             modifiers, keysym = normalize_key(key)
@@ -482,6 +474,15 @@ class DesktopPortal:
                 await self._notify("NotifyKeyboardKeysym", "iu", [modifier, 0])
             return f"Atalho permitido enviado: {key.strip().upper()}."
         raise ValueError("Ação visual não permitida.")
+
+    async def _disable_input(self) -> None:
+        if self._session_kind == "remote":
+            await self._close_session()
+
+    def disable_input(self) -> None:
+        with self._lock:
+            if self._loop is not None:
+                self._submit(self._disable_input(), timeout=10)
 
     def control(
         self, action: str, *, x: int = 0, y: int = 0,
