@@ -24,6 +24,7 @@ from typing import Any
 from .config import APP_DATA_DIR, Settings
 from .memory_diagnostics import analyze_memory_usage
 from .desktop_accessibility import control_accessible_desktop, control_accessible_window, inspect_accessible_desktop, inspect_accessible_window
+from .desktop_portal import DesktopPortal, normalize_key
 from .mobile_companion import MobileCompanionStore
 
 
@@ -60,7 +61,7 @@ TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "inspect_window", "description": "Inspeciona uma única janela identificada pelo nome exato e retorna controles acessíveis, funções, estados e apenas ações seguras disponíveis no AT-SPI. Limita tamanho/profundidade; omite valores digitados, conteúdo de páginas, texto estático e senhas. Use antes de controlar uma aplicação específica.", "arguments": {"window_name": "nome exato da janela/aplicativo"}},
     {"name": "manage_window", "description": "Minimiza, maximiza, restaura ou fecha uma janela pelo nome exato e ação AT-SPI exposta pelo aplicativo. Sempre exige aprovação. Fechar afeta somente a janela; não mata processos nem força encerramento de dados não salvos.", "arguments": {"window_name": "nome exato da janela", "action": "minimize, maximize, restore ou close"}},
     {"name": "control_desktop", "description": "Controla um controle AT-SPI pelo nome exato: ativa um botão/menu/link/opção ou preenche um campo de texto não sensível. Ativar controles exige aprovação; preencher texto só é autônomo com consentimento persistente explícito. Não usa coordenadas, não lê o conteúdo preenchido e nunca manipula senhas.", "arguments": {"window_name": "nome exato da janela", "control_name": "nome exato do controle", "action": "activate ou set_text", "text": "texto obrigatório somente para set_text"}},
-    {"name": "inspect_self", "description": "Inspeciona o estado real da própria Luma: versão, branch e commit locais, módulos presentes, interface ativa, modelo, servidor de inferência, memória, ferramentas habilitadas, limites configurados e conexão com o Cérebro. Somente leitura; não adivinha nem revela credenciais.", "arguments": {}},
+    {"name": "control_desktop_visual", "description": "Controle visual pontual pelas coordenadas do último quadro: click, double_click, right_click, scroll ou press_key. Usa somente teclas/atalhos permitidos e exige confirmação Y em cada ação.", "arguments": {"action": "click, double_click, right_click, scroll ou press_key", "x": "coordenada horizontal no último quadro até 960x540", "y": "coordenada vertical no último quadro até 960x540", "key": "atalho permitido ou texto vazio", "scroll_y": "rolagem inteira entre -600 e 600; zero quando não usada"}},\n    {"name": "inspect_self", "description": "Inspeciona o estado real da própria Luma: versão, branch e commit locais, módulos presentes, interface ativa, modelo, servidor de inferência, memória, ferramentas habilitadas, limites configurados e conexão com o Cérebro. Somente leitura; não adivinha nem revela credenciais.", "arguments": {}},
     {"name": "list_available_agents", "description": "Detecta CLIs instaladas, conectores de delegação ACP/Codex e estado da ponte com o Cérebro. Distingue agentes delegáveis de CLIs manuais; não presume autenticação: login e handshake só são verificados ao iniciar uma tarefa. Mostra modelos Ollama locais. Somente leitura.", "arguments": {}},
     {"name": "read_file", "description": "Lê texto aprovado até 256 KiB e retorna SHA-256; pode ler intervalo por linha.", "arguments": {"path": "caminho", "start_line": "linha inicial opcional", "end_line": "linha final opcional"}},
     {"name": "create_directory", "description": "Cria uma pasta dentro de uma pasta aprovada.", "arguments": {"path": "caminho da nova pasta"}},
@@ -126,6 +127,7 @@ class ToolExecutor:
         self.task_waiter = None
         self.task_permission_handler = None
         self.task_merger = None
+        self.desktop_portal = DesktopPortal()
         self.mobile_companion = MobileCompanionStore()
 
     def _roots(self) -> list[Path]:
@@ -245,6 +247,31 @@ class ToolExecutor:
         if name == "control_desktop":
             optional.add("text")
             required.discard("text")
+        if name == "control_desktop_visual":
+            action = arguments.get("action")
+            x, y, scroll_y = arguments.get("x"), arguments.get("y"), arguments.get("scroll_y")
+            if action not in {"click", "double_click", "right_click", "scroll", "press_key"}:
+                raise SafetyError("Ação visual não permitida.")
+            for label, value, maximum in (("x", x, 959), ("y", y, 539)):
+                if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= maximum:
+                    raise SafetyError(f"{label} precisa ser um inteiro dentro do último quadro (0 a {maximum}).")
+            if isinstance(scroll_y, bool) or not isinstance(scroll_y, int) or not -600 <= scroll_y <= 600:
+                raise SafetyError("scroll_y precisa ser um inteiro entre -600 e 600.")
+            key = arguments.get("key")
+            if not isinstance(key, str) or len(key) > 32:
+                raise SafetyError("key deve ser um atalho de até 32 caracteres.")
+            if action == "press_key":
+                try:
+                    normalize_key(key)
+                except ValueError as exc:
+                    raise SafetyError(str(exc)) from exc
+                if scroll_y:
+                    raise SafetyError("scroll_y deve ser zero ao pressionar uma tecla.")
+            elif action == "scroll":
+                if not scroll_y or key:
+                    raise SafetyError("Rolagem exige scroll_y diferente de zero e key vazio.")
+            elif scroll_y or key:
+                raise SafetyError("Clique não aceita tecla nem rolagem.")
         if name == "delegate_research_team":
             team_prompt = arguments.get("prompt")
             team_agents = arguments.get("agent_ids")
@@ -262,6 +289,13 @@ class ToolExecutor:
             required.discard("end_line")
         if required - set(arguments) or set(arguments) - required - optional:
             raise SafetyError("Argumentos ausentes ou não permitidos.")
+        if name == "control_desktop_visual" and not (
+            self.settings.screen_capture_enabled and self.settings.desktop_visual_control_enabled
+        ):
+            raise SafetyError(
+                "O controle visual está desativado. Ative /tela on e depois /controle-visual on; "
+                "o diálogo do KDE precisa conceder teclado e ponteiro."
+            )
         if name in {"inspect_desktop", "inspect_window", "control_desktop", "manage_window"} and not self.settings.desktop_access_enabled:
             raise SafetyError(
                 "O acesso visual ao desktop está desativado. Ative 'Acesso visual ao desktop' "
@@ -946,6 +980,42 @@ class ToolExecutor:
             raise SafetyError(str(exc)) from exc
 
 
+    def capture_desktop_image(self) -> tuple[str, dict[str, int]]:
+        """Capture one frame only after the terminal user explicitly enabled it."""
+        if not self.settings.screen_capture_enabled:
+            raise SafetyError("Captura visual desativada. Use /tela on no terminal.")
+        try:
+            return self.desktop_portal.capture()
+        except RuntimeError as exc:
+            raise SafetyError(str(exc)) from exc
+
+    def enable_desktop_visual_control(self) -> dict[str, int]:
+        if not self.settings.screen_capture_enabled:
+            raise SafetyError("Ative /tela on antes de solicitar controle visual.")
+        try:
+            return self.desktop_portal.enable_input()
+        except RuntimeError as exc:
+            raise SafetyError(str(exc)) from exc
+
+    def disable_desktop_visual_control(self) -> None:
+        try:
+            self.desktop_portal.disable_input()
+        except RuntimeError as exc:
+            raise SafetyError(str(exc)) from exc
+
+    def close_desktop_portal(self) -> None:
+        self.desktop_portal.close()
+
+    def _tool_control_desktop_visual(
+        self, action: str, x: int, y: int, key: str, scroll_y: int,
+    ) -> str:
+        try:
+            return self.desktop_portal.control(
+                action, x=x, y=y, key=key, scroll_y=scroll_y,
+            )
+        except (RuntimeError, ValueError) as exc:
+            raise SafetyError(str(exc)) from exc
+
     def _tool_inspect_self(self) -> str:
         """Return a factual, read-only snapshot of this Luma installation."""
         package_dir = Path(__file__).resolve().parent
@@ -986,6 +1056,8 @@ class ToolExecutor:
         for item in TOOL_CATALOG:
             name = item["name"]
             if name in {"inspect_desktop", "inspect_window", "control_desktop", "manage_window"} and not self.settings.desktop_access_enabled:
+                continue
+            if name == "control_desktop_visual" and not (self.settings.screen_capture_enabled and self.settings.desktop_visual_control_enabled):
                 continue
             if name in {"delegate_code_task", "delegate_research_team", "get_delegated_task"} and self.task_submitter is None:
                 continue
