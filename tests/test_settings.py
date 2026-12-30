@@ -24,7 +24,7 @@ class SettingsTests(unittest.TestCase):
         self.assertFalse(settings.screen_capture_enabled)
         self.assertFalse(settings.desktop_visual_control_enabled)
 
-    def test_screen_capture_and_visual_control_opt_in_are_persisted(self):
+    def test_portal_permissions_are_not_restored_after_process_restart(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             config_dir = root / "config"
@@ -38,8 +38,11 @@ class SettingsTests(unittest.TestCase):
                 settings = Settings(screen_capture_enabled=True, desktop_visual_control_enabled=True)
                 settings.save()
                 loaded = Settings.load()
-                self.assertTrue(loaded.screen_capture_enabled)
-                self.assertTrue(loaded.desktop_visual_control_enabled)
+                self.assertFalse(loaded.screen_capture_enabled)
+                self.assertFalse(loaded.desktop_visual_control_enabled)
+                saved = json.loads((config_dir / "settings.json").read_text(encoding="utf-8"))
+                self.assertFalse(saved["screen_capture_enabled"])
+                self.assertFalse(saved["desktop_visual_control_enabled"])
 
     def test_visual_control_is_revoked_when_screen_capture_is_off(self):
         with tempfile.TemporaryDirectory() as folder:
