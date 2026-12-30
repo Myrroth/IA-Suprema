@@ -424,7 +424,7 @@ def github_pull_request(repo: str, pr_number: str) -> str:
 def github_inspect_repository(
     repo: str, branch: str = "", pr_number: str = "", limit: str = "5"
 ) -> str:
-    """Build a verified read-only report with repository, branches, optional PR and commits."""
+    """Report remote repository metadata and compare its branch with this local checkout."""
     repo = _repo_name(repo)
     count = max(1, min(20, int(limit)))
     raw_repo = _run_gh([
@@ -442,12 +442,15 @@ def github_inspect_repository(
     if not isinstance(branches, list):
         raise RuntimeError("O GitHub retornou uma lista de branches inválida.")
     branch_lines = []
+    remote_sha = ""
     for item in branches:
         name = str(item.get("name", ""))
-        sha = str((item.get("commit") or {}).get("sha", ""))[:7]
+        sha = str((item.get("commit") or {}).get("sha", ""))
+        if name == selected_branch:
+            remote_sha = sha
         if name:
             branch_url = f"https://github.com/{repo}/tree/{urllib.parse.quote(name, safe='/')}"
-            branch_lines.append(f"- [{name}]({branch_url}) · {sha}")
+            branch_lines.append(f"- [{name}]({branch_url}) · {sha[:7]}")
 
     raw_commits = _run_gh([
         "api",
@@ -466,11 +469,52 @@ def github_inspect_repository(
         url = item.get("html_url") or ""
         commit_lines.append(f"- [{sha}]({url}) · {date} · {message}")
 
+    local = _local_git_snapshot()
+    local_commit = str(local.get("commit") or "")
+    comparison = "Não foi possível comparar os commits."
+    if not remote_sha:
+        comparison = f"A branch remota '{selected_branch}' não foi encontrada no repositório."
+    elif local_commit and local_commit == remote_sha:
+        comparison = "O commit local é idêntico ao HEAD remoto (sem divergência de commits)."
+    elif local_commit:
+        try:
+            compare = _github_rest_get(
+                f"repos/{repo}/compare/{remote_sha}...{local_commit}"
+            )
+            ahead = int(compare.get("ahead_by", 0))
+            behind = int(compare.get("behind_by", 0))
+            status = str(compare.get("status", "unknown"))
+            comparison = (
+                f"GitHub reporta status '{status}': {ahead} commit(s) locais à frente "
+                f"e {behind} commit(s) remotos à frente."
+            )
+        except (RuntimeError, ValueError, TypeError, AttributeError):
+            comparison = (
+                "O GitHub não conseguiu resolver o SHA local para comparar. "
+                "O commit local pode ainda não ter sido publicado; não é seguro inferir "
+                "quantos commits estão à frente ou atrás."
+            )
+    else:
+        comparison = "Não foi possível ler o commit HEAD local; comparação indisponível."
+
+    dirty_paths = local.get("dirty_paths") or []
     lines = [
         f"## Repositório: {data.get('nameWithOwner', repo)}",
         f"- URL: {data.get('url') or f'https://github.com/{repo}'}",
-        f"- Branch padrão: {default_branch}",
+        f"- Descrição: {data.get('description') or '(sem descrição)'}",
         f"- Privado: {'sim' if data.get('isPrivate') else 'não'}",
+        f"- Branch padrão: {default_branch}",
+        "",
+        "## Instalação local",
+        f"- Diretório: {local.get('root') or '(indisponível)'}",
+        f"- Branch local: {local.get('branch') or '(indisponível)'}",
+        f"- Commit local: {local_commit[:12] or '(indisponível)'}",
+        f"- Arquivos com alterações não commitadas: {len(dirty_paths)}",
+        *([f"  - {path}" for path in dirty_paths[:12]] if dirty_paths else ["  - Árvore de trabalho limpa."]),
+        "",
+        f"## Comparação local × GitHub ({selected_branch})",
+        f"- HEAD remoto: {remote_sha[:12] or '(indisponível)'}",
+        f"- Resultado: {comparison}",
         "",
         "## Branches disponíveis",
         *(branch_lines or ["- Nenhuma branch retornada."]),
@@ -479,10 +523,10 @@ def github_inspect_repository(
         lines.extend(["", "## Pull request solicitado", github_pull_request(repo, pr_number)])
     lines.extend([
         "",
-        f"## Últimos {len(commit_lines)} commits de {selected_branch}",
+        f"## Últimos {len(commit_lines)} commits remotos de {selected_branch}",
         *(commit_lines or ["- Nenhum commit encontrado."]),
     ])
-    return "\n".join(lines)[:12000]
+    return "\n".join(lines)[:14000]
 
 
 def github_read_file(repo: str, path: str, ref: str = "") -> str:
