@@ -209,6 +209,7 @@ class VoiceController:
         self._tts_lock = threading.Lock()
         self._speech_stop = threading.Event()
         self._speaking = threading.Event()
+        self._last_speech_end = 0.0
         self._speech_stream = None
         self._tts_audio = None
         self._tts_voice = None
@@ -539,7 +540,7 @@ class VoiceController:
     def _handle_speech_echo(self, phrase: str) -> bool:
         """Ignore speaker echo during playback and its short acoustic tail."""
         speaking = self._speaking.is_set()
-        echo_tail = time.monotonic() - self._last_speech_end < 0.8
+        echo_tail = time.monotonic() - getattr(self, "_last_speech_end", 0.0) < 0.8
         if not speaking and not echo_tail:
             return False
         if is_wake_trigger(phrase):
