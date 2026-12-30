@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="app_name">Luma Companion</string>
-    <string name="accessibility_service_name">Acessibilidade da Luma</string>
-    <string name="accessibility_service_description">Permite que a Luma interaja com controles acessíveis quando você autorizar uma ação no notebook.</string>
-    <string name="notification_listener_name">Notificações da Luma</string>
-</resources>
