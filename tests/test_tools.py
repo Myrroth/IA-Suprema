@@ -795,5 +795,103 @@ class ToolSecurityTests(unittest.TestCase):
         self.assertIn("fechada", result)
         manage.assert_called_once_with(window_name="Brave", action="close")
 
+    def test_research_team_starts_two_distinct_agents_before_waiting_and_returns_one_report(self):
+        events = []
+        submissions = {
+            "goose": {"task": {"id": "111111111111", "state": "queued"}},
+            "codex": {"task": {"id": "222222222222", "state": "queued"}},
+        }
+        results = {
+            "111111111111": {
+                "id": "111111111111", "state": "completed", "agent_id": "goose",
+                "result": "Fontes oficiais: https://example.test/primary",
+                "diff": "", "branch": "ia-suprema/task-111111111111",
+            },
+            "222222222222": {
+                "id": "222222222222", "state": "completed", "agent_id": "codex",
+                "result": "Verificação independente: confirmou a fonte e achou uma ressalva.",
+                "diff": "", "branch": "ia-suprema/task-222222222222",
+            },
+        }
+
+        def submit(prompt, agent_id):
+            events.append("submit:" + agent_id)
+            return submissions[agent_id]
+
+        def wait(task_id, *, permission_handler=None):
+            events.append("wait:" + task_id)
+            return results[task_id]
+
+        self.tools.task_submitter = submit
+        self.tools.task_waiter = wait
+        self.tools.task_permission_handler = lambda _permission: False
+        with patch.object(
+            self.tools, "_tool_list_available_agents",
+            return_value=json.dumps({"delegatable_agents": ["codex", "goose"]}),
+        ):
+            report = json.loads(self.tools.execute("delegate_research_team", {
+                "prompt": "Investigue o estado da tecnologia e verifique fontes.",
+                "agent_ids": "auto",
+            }))
+
+        self.assertEqual(events[:2], ["submit:goose", "submit:codex"])
+        self.assertEqual(set(events[2:]), {"wait:111111111111", "wait:222222222222"})
+        self.assertEqual(report["team_size"], 2)
+        self.assertEqual(report["completed"], 2)
+        self.assertFalse(report["partial"])
+        agents = {item["agent_id"]: item for item in report["agents"]}
+        self.assertEqual(agents["goose"]["role"], "pesquisador principal")
+        self.assertEqual(agents["codex"]["role"], "verificador independente")
+        self.assertIn("uma única resposta", report["synthesis_instructions"])
+        self.assertFalse(any(item["unexpected_changes"] for item in report["agents"]))
+
+    def test_research_team_refuses_duplicate_or_unavailable_agents(self):
+        with self.assertRaisesRegex(SafetyError, "dois IDs de agentes distintos"):
+            self.tools.validate("delegate_research_team", {
+                "prompt": "Investigue.", "agent_ids": "codex,codex",
+            })
+
+        self.tools.task_submitter = Mock()
+        self.tools.task_waiter = Mock()
+        self.tools.task_permission_handler = Mock()
+        with patch.object(
+            self.tools, "_tool_list_available_agents",
+            return_value=json.dumps({"delegatable_agents": ["codex"]}),
+        ):
+            with self.assertRaisesRegex(SafetyError, "dois agentes distintos"):
+                self.tools.execute("delegate_research_team", {
+                    "prompt": "Investigue.", "agent_ids": "auto",
+                })
+        self.tools.task_submitter.assert_not_called()
+
+    def test_research_team_marks_unexpected_file_changes_and_partial_results(self):
+        self.tools.task_submitter = Mock(side_effect=[
+            {"task": {"id": "111111111111", "state": "queued"}},
+            {"task": {"id": "222222222222", "state": "queued"}},
+        ])
+        self.tools.task_waiter = Mock(side_effect=[
+            {
+                "id": "111111111111", "state": "completed",
+                "result": "Relatório A.", "diff": "diff --git a/a.py b/a.py",
+            },
+            {
+                "id": "222222222222", "state": "running",
+                "result": "Relatório parcial.", "diff": "", "wait_timed_out": True,
+            },
+        ])
+        self.tools.task_permission_handler = lambda _permission: False
+        with patch.object(
+            self.tools, "_tool_list_available_agents",
+            return_value=json.dumps({"delegatable_agents": ["codex", "goose"]}),
+        ):
+            report = json.loads(self.tools.execute("delegate_research_team", {
+                "prompt": "Compare duas abordagens.", "agent_ids": "codex,goose",
+            }))
+        self.assertTrue(report["partial"])
+        self.assertTrue(report["agents"][0]["unexpected_changes"])
+        self.assertIn("somente leitura", report["agents"][0]["warning"])
+        self.assertTrue(report["agents"][1]["wait_timed_out"])
+        self.assertIn("não terminou", report["agents"][1]["warning"].lower())
+
 if __name__ == "__main__":
     unittest.main()

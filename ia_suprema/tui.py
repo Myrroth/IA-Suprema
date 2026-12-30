@@ -39,6 +39,7 @@ class TerminalLuma:
         self.memory = ConversationMemory(DEFAULT_DB)
         self.task_client = LumaTaskClient()
         self.events: queue.Queue[tuple[str, Any]] = queue.Queue()
+        self._agent_permission_lock = threading.Lock()
         self.tools = ToolExecutor(self.settings, self.memory)
         bridge_ready = bool(self.task_client.available and self.task_client.server_ready())
         self.bridge_ready = bridge_ready
@@ -170,10 +171,13 @@ class TerminalLuma:
             self._handle_voice_event(event, payload)
 
     def _request_agent_permission(self, permission: dict[str, Any]) -> bool:
-        event = threading.Event()
-        decision = {"approved": False}
-        self.events.put(("permission", (permission, event, decision)))
-        return event.wait(timeout=540) and bool(decision["approved"])
+        # Only one external-agent permission may occupy the TUI at a time.
+        # Other concurrent team waiters block here until the user decides.
+        with self._agent_permission_lock:
+            event = threading.Event()
+            decision = {"approved": False}
+            self.events.put(("permission", (permission, event, decision)))
+            return event.wait(timeout=540) and bool(decision["approved"])
 
     @staticmethod
     def _display_value(value: Any, limit: int = 900) -> str:

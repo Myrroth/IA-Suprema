@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import importlib.metadata
 import datetime as dt
@@ -88,6 +89,7 @@ TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "github_push_branch", "description": "Publica as alterações de uma tarefa Luma concluída e verificada: cria commit no worktree isolado e envia apenas a branch ia-suprema/* para origin. Sempre exige autorização.", "arguments": {"path": "caminho exato do worktree da tarefa", "branch": "branch ia-suprema/* da tarefa", "repo": "proprietario/repositorio", "task_id": "identificador da tarefa concluída e verificada"}},
     {"name": "github_create_pr", "description": "Cria um pull request a partir de branch ia-suprema/* já publicada. Não faz merge. Sempre exige autorização.", "arguments": {"repo": "proprietario/repositorio", "head": "branch ia-suprema/* publicada", "base": "branch de destino", "title": "título do PR", "body": "descrição do PR"}},
     {"name": "delegate_code_task", "description": "Envia uma solicitação completa a um agente auxiliar por ACP/Codex App Server em worktree isolado. A Luma inclui o contexto recente da conversa e o estado do projeto na prévia de autorização, acompanha a tarefa, recebe resumo/diff/verificação e pode repassar o retorno a outro agente. Sempre exige autorização; nunca faz merge automaticamente.", "arguments": {"prompt": "objetivo, contexto, restrições e critérios de conclusão", "agent_id": "auto, codex, goose, copilot, kiro ou antigravity"}},
+    {"name": "delegate_research_team", "description": "Divide uma investigação entre dois agentes distintos disponíveis, inicia ambos em paralelo em worktrees separados, espera os resultados e os devolve juntos para uma única síntese da Luma. Um faz o levantamento factual com fontes primárias; o outro verifica de forma independente, procura evidências contrárias e lacunas. Pesquisa somente leitura, sem integração/merge. Sempre exige autorização inicial.", "arguments": {"prompt": "pergunta ou investigação completa", "agent_ids": "auto ou exatamente dois IDs distintos separados por vírgula"}},
     {"name": "get_delegated_task", "description": "Consulta o estado, resultado, eventos e diff de uma tarefa delegada anteriormente.", "arguments": {"task_id": "identificador retornado ao criar a tarefa"}},
     {"name": "integrate_delegated_task", "description": "Integra no workspace local uma tarefa delegada concluída e aprovada pela verificação independente. Só pode ser executada depois de uma autorização explícita Y na interface; recusa tarefas não verificadas, workspaces alterados ou branches que não correspondem ao registro do Cérebro.", "arguments": {"task_id": "identificador da tarefa concluída e verificada"}},
     {"name": "android_device_status", "description": "Consulta o companion Android pareado, seu último heartbeat e permissões locais. Somente leitura.", "arguments": {}},
@@ -242,6 +244,17 @@ class ToolExecutor:
         if name == "control_desktop":
             optional.add("text")
             required.discard("text")
+        if name == "delegate_research_team":
+            team_prompt = arguments.get("prompt")
+            team_agents = arguments.get("agent_ids")
+            if not isinstance(team_prompt, str) or not isinstance(team_agents, str):
+                raise SafetyError("Os campos prompt e agent_ids da equipe devem ser textos.")
+            if team_agents.casefold() != "auto":
+                selected = [item.strip() for item in team_agents.split(",")]
+                if len(selected) != 2 or any(not item for item in selected) or len(set(selected)) != 2:
+                    raise SafetyError("A equipe exige exatamente dois IDs de agentes distintos, separados por vírgula.")
+            if not 1 <= len(team_prompt.strip()) <= 10000:
+                raise SafetyError("A investigação em equipe deve ter de 1 a 10.000 caracteres.")
         if name == "read_file":
             optional.update({"start_line", "end_line"})
             required.discard("start_line")
@@ -489,6 +502,154 @@ class ToolExecutor:
             return github_create_pr(repo, head, base, title, body)
         except (ValueError, RuntimeError) as exc:
             raise SafetyError(str(exc)) from exc
+
+    def _tool_delegate_research_team(self, prompt: str, agent_ids: str = "auto") -> str:
+        """Run two bounded, independent read-only research assignments and return them together."""
+        if any(callback is None for callback in (
+            self.task_submitter, self.task_waiter, self.task_permission_handler,
+        )):
+            raise SafetyError("A ponte de delegação, espera e autorização da equipe não está conectada.")
+
+        try:
+            inventory = json.loads(self._tool_list_available_agents())
+        except (TypeError, ValueError, RuntimeError) as exc:
+            raise SafetyError("Não foi possível confirmar os agentes realmente delegáveis: " + str(exc)[:400]) from exc
+        available = inventory.get("delegatable_agents", [])
+        if not isinstance(available, list):
+            available = []
+        available_set = {str(item) for item in available}
+
+        if agent_ids.strip().casefold() == "auto":
+            priority = ("goose", "codex", "copilot", "kiro", "antigravity")
+            selected = [item for item in priority if item in available_set][:2]
+        else:
+            selected = [item.strip().casefold() for item in agent_ids.split(",")]
+
+        if len(selected) != 2 or len(set(selected)) != 2:
+            raise SafetyError(
+                "A pesquisa em equipe precisa de dois agentes distintos com conectores disponíveis. "
+                "Aponte dois IDs ou use 'auto'; nenhum agente será duplicado para simular uma equipe."
+            )
+        unavailable = [item for item in selected if item not in available_set]
+        if unavailable:
+            raise SafetyError(
+                "Agente(s) não confirmados como delegáveis: " + ", ".join(unavailable)
+                + ". Disponíveis agora: " + (", ".join(sorted(available_set)) or "nenhum") + "."
+            )
+
+        roles = (
+            {
+                "role": "pesquisador principal",
+                "brief": (
+                    "Faça o levantamento factual principal. Investigue a pergunta por ângulos relevantes, "
+                    "priorize documentação oficial, fontes primárias e dados diretamente verificáveis. "
+                    "Registre URL, autor/entidade e data de publicação ou atualização quando disponíveis. "
+                    "Separe fatos confirmados, estimativas e pontos sem evidência."
+                ),
+            },
+            {
+                "role": "verificador independente",
+                "brief": (
+                    "Faça uma investigação independente, sem apenas repetir o outro agente. Verifique as "
+                    "afirmações centrais em fontes diferentes, procure contraevidências, divergências, "
+                    "alternativas, datas conflitantes e lacunas. Priorize fontes primárias próprias e "
+                    "explique o que confirma ou enfraquece cada conclusão."
+                ),
+            },
+        )
+
+        assignments = []
+        for agent_id, role in zip(selected, roles, strict=True):
+            agent_prompt = (
+                "[EQUIPE DE PESQUISA — SOMENTE LEITURA]\n"
+                f"PAPEL: {role['role']}\n"
+                f"MÉTODO: {role['brief']}\n\n"
+                "INVESTIGAÇÃO ORIGINAL:\n"
+                + prompt.strip()
+                + "\n\nREGRAS: não edite, crie, renomeie ou exclua arquivos; não faça commits, "
+                "push, merge ou publicação; não altere configurações. O workspace é apenas contexto "
+                "opcional. Retorne uma análise independente, fontes e URLs, datas, evidências, "
+                "incertezas e limitações. Não invente acesso, fontes ou verificações."
+            )
+            if len(agent_prompt) > 12000:
+                raise SafetyError(
+                    "O pacote de contexto é grande demais para a equipe. Reduza um pouco o pedido "
+                    "para que as instruções de cada agente caibam no limite de tarefa."
+                )
+            try:
+                submitted = self.task_submitter(agent_prompt, agent_id)
+                task = submitted.get("task", submitted) if isinstance(submitted, dict) else submitted
+                if not isinstance(task, dict) or not task.get("id"):
+                    raise RuntimeError("O Cérebro não retornou um identificador de tarefa.")
+                assignments.append({
+                    "agent_id": agent_id,
+                    "role": role["role"],
+                    "task_id": str(task["id"]),
+                    "initial_state": str(task.get("state", "queued")),
+                })
+            except Exception as exc:
+                assignments.append({
+                    "agent_id": agent_id,
+                    "role": role["role"],
+                    "state": "not_started",
+                    "error": str(exc)[:1000],
+                })
+
+        # Both submissions happen before either wait, and both result pollers run
+        # concurrently. TUI permission prompts are serialized by its approval lock.
+        started = [item for item in assignments if item.get("task_id")]
+
+        def wait_for_assignment(item):
+            task = self.task_waiter(
+                item["task_id"],
+                permission_handler=self.task_permission_handler,
+            )
+            if not isinstance(task, dict):
+                raise RuntimeError("O Cérebro retornou um estado inválido.")
+            return task
+
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="luma-research-team") as pool:
+            futures = {pool.submit(wait_for_assignment, item): item for item in started}
+            for future, item in futures.items():
+                try:
+                    task = future.result()
+                    changed_files = bool(str(task.get("diff", "")).strip())
+                    item.update({
+                        "state": str(task.get("state", "unknown")),
+                        "result": str(task.get("result", ""))[:4200],
+                        "error": str(task.get("error", ""))[:1000],
+                        "branch": str(task.get("branch", ""))[:160],
+                        "wait_timed_out": bool(task.get("wait_timed_out", False)),
+                        "unexpected_changes": changed_files,
+                    })
+                    if changed_files:
+                        item["warning"] = (
+                            "O agente alterou arquivos apesar da instrução somente leitura; "
+                            "trate o relatório com cautela. Nenhuma alteração foi integrada."
+                        )
+                    if item["wait_timed_out"]:
+                        item["warning"] = (
+                            "A tarefa ainda não terminou. Não trate este resultado parcial como conclusão."
+                        )
+                except Exception as exc:
+                    item.update({"state": "wait_failed", "error": str(exc)[:1000]})
+
+        complete = sum(1 for item in assignments if item.get("state") == "completed")
+        return json.dumps({
+            "mode": "two-agent-independent-research",
+            "submitted_before_waiting": True,
+            "team_size": 2,
+            "completed": complete,
+            "partial": complete != 2,
+            "agents": assignments,
+            "synthesis_instructions": (
+                "A Luma deve produzir uma única resposta ao pedido original. Compare primeiro os "
+                "pontos em que os agentes concordam; depois resolva divergências com base nas fontes "
+                "e datas citadas; identifique lacunas e incertezas; não conte uma afirmação duas vezes. "
+                "Cite/identifique a origem de cada informação. Não apresente tarefa pendente ou falha "
+                "como se estivesse concluída."
+            ),
+        }, ensure_ascii=False, indent=2)
 
     def _tool_delegate_code_task(self, prompt: str, agent_id: str) -> str:
         if self.task_submitter is None:
@@ -815,7 +976,7 @@ class ToolExecutor:
             name = item["name"]
             if name in {"inspect_desktop", "control_desktop", "manage_window"} and not self.settings.desktop_access_enabled:
                 continue
-            if name in {"delegate_code_task", "get_delegated_task"} and self.task_submitter is None:
+            if name in {"delegate_code_task", "delegate_research_team", "get_delegated_task"} and self.task_submitter is None:
                 continue
             if name == "integrate_delegated_task" and self.task_merger is None:
                 continue

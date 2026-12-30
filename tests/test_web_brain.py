@@ -206,6 +206,15 @@ class TaskVerificationTests(unittest.TestCase):
 
 
 class RoutingTests(unittest.TestCase):
+    def test_default_service_runs_at_most_two_agents_concurrently(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            service = BrainService(FakeManager(tmp), database=Path(tmp) / "brain.sqlite3")
+            self.assertEqual(service.semaphore._value, 2)
+            constrained = BrainService(
+                FakeManager(tmp), database=Path(tmp) / "other.sqlite3", max_parallel=1
+            )
+            self.assertEqual(constrained.semaphore._value, 1)
+
     def test_fallback_prefers_goose(self):
         with tempfile.TemporaryDirectory() as tmp:
             service = BrainService(FakeManager(tmp), database=Path(tmp)/"brain.sqlite3")
