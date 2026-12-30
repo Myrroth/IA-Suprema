@@ -304,6 +304,36 @@ class TerminalLuma:
             self.messages.append(ChatLine("system", output))
             self.status = "PRONTA"
             return True
+        if command == "/desktop" and argument.casefold() in {"on", "off"}:
+            enabled = argument.casefold() == "on"
+            self.settings.desktop_access_enabled = enabled
+            if not enabled:
+                self.settings.desktop_control_autonomous = False
+            self.settings.save()
+            state = "ativado" if enabled else "desativado"
+            self.messages.append(ChatLine(
+                "system",
+                f"Acesso AT-SPI ao desktop {state}. "
+                + ("Ações continuam protegidas por aprovação." if enabled else "A autorização persistente também foi revogada."),
+            ))
+            self.status = "PRONTA"
+            return True
+        if command == "/desktop-text-auto" and argument.casefold() in {"on", "off"}:
+            if not self.settings.desktop_access_enabled:
+                self.messages.append(ChatLine(
+                    "error", "Ative primeiro /desktop on para habilitar o controle acessível."
+                ))
+                return True
+            enabled = argument.casefold() == "on"
+            self.settings.desktop_control_autonomous = enabled
+            self.settings.save()
+            self.messages.append(ChatLine(
+                "system",
+                "Preenchimento automático de campos não sensíveis "
+                + ("autorizado persistentemente." if enabled else "desativado."),
+            ))
+            self.status = "PRONTA"
+            return True
         if command in {"/ajuda", "/help"} and not argument:
             self.messages.append(ChatLine(
                 "system",
