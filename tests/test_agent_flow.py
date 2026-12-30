@@ -620,5 +620,45 @@ class AgentFlowTests(unittest.TestCase):
         agent.execute_approved.assert_called_once()
         self.assertIn("delegate_code_task", AUTONOMOUS_TOOL_NAMES)
 
+    def test_multi_agent_research_request_routes_to_two_agent_team(self):
+        agent, runtime = self.make_agent([message("unused")])
+        self.tools.task_submitter = lambda *_args: {}
+        self.tools.task_reader = lambda *_args: {}
+        self.tools.task_waiter = lambda *_args, **_kwargs: {}
+        self.tools.task_permission_handler = lambda *_args: False
+
+        request = "Pesquise o assunto com uma equipe de agentes e compare os resultados."
+        self.assertTrue(agent._is_research_team_request(request))
+        pending = agent.respond(request)
+
+        self.assertEqual(pending["kind"], "action")
+        self.assertEqual(pending["tool"], "delegate_research_team")
+        self.assertEqual(pending["arguments"]["agent_ids"], "auto")
+        self.assertIn("[PACOTE DE CONTEXTO DA LUMA]", pending["arguments"]["prompt"])
+        self.assertEqual(runtime.calls, 0)
+
+    def test_research_team_delegation_requires_persistent_consent(self):
+        agent, _runtime = self.make_agent([message("unused")])
+        action = {
+            "kind": "action",
+            "tool": "delegate_research_team",
+            "arguments": {"prompt": "Pesquisar", "agent_ids": "auto"},
+            "reason": "Delegar a investigação a dois agentes.",
+        }
+        agent.execute_approved = Mock(
+            return_value={"next": {"kind": "message", "text": "Síntese concluída."}}
+        )
+        self.tools.settings.autonomous_mode = True
+        self.tools.settings.agent_delegation_autonomous = False
+        pending = agent._run_autonomous_chain(action)
+        self.assertEqual(pending["kind"], "action")
+        agent.execute_approved.assert_not_called()
+
+        self.tools.settings.agent_delegation_autonomous = True
+        completed = agent._run_autonomous_chain(action)
+        self.assertEqual(completed["kind"], "message")
+        agent.execute_approved.assert_called_once()
+        self.assertIn("delegate_research_team", AUTONOMOUS_TOOL_NAMES)
+
 if __name__ == "__main__":
     unittest.main()
