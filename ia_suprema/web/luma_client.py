@@ -87,6 +87,20 @@ class LumaTaskClient:
         task = result.get("task")
         return task if isinstance(task, dict) else None
 
+    def merge_task(self, task_id: str) -> dict[str, Any]:
+        """Integrate a completed, independently verified task into the local workspace."""
+        if not task_id or len(task_id) != 12:
+            raise ValueError("Identificador de tarefa inválido.")
+        result = self._request(
+            "/api/internal/luma/tasks/" + urllib.parse.quote(task_id, safe="") + "/merge",
+            payload={},
+            timeout=120,
+        )
+        task = result.get("task")
+        if not isinstance(task, dict) or task.get("state") != "merged":
+            raise RuntimeError("O Cérebro não confirmou a integração local da tarefa.")
+        return task
+
     def resolve_permission(
         self, task_id: str, permission_id: str, option_id: str
     ) -> None:
