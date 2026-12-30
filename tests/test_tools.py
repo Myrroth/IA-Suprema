@@ -693,5 +693,57 @@ class ToolSecurityTests(unittest.TestCase):
         self.assertEqual(payload["result"], "Implementação concluída.")
         self.assertEqual(payload["diff_check"], "passed")
 
+
+    def test_tool_executor_records_latency_and_success_metrics(self):
+        memory = ConversationMemory(self.root / "metrics.sqlite3")
+        tools = ToolExecutor(
+            Settings(approved_roots=[str(self.root)], full_home_access=False),
+            memory,
+        )
+        tools.execute("list_directory", {"path": str(self.root)})
+        report = tools.execute("analyze_tool_metrics", {})
+        self.assertIn("list_directory", report)
+        metrics = {item["tool"]: item for item in memory.tool_metrics_summary()}
+        self.assertEqual(metrics["list_directory"]["calls"], 1)
+        self.assertEqual(metrics["list_directory"]["failures"], 0)
+        self.assertGreaterEqual(metrics["list_directory"]["average_ms"], 0)
+
+    def test_desktop_control_is_opt_in_and_uses_exact_approved_target(self):
+        tools = ToolExecutor(Settings(full_home_access=False, desktop_access_enabled=False))
+        arguments = {
+            "window_name": "Brave",
+            "control_name": "Nova guia",
+            "action": "activate",
+        }
+        with self.assertRaisesRegex(SafetyError, "acesso ao desktop está desativado"):
+            tools.execute("control_desktop", arguments)
+
+        tools.settings.desktop_access_enabled = True
+        with patch.object(
+            tools_module, "control_accessible_desktop",
+            return_value="Controle 'Nova guia' ativado.",
+        ) as control:
+            result = tools.execute("control_desktop", arguments)
+        self.assertIn("ativado", result)
+        control.assert_called_once_with(
+            window_name="Brave", control_name="Nova guia", action="activate", text=""
+        )
+
+    def test_desktop_control_requires_text_only_for_set_text(self):
+        tools = ToolExecutor(Settings(full_home_access=False, desktop_access_enabled=True))
+        with self.assertRaisesRegex(SafetyError, "exige o argumento text"):
+            tools.validate("control_desktop", {
+                "window_name": "Brave",
+                "control_name": "Pesquisar",
+                "action": "set_text",
+            })
+        with self.assertRaisesRegex(SafetyError, "não aceita texto"):
+            tools.validate("control_desktop", {
+                "window_name": "Brave",
+                "control_name": "Nova guia",
+                "action": "activate",
+                "text": "não permitido",
+            })
+
 if __name__ == "__main__":
     unittest.main()
