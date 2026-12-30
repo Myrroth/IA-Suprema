@@ -212,36 +212,66 @@ def control_accessible_desktop(
                 continue
         return found
 
+    truncated = False
+
+    def bounded_children(item: Any) -> list[Any]:
+        nonlocal truncated
+        try:
+            count = max(0, int(item.getChildCount()))
+        except Exception:
+            return []
+        if count > 32:
+            truncated = True
+        found = []
+        for index in range(min(count, 32)):
+            try:
+                found.append(item.getChildAtIndex(index))
+            except Exception:
+                continue
+        return found
+
     stack = [(desktop, 0)]
-    window = None
+    frame_matches = []
+    application_matches = []
     visited = 0
     while stack and visited < 250:
         item, depth = stack.pop()
         visited += 1
         role = _role_name(item).casefold()
-        if name_of(item).casefold() == window_name.casefold() and (
-            "frame" in role or "window" in role or "application" in role
-        ):
-            window = item
-            break
+        if name_of(item).casefold() == window_name.casefold():
+            if "frame" in role or "window" in role:
+                frame_matches.append(item)
+            elif "application" in role:
+                application_matches.append(item)
         if depth < 8:
-            stack.extend((child, depth + 1) for child in children(item))
-    if window is None:
+            stack.extend((child, depth + 1) for child in bounded_children(item))
+    if stack or truncated:
+        raise RuntimeError("A árvore AT-SPI é grande demais para garantir um alvo único; nenhuma ação foi executada.")
+    window_matches = frame_matches or application_matches
+    if not window_matches:
         raise RuntimeError(
             f"Não encontrei uma janela acessível chamada '{window_name}'. "
             "Use inspect_desktop para conferir os nomes exportados."
         )
+    if len(window_matches) > 1:
+        raise RuntimeError(
+            f"Há várias janelas chamadas '{window_name}'. A ação foi cancelada por ambiguidade."
+        )
+    window = window_matches[0]
 
     matches = []
     stack = [(window, 0)]
     visited = 0
+    truncated = False
     while stack and visited < 250:
         item, depth = stack.pop()
         visited += 1
         if item is not window and name_of(item).casefold() == control_name.casefold():
             matches.append(item)
         if depth < 8:
-            stack.extend((child, depth + 1) for child in children(item))
+            stack.extend((child, depth + 1) for child in bounded_children(item))
+    if stack or truncated:
+        raise RuntimeError("A árvore de controles excede o limite seguro; nenhuma ação foi executada.")
     if not matches:
         raise RuntimeError(
             f"Não encontrei o controle '{control_name}' na janela '{window_name}'."
