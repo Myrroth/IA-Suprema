@@ -588,12 +588,12 @@ class AgentFlowTests(unittest.TestCase):
         contents = [item.get("content", "") for item in runtime.message_batches[0]]
         self.assertTrue(any("Python 3.11" in str(content) for content in contents))
 
-    def test_complex_code_work_requires_an_independent_second_agent_review(self):
+    def test_complex_code_work_requires_the_implementer_reviewer_coordinator(self):
         agent, _runtime = self.make_agent([message("Plano pronto.")])
         prompt = agent._system_message()
-        self.assertIn("SEGUNDO agente diferente", prompt)
-        self.assertIn("branches/worktrees separados", prompt)
-        self.assertIn("Se só houver um agente realmente delegável", prompt)
+        self.assertIn("delegate_code_team", prompt)
+        self.assertIn("outro, distinto, revisa somente o diff", prompt)
+        self.assertIn("Se delegate_code_team não estiver disponível", prompt)
 
 
     def test_desktop_text_autonomy_requires_explicit_persistent_consent(self):
