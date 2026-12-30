@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 import sqlite3
 import uuid
@@ -488,7 +489,7 @@ class ConversationMemory:
         for name, entries in grouped.items():
             durations = sorted(float(item["duration_ms"]) for item in entries)
             failures = sum(1 for item in entries if not item["succeeded"])
-            p95_index = max(0, min(len(durations) - 1, int((len(durations) - 1) * 0.95)))
+            p95_index = max(0, min(len(durations) - 1, math.ceil(len(durations) * 0.95) - 1))
             result.append({
                 "tool": name,
                 "calls": len(entries),
