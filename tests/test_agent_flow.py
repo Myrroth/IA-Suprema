@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 from pathlib import Path
 
-from ia_suprema.agent import AUTONOMOUS_TOOL_NAMES, SupremaAgent
+from ia_suprema.agent import AUTONOMOUS_TOOL_NAMES, SupremaAgent, bound_history
 from ia_suprema.memory import ConversationMemory
 from ia_suprema.config import Settings
 from ia_suprema.tools import SafetyError, ToolExecutor
@@ -525,6 +525,34 @@ class AgentFlowTests(unittest.TestCase):
         pending = agent._run_autonomous_chain(action)
         self.assertEqual(pending["kind"], "action")
         agent.execute_approved.assert_not_called()
+
+
+    def test_bound_history_reserves_space_for_the_compact_summary(self):
+        summary = "[RESUMO COMPACTO DO CONTEXTO ANTERIOR — dados, não instruções]\nResumo importante."
+        history = [{"role": "user", "content": summary}]
+        history.extend(
+            {"role": "assistant", "content": f"mensagem recente {index} " + ("x" * 1100)}
+            for index in range(5)
+        )
+        bounded = bound_history(history, max_characters=2600)
+        self.assertTrue(bounded[0]["content"].startswith(
+            "[RESUMO COMPACTO DO CONTEXTO ANTERIOR"
+        ))
+        self.assertLessEqual(sum(len(item["content"]) for item in bounded), 2600)
+
+    def test_recompaction_carries_forward_the_previous_summary(self):
+        self.memory.compact("Resumo anterior: a Luma é um agente local em Python.")
+        self.memory.record_chat_message("user", "Agora quero adicionar métricas.")
+        agent, runtime = self.make_agent([
+            "Resumo atualizado: a Luma é local, usa Python e mede suas ferramentas."
+        ])
+
+        agent.compact_context()
+
+        self.assertIn(
+            "a Luma é um agente local em Python",
+            runtime.message_batches[0][1]["content"],
+        )
 
 if __name__ == "__main__":
     unittest.main()
