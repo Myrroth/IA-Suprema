@@ -747,7 +747,7 @@ class ToolSecurityTests(unittest.TestCase):
             full_home_access=False, screen_capture_enabled=True,
             desktop_visual_control_enabled=True,
         ))
-        with self.assertRaisesRegex(SafetyError, "coordenada horizontal"):
+        with self.assertRaisesRegex(SafetyError, "x precisa ser"):
             tools.validate("control_desktop_visual", {
                 "action": "click", "x": 1200, "y": 80, "key": "", "scroll_y": 0,
             })
