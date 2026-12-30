@@ -22,7 +22,7 @@ from typing import Any
 
 from .config import APP_DATA_DIR, Settings
 from .memory_diagnostics import analyze_memory_usage
-from .desktop_accessibility import control_accessible_desktop, inspect_accessible_desktop
+from .desktop_accessibility import control_accessible_desktop, control_accessible_window, inspect_accessible_desktop
 from .mobile_companion import MobileCompanionStore
 
 
@@ -56,6 +56,7 @@ TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "analyze_tool_metrics", "description": "Mostra chamadas, taxa de sucesso e latência média/p95/máxima das ferramentas da Luma. Somente leitura.", "arguments": {}},
     {"name": "get_local_time", "description": "Consulta o relógio e a data locais do computador. Use sempre que o usuário perguntar que horas são, a hora atual ou a data de hoje.", "arguments": {}},
     {"name": "inspect_desktop", "description": "Inspeciona somente a árvore de acessibilidade AT-SPI do desktop: nomes de janelas e controles, funções e estados. Não lê conteúdo de campos de texto/senha. Só usar quando o usuário perguntar sobre janelas, controles ou o que está aberto.", "arguments": {}},
+    {"name": "manage_window", "description": "Minimiza, maximiza, restaura ou fecha uma janela pelo nome exato e ação AT-SPI exposta pelo aplicativo. Sempre exige aprovação. Fechar afeta somente a janela; não mata processos nem força encerramento de dados não salvos.", "arguments": {"window_name": "nome exato da janela", "action": "minimize, maximize, restore ou close"}},
     {"name": "control_desktop", "description": "Controla um controle AT-SPI pelo nome exato: ativa um botão/menu/link/opção ou preenche um campo de texto não sensível. Ativar controles exige aprovação; preencher texto só é autônomo com consentimento persistente explícito. Não usa coordenadas, não lê o conteúdo preenchido e nunca manipula senhas.", "arguments": {"window_name": "nome exato da janela", "control_name": "nome exato do controle", "action": "activate ou set_text", "text": "texto obrigatório somente para set_text"}},
     {"name": "inspect_self", "description": "Inspeciona o estado real da própria Luma: versão, branch e commit locais, módulos presentes, interface ativa, modelo, servidor de inferência, memória, ferramentas habilitadas, limites configurados e conexão com o Cérebro. Somente leitura; não adivinha nem revela credenciais.", "arguments": {}},
     {"name": "list_available_agents", "description": "Detecta CLIs instaladas, conectores de delegação ACP/Codex e estado da ponte com o Cérebro. Distingue agentes delegáveis de CLIs manuais; não presume autenticação: login e handshake só são verificados ao iniciar uma tarefa. Mostra modelos Ollama locais. Somente leitura.", "arguments": {}},
@@ -247,11 +248,13 @@ class ToolExecutor:
             required.discard("end_line")
         if required - set(arguments) or set(arguments) - required - optional:
             raise SafetyError("Argumentos ausentes ou não permitidos.")
-        if name in {"inspect_desktop", "control_desktop"} and not self.settings.desktop_access_enabled:
+        if name in {"inspect_desktop", "control_desktop", "manage_window"} and not self.settings.desktop_access_enabled:
             raise SafetyError(
                 "O acesso visual ao desktop está desativado. Ative 'Acesso visual ao desktop' "
                 "nas configurações para permitir leitura e ações AT-SPI."
             )
+        if name == "manage_window" and arguments.get("action") not in {"minimize", "maximize", "restore", "close"}:
+            raise SafetyError("Ação de janela não permitida.")
         if name == "control_desktop":
             action = arguments.get("action")
             if action not in {"activate", "set_text"}:
@@ -746,6 +749,13 @@ class ToolExecutor:
         """Read accessible window/control names and states without reading field values."""
         try:
             return inspect_accessible_desktop()
+        except RuntimeError as exc:
+            raise SafetyError(str(exc)) from exc
+
+    def _tool_manage_window(self, window_name: str, action: str) -> str:
+        """Perform an approval-gated window action on one exact accessible window."""
+        try:
+            return control_accessible_window(window_name=window_name, action=action)
         except RuntimeError as exc:
             raise SafetyError(str(exc)) from exc
 
