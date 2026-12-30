@@ -94,6 +94,7 @@ class TerminalLuma:
             self.status = "VOZ INDISPONÍVEL"
 
     def _stop_voice(self) -> None:
+        self._queued_voice_command = None
         if self.voice_controller is not None:
             try:
                 self.voice_controller.set_confirmation_pending(False)
