@@ -145,7 +145,9 @@ class LumaTaskClient:
                 selected = allow if approved else reject
                 if selected is None:
                     # Never improvise an approval when the protocol offers no safe option.
-                    continue
+                    raise RuntimeError(
+                        "O agente pediu uma permissão sem opção segura de autorização ou recusa."
+                    )
                 self.resolve_permission(task_id, permission_id, str(selected.get("optionId", "")))
 
             state = str(task.get("state", ""))
