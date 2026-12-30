@@ -994,7 +994,7 @@ class ToolExecutor:
             lines.append(f"... e mais {len(items) - 100} itens.")
         return "\n".join(lines) or "A pasta está vazia."
 
-def _tool_inspect_project_tree(self, path: str) -> str:
+    def _tool_inspect_project_tree(self, path: str) -> str:
         """Build a bounded, recursive inventory without following symlinks."""
         root = self.resolve_path(path, must_exist=True)
         if not root.is_dir():
