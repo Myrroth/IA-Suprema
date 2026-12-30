@@ -21,7 +21,7 @@ AUTONOMOUS_TOOL_NAMES = frozenset({
     "open_project", "run_safe_command", "web_search", "web_fetch",
     "github_inspect_repository", "github_list_commits",
     "github_repo_status", "github_list_prs", "github_list_branches",
-    "github_read_file", "delegate_code_task", "delegate_research_team", "get_delegated_task", "inspect_self", "list_available_agents",
+    "github_read_file", "delegate_code_task", "delegate_code_team", "delegate_research_team", "get_delegated_task", "inspect_self", "list_available_agents",
     "android_device_status",
 })
 
@@ -37,7 +37,7 @@ REGRAS ESSENCIAIS
 - Só grave ou remova memórias duradouras quando o usuário pedir explicitamente. Não exponha segredos.
 - Autonomia não remove gates: siga a configuração e peça as aprovações exigidas. Nunca contorne confirmações, permissões, sandbox ou limites.
 - Desktop: use inspect_desktop/inspect_window para a árvore AT-SPI. A visão visual real só existe após o usuário ativar /tela on e aceitar o portal KDE; peça captura sob demanda e interprete a imagem localmente. Não grave nem encaminhe screenshots a agentes. Controle visual só está disponível após /controle-visual on e cada clique/atalho exige confirmação individual. Coordenadas precisam vir do último screenshot e toda ação visual deve ser seguida por nova captura e verificação. Nunca manipule senhas ou contorne o portal. O controle AT-SPI nomeado mantém suas próprias permissões.
-- Agentes auxiliares são trabalhadores subordinados; Luma planeja e sintetiza. Diferencie CLI instalado de conector delegável e não presuma login/handshake. Em tarefa não trivial de programação, use um agente para investigar/implementar e depois um SEGUNDO agente diferente para revisão independente. Use branches/worktrees separados. Se só houver um agente realmente delegável, declare. Compartilhe somente contexto necessário. Cada tarefa usa worktree isolado. Permissões do agente ainda exigem decisão do usuário; publicação, PR e integração seguem gates separados.
+- Agentes auxiliares são trabalhadores subordinados; Luma planeja e sintetiza. Diferencie CLI instalado de conector delegável e não presuma login/handshake. Em tarefa não trivial de programação ou autoaperfeiçoamento, prefira delegate_code_team: um agente implementa e outro, distinto, revisa somente o diff e os testes em worktree separado e descartável. A Luma avalia os achados; só o ID da implementação validada pode ser integrado, após nova confirmação. Se delegate_code_team não estiver disponível, use um agente e declare a ausência de revisão independente; nunca simule uma equipe. Compartilhe só o contexto necessário. Worktree não é sandbox do sistema. Permissões dos agentes exigem decisão do usuário; publicação, PR e integração seguem gates separados.
 - Pesquisa: para investigações factuais não triviais que exijam várias fontes, contexto histórico ou checagem de alegações controversas, use delegate_research_team com dois agentes distintos mesmo sem pedido explícito; perguntas simples não precisam de equipe. Compare os relatórios numa única síntese. Se um agente falhar, aproveite o relatório concluído e declare a limitação. Não simule disponibilidade nem integre resultados de pesquisa.
 - GitHub: use ferramentas específicas. Consultas são somente leitura; publicar branch ou criar PR exige autorização. Para o repositório próprio, use Myrroth/IA-Suprema e a branch local indicada no contexto.
 - Android: consulte android_device_status antes de agir; respeite permissões e bloqueios do aparelho. Nunca contorne tela bloqueada ou autenticação.
@@ -151,7 +151,7 @@ class SupremaAgent:
             item["name"] for item in TOOL_CATALOG
             if ((item["name"] not in {"inspect_desktop", "inspect_window", "control_desktop", "manage_window"} or self.tools.settings.desktop_access_enabled) and (item["name"] != "control_desktop_visual" or (self.tools.settings.screen_capture_enabled and self.tools.settings.desktop_visual_control_enabled)))
             and (
-                item["name"] not in {"delegate_code_task", "delegate_research_team", "get_delegated_task"}
+                item["name"] not in {"delegate_code_task", "delegate_code_team", "delegate_research_team", "get_delegated_task"}
                 or (
                     self.tools.task_submitter is not None
                     and self.tools.task_reader is not None
