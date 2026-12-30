@@ -1011,6 +1011,7 @@ class ToolExecutor:
         file_count = 0
         ignored_count = 0
         inaccessible_count = 0
+        output_characters = 0
         truncated = False
         max_entries = 2500
         max_output_characters = 48000
@@ -1032,9 +1033,15 @@ class ToolExecutor:
 
             for name in directories:
                 relative = (base / name).relative_to(root).as_posix()
-                entries.append(f"[PASTA] {relative}/")
+                entry = f"[PASTA] {relative}/"
+                entries.append(entry)
+                output_characters += len(entry) + 1
                 directory_count += 1
-                if len(entries) >= max_entries or time.monotonic() - started >= 10:
+                if (
+                    len(entries) >= max_entries
+                    or output_characters > max_output_characters
+                    or time.monotonic() - started >= 10
+                ):
                     truncated = True
                     break
             if truncated:
@@ -1042,16 +1049,18 @@ class ToolExecutor:
 
             for name in filenames:
                 relative = (base / name).relative_to(root).as_posix()
-                entries.append(f"[ARQUIVO] {relative}")
+                entry = f"[ARQUIVO] {relative}"
+                entries.append(entry)
+                output_characters += len(entry) + 1
                 file_count += 1
-                if len(entries) >= max_entries or time.monotonic() - started >= 10:
+                if (
+                    len(entries) >= max_entries
+                    or output_characters > max_output_characters
+                    or time.monotonic() - started >= 10
+                ):
                     truncated = True
                     break
             if truncated:
-                break
-
-            if sum(len(item) + 1 for item in entries) > max_output_characters:
-                truncated = True
                 break
 
         header = [
@@ -1061,10 +1070,15 @@ class ToolExecutor:
         ]
         if inaccessible_count:
             header.append(f"AVISO: {inaccessible_count} diretório(s) não puderam ser lidos.")
-        if truncated:
+        if truncated or inaccessible_count:
+            reasons = []
+            if truncated:
+                reasons.append("limite de 2.500 entradas, 48.000 caracteres ou 10 segundos atingido")
+            if inaccessible_count:
+                reasons.append(f"{inaccessible_count} diretório(s) inacessível(is)")
             header.append(
-                "INVENTÁRIO PARCIAL: limite de 2.500 entradas, 48.000 caracteres ou 10 segundos atingido. "
-                "Não afirme que a lista está completa."
+                "INVENTÁRIO INCOMPLETO: " + "; ".join(reasons)
+                + ". Não afirme que a lista está completa."
             )
         else:
             header.append("INVENTÁRIO COMPLETO dentro do escopo visível e das exclusões documentadas.")
