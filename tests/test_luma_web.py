@@ -122,7 +122,8 @@ class LumaWebServiceTests(unittest.TestCase):
 
             self.assertEqual(result["kind"], "action")
             self.assertEqual(pending["tool"], "open_application")
-            self.assertEqual(pending["action_id"], result["action_id"])
+            self.assertNotIn("arguments", result)
+            self.assertNotIn("action_id", result)
             self.assertEqual(len(pending["action_id"]), 32)
 
     def test_terminal_must_approve_the_exact_pending_action_id(self):
