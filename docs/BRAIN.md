@@ -110,3 +110,10 @@ A ferramenta delegate_research_team exige dois agentes diferentes que estejam re
 As duas tarefas são enviadas antes da espera, cada uma em uma worktree Git isolada. O Cérebro limita a execução simultânea a dois agentes por padrão (e nunca permite mais de dois pelo semáforo), preservando a memória do notebook. A TUI serializa solicitações de permissão para que duas janelas de confirmação não se sobreponham. Permissões externas continuam exigindo decisão individual do usuário quando o agente auxiliar as solicita.
 
 A equipe é de pesquisa somente leitura: cada agente recebe instruções explícitas para não editar arquivos, fazer commits, publicar ou integrar. A ferramenta sinaliza qualquer diff inesperado; nenhum resultado da equipe é integrado automaticamente. Se um agente falhar ou exceder o tempo, a resposta indica resultado parcial. A Luma deve comparar os dois retornos e produzir uma única síntese, separando concordâncias, divergências, evidências, datas e incertezas. A presença de um CLI não prova autenticação ou handshake: isso só é confirmado quando a tarefa realmente inicia.
+
+
+## Inspeção contextual e controle de janelas
+
+Com `desktop_access_enabled` ativo, `inspect_window` aceita o título exato de uma janela e lista, de forma limitada, controles acessíveis, papéis, estados e somente as ações seguras suportadas naquele momento. A descoberta global identifica primeiro uma única janela; a inspeção detalhada fica restrita aos descendentes dessa janela. Nomes duplicados ou uma árvore global ambígua cancelam a consulta.
+
+A inspeção omite nomes/valores de campos de texto, senhas, conteúdo de páginas, texto estático e outros papéis potencialmente sensíveis. Para campos editáveis, informa somente a categoria genérica e a possibilidade de preenchimento não sensível; nunca lê o valor atual. O controle continua usando `control_desktop`, que faz uma nova busca pelo nome exato no instante da ação, recusa alvos duplicados e não usa coordenadas. A disponibilidade observada durante a inspeção não é uma autorização: ativar controles e operações de janela continuam sujeitos às confirmações e consentimentos já existentes.
