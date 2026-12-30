@@ -50,7 +50,7 @@ class TerminalLuma:
             "Cérebro central offline: conversa local disponível; delegação e integração indisponíveis."
         )
         self.messages = [
-            ChatLine("system", "Luma pronta. Converse em português; Ctrl+C encerra."),
+            ChatLine("system", "Luma pronta. Converse em português; Esc ou Ctrl+C encerram."),
             ChatLine("system", bridge_message),
         ]
         self.input_buffer = ""
@@ -231,8 +231,17 @@ class TerminalLuma:
             prompt, image_data_url=image_data_url, image_name=image_name
         )
 
+    def _finish_pending_escape(self) -> None:
+        """Exit when Escape was pressed alone rather than starting a terminal sequence."""
+        if self._escape_buffer:
+            self._escape_buffer = ""
+            self.running = False
+
     def _handle_key(self, key: Any) -> None:
         """Handle regular keys, Kitty CSI-u Shift+Enter and bracketed paste."""
+        # get_wch normally returns a string, but accept the raw ASCII code too.
+        if key == 27:
+            key = "\x1b"
         paste_start = "\x1b[200~"
         shift_enter_sequences = (
             "\x1b[13;2u", "\x1b[27;2;13~", "\x1b[13;2~",
@@ -282,7 +291,10 @@ class TerminalLuma:
                 )):
                     return
                 else:
+                    # An Escape followed by a non-supported sequence is still a
+                    # user cancellation; do not silently swallow the key.
                     self._escape_buffer = ""
+                    self.running = False
                 return
             if key == "\x1b":
                 self._escape_buffer = key
@@ -475,9 +487,9 @@ class TerminalLuma:
                 break
         screen.hline(separator_y, 2, curses.ACS_HLINE, width - 4)
         hint = (
-            "[Y] Permitir uma vez    [N] Recusar"
+            "[Y] Permitir uma vez    [N] Recusar  •  Esc sair"
             if self.pending_permission is not None or self.pending_action is not None
-            else "Shift+Enter nova linha  •  Enter enviar  •  Ctrl+V imagem  •  Ctrl+Shift+V texto"
+            else "Shift+Enter nova linha  •  Enter enviar  •  Ctrl+V imagem  •  Ctrl+Shift+V texto  •  Esc sair"
         )
         if self.pending_image_data_url:
             hint += "  •  imagem anexada"
@@ -526,6 +538,9 @@ class TerminalLuma:
                 try:
                     key = screen.get_wch()
                 except curses.error:
+                    # get_wch times out after curses has had time to distinguish a
+                    # standalone Escape from the start of a CSI/terminal sequence.
+                    self._finish_pending_escape()
                     continue
                 self._handle_key(key)
         finally:
