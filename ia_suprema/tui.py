@@ -450,6 +450,24 @@ class TerminalLuma:
             self.messages.append(ChatLine("system", output))
             self.status = "PRONTA"
             return True
+        if command == "/voz":
+            if argument.casefold() not in {"on", "off"}:
+                state = "ativa" if self.settings.voice_autostart else "desativada"
+                self.messages.append(ChatLine(
+                    "system", f"Voz {state}. Use /voz on ou /voz off."
+                ))
+                return True
+            enabled = argument.casefold() == "on"
+            self.settings.voice_autostart = enabled
+            self.settings.save()
+            if enabled:
+                self._start_voice()
+                self.messages.append(ChatLine("system", "Voz local ativada. Diga 'Luma' para chamar."))
+            else:
+                self._stop_voice()
+                self.messages.append(ChatLine("system", "Voz local desativada. O chat por texto continua disponível."))
+            self.status = "PRONTA" if not enabled else "INICIANDO VOZ"
+            return True
         if command == "/desktop" and argument.casefold() in {"on", "off"}:
             enabled = argument.casefold() == "on"
             self.settings.desktop_access_enabled = enabled
@@ -496,7 +514,10 @@ class TerminalLuma:
                 "system",
                 "Comandos locais: /clear limpa o contexto ativo; /resume resume e arquiva o contexto "
                 "ou /resume ID restaura uma conversa; /conversas lista o histórico ou /conversas ID "
-                "abre uma conversa; /metricas mostra o desempenho das ferramentas; /ajuda mostra esta ajuda.",
+                "abre uma conversa; /metricas mostra o desempenho das ferramentas; /voz on|off "
+                "ativa ou desativa microfone e fala; /desktop on|off controla AT-SPI; "
+                "/desktop-text-auto on|off autoriza preenchimento não sensível; "
+                "/agentes-auto on|off autoriza delegação persistente; /ajuda mostra esta ajuda.",
             ))
             self.status = "PRONTA"
             return True
