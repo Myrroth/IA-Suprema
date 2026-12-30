@@ -76,6 +76,7 @@ class TerminalLuma:
         self.running = True
         self.screen: Any = None
         self.voice_controller: VoiceController | None = None
+        self._queued_voice_command: str | None = None
 
     def _start_voice(self) -> None:
         try:
@@ -114,8 +115,9 @@ class TerminalLuma:
 
     def _handle_voice_event(self, event: str, payload: str = "") -> None:
         if event == "command":
-            if self.busy or self.pending_action is not None or self.pending_permission is not None:
-                self.messages.append(ChatLine("system", "Comando de voz ignorado: Luma ainda está ocupada."))
+            if self.busy or self.pending_action is not None or self.pending_permission is not None or self.input_buffer:
+                self._queued_voice_command = payload
+                self.messages.append(ChatLine("system", "Comando de voz aguardando a etapa atual terminar."))
                 return
             self.input_buffer = payload
             self._submit_input()
@@ -933,6 +935,17 @@ class TerminalLuma:
                     except queue.Empty:
                         break
                     self._handle_event(kind, payload)
+                if (
+                    self._queued_voice_command
+                    and not self.busy
+                    and self.pending_action is None
+                    and self.pending_permission is None
+                    and not self.input_buffer
+                ):
+                    queued = self._queued_voice_command
+                    self._queued_voice_command = None
+                    self.input_buffer = queued
+                    self._submit_input()
                 self._draw()
                 try:
                     key = screen.get_wch()
