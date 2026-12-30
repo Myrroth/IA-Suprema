@@ -143,6 +143,129 @@ class TerminalInterfaceTests(unittest.TestCase):
             "Você tem consciência das suas atualizações?"
         ))
 
+    def test_self_update_questions_accept_natural_portuguese_variants(self):
+        self.assertTrue(SupremaAgent._is_self_update_request(
+            "Me diz o que você sabe sobre atualizações?"
+        ))
+        self.assertTrue(SupremaAgent._is_self_update_request(
+            "Mas você não mencionou nada, quais são as atualizações?"
+        ))
+
+    def test_explicit_agent_commands_are_routed_without_false_positive(self):
+        self.assertEqual(
+            SupremaAgent._requested_agent_for_delegation(
+                "Consulte o Codex para revisar esta implementação."
+            ),
+            "codex",
+        )
+        self.assertEqual(
+            SupremaAgent._requested_agent_for_delegation(
+                "Peça ao Goose para investigar esse erro."
+            ),
+            "goose",
+        )
+        self.assertIsNone(SupremaAgent._requested_agent_for_delegation(
+            "Ela tem que aprender a chamar os outros agentes e transmitir informações também."
+        ))
+        self.assertIsNone(SupremaAgent._requested_agent_for_delegation(
+            "Como funciona o Copilot?"
+        ))
+
+    def test_agent_handoff_contains_recent_conversation_and_project_state(self):
+        agent = SupremaAgent.__new__(SupremaAgent)
+        agent.memory = Mock()
+        agent.memory.recent.return_value = [
+            {"role": "user", "content": "O projeto usa Python e roda no CachyOS."},
+            {"role": "assistant", "content": "Já decidimos preservar a interface TUI."},
+            {"role": "user", "content": "Revise o fluxo de delegação."},
+        ]
+        agent.tools = Mock()
+        agent.tools.project_context.return_value = (
+            "repositório GitHub padrão: Myrroth/IA-Suprema; "
+            "branch Git local atual: feat/web-control-prototype; commit: abc123"
+        )
+        action = {
+            "kind": "action",
+            "tool": "delegate_code_task",
+            "arguments": {"prompt": "Investigue e corrija o problema de delegação.", "agent_id": "codex"},
+            "reason": "Consultar Codex",
+        }
+
+        prepared = agent._prepare_agent_handoff(action)
+        prompt = prepared["arguments"]["prompt"]
+
+        self.assertIn("OBJETIVO E INSTRUÇÕES PRINCIPAIS", prompt)
+        self.assertIn("Investigue e corrija o problema de delegação.", prompt)
+        self.assertIn("Já decidimos preservar a interface TUI.", prompt)
+        self.assertIn("Myrroth/IA-Suprema", prompt)
+        self.assertIn("feat/web-control-prototype", prompt)
+        self.assertIn("PROTOCOLO DE RETORNO", prompt)
+
+    def test_agent_handoff_redacts_common_credentials(self):
+        agent = SupremaAgent.__new__(SupremaAgent)
+        agent.memory = Mock()
+        token = "ghp_" + ("A" * 32)
+        agent.memory.recent.return_value = [
+            {"role": "user", "content": f"senha=nao-compartilhar token={token}"},
+        ]
+        agent.tools = Mock()
+        agent.tools.project_context.return_value = "branch: test"
+        action = {
+            "kind": "action",
+            "tool": "delegate_code_task",
+            "arguments": {"prompt": "Analise a falha.", "agent_id": "auto"},
+            "reason": "Delegar",
+        }
+
+        prompt = agent._prepare_agent_handoff(action)["arguments"]["prompt"]
+
+        self.assertNotIn("nao-compartilhar", prompt)
+        self.assertNotIn(token, prompt)
+        self.assertIn("[CREDENCIAL REMOVIDA]", prompt)
+
+    def test_second_agent_receives_previous_agent_result_as_context(self):
+        agent = SupremaAgent.__new__(SupremaAgent)
+        agent.memory = Mock()
+        agent.memory.recent.return_value = [
+            {"role": "user", "content": "Corrija o bug."},
+            {"role": "user", "content": (
+                "[RESULTADO DA FERRAMENTA APROVADA: delegate_code_task]\n"
+                "O Codex encontrou a causa no módulo de roteamento e propôs uma correção."
+            )},
+        ]
+        agent.tools = Mock()
+        agent.tools.project_context.return_value = "branch: test"
+        action = {
+            "kind": "action",
+            "tool": "delegate_code_task",
+            "arguments": {"prompt": "Revise independentemente a análise do Codex.", "agent_id": "goose"},
+            "reason": "Segunda opinião",
+        }
+
+        prompt = agent._prepare_agent_handoff(action)["arguments"]["prompt"]
+
+        self.assertIn("O Codex encontrou a causa no módulo de roteamento", prompt)
+        self.assertIn("Revise independentemente a análise do Codex.", prompt)
+
+    def test_delegate_preview_shows_context_package_before_authorization(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.messages = []
+        app.pending_action = None
+        app.status = "PRONTA"
+        packaged = "[PACOTE DE CONTEXTO DA LUMA]\nOBJETIVO\nCONTEXTO RECENTE\nbranch: test"
+        action = {
+            "tool": "delegate_code_task",
+            "reason": "Encaminhar ao Codex",
+            "arguments": {"agent_id": "codex", "prompt": packaged},
+        }
+
+        app._show_action(action)
+
+        self.assertIn("Pacote completo de transferência", app.messages[-1].text)
+        self.assertIn("CONTEXTO RECENTE", app.messages[-1].text)
+        self.assertIn("Pressione Y", app.messages[-1].text)
+        self.assertIs(app.pending_action, action)
+
     def test_github_timeout_fallback_keeps_verified_commit_lines(self):
         report = (
             "## Repositório: Myrroth/IA-Suprema\n"
