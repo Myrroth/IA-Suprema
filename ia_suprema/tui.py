@@ -32,10 +32,11 @@ class TerminalLuma:
         self.task_client = LumaTaskClient()
         self.events: queue.Queue[tuple[str, Any]] = queue.Queue()
         self.tools = ToolExecutor(self.settings, self.memory)
-        self.tools.task_submitter = self.task_client.submit
-        self.tools.task_reader = self.task_client.get_task
-        self.tools.task_waiter = self.task_client.wait_for_task
-        self.tools.task_permission_handler = self._request_agent_permission
+        bridge_ready = self.task_client.available
+        self.tools.task_submitter = self.task_client.submit if bridge_ready else None
+        self.tools.task_reader = self.task_client.get_task if bridge_ready else None
+        self.tools.task_waiter = self.task_client.wait_for_task if bridge_ready else None
+        self.tools.task_permission_handler = self._request_agent_permission if bridge_ready else None
         self.agent = SupremaAgent(self.runtime, self.memory, self.tools)
         self.messages = [ChatLine("system", "Luma pronta. Converse em português; Ctrl+C encerra.")]
         self.input_buffer = ""
@@ -131,6 +132,7 @@ class TerminalLuma:
         ))
 
     def _handle_event(self, kind: str, payload: Any) -> None:
+        self.scroll_offset = 0
         if kind == "response":
             self.busy = False
             if payload.get("kind") == "action":
