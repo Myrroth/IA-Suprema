@@ -393,16 +393,11 @@ def create_app(
             raise HTTPException(status_code=503, detail=str(exc)[:1200]) from exc
 
     @app.post("/api/luma/action", dependencies=[Depends(require_login)])
-    async def luma_action(payload: LumaActionPayload):
-        app.state.luma.bind_event_loop(asyncio.get_running_loop())
-        try:
-            if payload.approved:
-                return await asyncio.to_thread(app.state.luma.approve_pending)
-            return await asyncio.to_thread(app.state.luma.reject_pending)
-        except SafetyError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(status_code=503, detail=str(exc)[:1200]) from exc
+    async def luma_action(_payload: LumaActionPayload):
+        raise HTTPException(
+            status_code=403,
+            detail="Ações só podem ser autorizadas ou recusadas na TUI local do notebook.",
+        )
 
     @app.get("/brain")
     async def brain_page():
