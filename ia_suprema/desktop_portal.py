@@ -400,6 +400,7 @@ class DesktopPortal:
     async def _enable_input(self) -> dict[str, int]:
         await self._open_session(with_input=True)
         if self._devices & 3 != 3:
+            await self._close_session()
             raise RuntimeError(
                 "O portal não concedeu teclado e ponteiro. Sem os dois dispositivos, o controle visual permanece desligado."
             )
