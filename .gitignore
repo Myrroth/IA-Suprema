@@ -238,3 +238,11 @@ evals/results/
 
 # Worktrees temporários para tarefas delegadas do cérebro IA-Suprema
 .suprema-worktrees/
+
+
+# Artefatos locais do treinamento; pesos e checkpoints nunca entram no Git
+training/prepared/
+training/runs/
+training/checkpoints/
+*.safetensors
+*.adapter_model.bin

@@ -107,3 +107,15 @@ Referências de implementação:
 - [Notebook Colab para Qwen3.5-2B](https://colab.research.google.com/github/unslothai/notebooks/blob/main/nb/Qwen3_5_%282B%29_Vision.ipynb)
 
 O fine-tuning não será considerado concluído até que exista um adaptador treinado, seus logs/loss, métricas em validação e um novo GGUF validado. Nenhum peso foi alterado nesta etapa; as melhorias de raciocínio adaptativo são mudanças no runtime, não treinamento dos pesos.
+
+
+
+## Pipeline de fine-tuning versionado
+
+A base de dados inicial, o validador, o split treino/validação/teste e o notebook Colab estão em [training/README.md](../training/README.md). Execute `python scripts/prepare_sft_dataset.py` antes de enviar os arquivos ao Colab.
+
+O corpus de partida possui 40 exemplos (80% reasoning-style). Ele serve para conferir o formato e executar um smoke test de dois passos; não é grande o suficiente para alegar melhoria de capacidade geral. O notebook exige 500 exemplos de treino, 50 de validação e 50 de teste antes de liberar o treino real. Aumente o conjunto com exemplos revisados, sem incluir credenciais, dados privados ou respostas de cadeia de pensamento privada.
+
+O notebook usa Qwen3.5-2B em BF16/FP16 com LoRA e desativa treinamento das camadas visuais porque os exemplos atuais são textuais. QLoRA 4-bit não é recomendado no guia atual do Unsloth para Qwen3.5. O export é Q4_K_M para inferência CPU; preserve todo artefato auxiliar multimodal (por exemplo, `mmproj`) quando gerado e necessário.
+
+**Estado:** os artefatos do pipeline estão no Git; o treinamento de produção ainda depende de expandir os exemplos e executar o Colab com GPU. Não há adaptador treinado nem peso alterado até que logs, métricas no teste isolado e GGUF exportado tenham sido validados.
