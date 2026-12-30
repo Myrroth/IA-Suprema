@@ -158,3 +158,138 @@ def inspect_accessible_desktop(
     if len(result) > MAX_OUTPUT_CHARS:
         result = result[:MAX_OUTPUT_CHARS].rstrip() + "\n… saída limitada."
     return result
+
+
+def control_accessible_desktop(
+    window_name: str,
+    control_name: str,
+    action: str,
+    text: str = "",
+    accessibility_module: Any | None = None,
+) -> str:
+    """Activate one named accessible control or set text in a non-password field."""
+    window_name = _clean_label(window_name, 100)
+    control_name = _clean_label(control_name, 100)
+    if not window_name or not control_name:
+        raise RuntimeError("Informe o nome exato da janela e do controle.")
+    if action not in {"activate", "set_text"}:
+        raise RuntimeError("Ação de desktop não permitida. Use activate ou set_text.")
+    if action == "set_text":
+        if not isinstance(text, str) or not text or len(text) > 4000 or "\x00" in text:
+            raise RuntimeError("O texto precisa ter de 1 a 4.000 caracteres e não pode conter NUL.")
+    elif text:
+        raise RuntimeError("A ação activate não aceita o argumento text.")
+
+    if accessibility_module is None:
+        try:
+            import pyatspi as accessibility_module
+        except ImportError as exc:
+            raise RuntimeError(
+                "O leitor AT-SPI não está instalado. No CachyOS/Arch, execute "
+                "'sudo pacman -S --needed at-spi2-core python-atspi'."
+            ) from exc
+    try:
+        desktop = accessibility_module.Registry.getDesktop(0)
+    except Exception as exc:
+        raise RuntimeError("Não consegui acessar a árvore de acessibilidade AT-SPI.") from exc
+
+    def name_of(item: Any) -> str:
+        try:
+            return _clean_label(item.getName(), 100)
+        except Exception:
+            return ""
+
+    def children(item: Any) -> list[Any]:
+        try:
+            count = min(32, max(0, int(item.getChildCount())))
+        except Exception:
+            return []
+        found = []
+        for index in range(count):
+            try:
+                found.append(item.getChildAtIndex(index))
+            except Exception:
+                continue
+        return found
+
+    stack = [(desktop, 0)]
+    window = None
+    visited = 0
+    while stack and visited < 250:
+        item, depth = stack.pop()
+        visited += 1
+        role = _role_name(item).casefold()
+        if name_of(item).casefold() == window_name.casefold() and (
+            "frame" in role or "window" in role or "application" in role
+        ):
+            window = item
+            break
+        if depth < 8:
+            stack.extend((child, depth + 1) for child in children(item))
+    if window is None:
+        raise RuntimeError(
+            f"Não encontrei uma janela acessível chamada '{window_name}'. "
+            "Use inspect_desktop para conferir os nomes exportados."
+        )
+
+    matches = []
+    stack = [(window, 0)]
+    visited = 0
+    while stack and visited < 250:
+        item, depth = stack.pop()
+        visited += 1
+        if item is not window and name_of(item).casefold() == control_name.casefold():
+            matches.append(item)
+        if depth < 8:
+            stack.extend((child, depth + 1) for child in children(item))
+    if not matches:
+        raise RuntimeError(
+            f"Não encontrei o controle '{control_name}' na janela '{window_name}'."
+        )
+    if len(matches) > 1:
+        raise RuntimeError(
+            f"Há {len(matches)} controles chamados '{control_name}'. "
+            "A ação foi cancelada por ambiguidade."
+        )
+
+    target = matches[0]
+    role = _role_name(target).casefold()
+    if "password" in role or "secure" in role:
+        raise RuntimeError("Campos de senha ou controles seguros nunca podem ser manipulados.")
+
+    if action == "activate":
+        if not any(marker in role for marker in (
+            "button", "menu item", "check box", "radio button", "link", "tab",
+        )):
+            raise RuntimeError(
+                f"O controle '{control_name}' não é um botão, item de menu, link ou opção ativável."
+            )
+        try:
+            interface = target.queryAction()
+            count = int(interface.nActions)
+            candidates = []
+            for index in range(count):
+                action_name = str(interface.getName(index)).casefold()
+                if any(word in action_name for word in ("click", "press", "activate", "open")):
+                    candidates.append(index)
+            if len(candidates) != 1:
+                raise RuntimeError("O controle não expõe uma ação de ativação única.")
+            if not interface.doAction(candidates[0]):
+                raise RuntimeError("O aplicativo recusou a ativação do controle.")
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            raise RuntimeError("Não foi possível ativar o controle pela interface AT-SPI.") from exc
+        return f"Controle '{control_name}' ativado na janela '{window_name}'."
+
+    if not any(marker in role for marker in ("entry", "text", "editable", "combo box")):
+        raise RuntimeError("O controle escolhido não é um campo de texto editável.")
+    try:
+        editable = target.queryEditableText()
+        if not editable.setTextContents(text):
+            raise RuntimeError("O aplicativo recusou o texto informado.")
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        raise RuntimeError("Não foi possível preencher o campo pela interface AT-SPI.") from exc
+    return f"Campo '{control_name}' preenchido na janela '{window_name}'. O conteúdo não foi relido."
