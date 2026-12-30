@@ -409,7 +409,7 @@ class ToolSecurityTests(unittest.TestCase):
         result = self.tools.execute("search_text", {"path": str(self.root), "query": "answer"})
         self.assertIn("source.py:1", result)
 
-def test_inspect_project_tree_lists_nested_files_and_excludes_generated_directories(self):
+    def test_inspect_project_tree_lists_nested_files_and_excludes_generated_directories(self):
         source = self.root / "src" / "nested"
         source.mkdir(parents=True)
         (source / "module.py").write_text("value = 1\n", encoding="utf-8")
