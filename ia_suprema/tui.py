@@ -498,6 +498,80 @@ class TerminalLuma:
                 self.messages.append(ChatLine("system", "Voz local desativada. O chat por texto continua disponível."))
                 self.status = "PRONTA"
             return True
+        if command == "/tela" and argument.casefold() in {"on", "off", "status"}:
+            mode = argument.casefold()
+            if mode == "status":
+                state = "ativa" if self.settings.screen_capture_enabled else "desativada"
+                control = "ativo" if self.settings.desktop_visual_control_enabled else "desativado"
+                self.messages.append(ChatLine(
+                    "system", f"Captura de tela: {state}. Controle visual: {control}."
+                ))
+                return True
+            if mode == "off":
+                self.settings.screen_capture_enabled = False
+                self.settings.desktop_visual_control_enabled = False
+                self.settings.save()
+                self.tools.close_desktop_portal()
+                self.messages.append(ChatLine(
+                    "system", "Captura da tela e permissões de entrada revogadas. A sessão do portal foi encerrada."
+                ))
+                self.status = "PRONTA"
+                return True
+            self.settings.screen_capture_enabled = True
+            self.settings.desktop_visual_control_enabled = False
+            self.settings.save()
+            self.status = "SOLICITANDO ACESSO À TELA"
+            try:
+                _image, info = self.tools.capture_desktop_image()
+                self.messages.append(ChatLine(
+                    "system",
+                    "Captura local autorizada. A Luma pode observar um quadro sob demanda "
+                    f"({info.get('image_width')}x{info.get('image_height')}); imagens não são salvas."
+                ))
+            except Exception as exc:
+                self.settings.screen_capture_enabled = False
+                self.settings.desktop_visual_control_enabled = False
+                self.settings.save()
+                self.tools.close_desktop_portal()
+                self.messages.append(ChatLine("error", "Não consegui habilitar a captura: " + str(exc)[:500]))
+            self.status = "PRONTA"
+            return True
+        if command == "/controle-visual" and argument.casefold() in {"on", "off", "status"}:
+            mode = argument.casefold()
+            if mode == "status":
+                state = "ativo" if self.settings.desktop_visual_control_enabled else "desativado"
+                self.messages.append(ChatLine("system", f"Controle visual: {state}."))
+                return True
+            if mode == "off":
+                self.settings.desktop_visual_control_enabled = False
+                self.settings.save()
+                try:
+                    self.tools.disable_desktop_visual_control()
+                    message = "Controle visual revogado; a sessão de teclado/ponteiro foi fechada."
+                except Exception as exc:
+                    message = "Controle visual desativado na Luma; aviso ao fechar o portal: " + str(exc)[:300]
+                self.messages.append(ChatLine("system", message))
+                self.status = "PRONTA"
+                return True
+            if not self.settings.screen_capture_enabled:
+                self.messages.append(ChatLine("error", "Ative /tela on primeiro."))
+                return True
+            self.status = "SOLICITANDO TECLADO E PONTEIRO"
+            try:
+                info = self.tools.enable_desktop_visual_control()
+                self.settings.desktop_visual_control_enabled = True
+                self.settings.save()
+                self.messages.append(ChatLine(
+                    "system",
+                    "Controle visual autorizado pelo portal. Cada clique, rolagem ou atalho continuará exigindo Y. "
+                    f"Área lógica: {info.get('logical_width')}x{info.get('logical_height')}."
+                ))
+            except Exception as exc:
+                self.settings.desktop_visual_control_enabled = False
+                self.settings.save()
+                self.messages.append(ChatLine("error", "Não consegui habilitar o controle visual: " + str(exc)[:500]))
+            self.status = "PRONTA"
+            return True
         if command == "/desktop" and argument.casefold() in {"on", "off"}:
             enabled = argument.casefold() == "on"
             self.settings.desktop_access_enabled = enabled
@@ -547,6 +621,8 @@ class TerminalLuma:
                 "abre uma conversa; /metricas mostra o desempenho das ferramentas; /voz on|off "
                 "ativa ou desativa microfone e fala; /desktop on|off controla AT-SPI; "
                 "/desktop-text-auto on|off autoriza preenchimento não sensível; "
+                "/tela on|off|status autoriza captura visual pelo portal KDE; "
+                "/controle-visual on|off|status autoriza mouse/teclado pelo portal, com Y por ação; "
                 "/agentes-auto on|off autoriza delegação persistente; /ajuda mostra esta ajuda.",
             ))
             self.status = "PRONTA"
