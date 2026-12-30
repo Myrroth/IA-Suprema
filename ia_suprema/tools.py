@@ -50,6 +50,7 @@ def _reject_sensitive_memory(key: str, value: str) -> None:
 
 TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "list_directory", "description": "Lista uma pasta aprovada.", "arguments": {"path": "caminho da pasta"}},
+    {"name": "inspect_project_tree", "description": "Gera um inventário recursivo somente leitura de um projeto aprovado, com arquivos, pastas, contagens e indicação explícita de truncamento. Ignora apenas diretórios de controle de versão, dependências e artefatos gerados.", "arguments": {"path": "raiz do projeto aprovada"}},
     {"name": "analyze_storage", "description": "Analisa somente leitura o espaço ocupado dentro de uma pasta aprovada; mostra uso do volume, maiores pastas de primeiro nível e maiores arquivos. Não apaga nem altera nada.", "arguments": {"path": "pasta aprovada para analisar"}},
     {"name": "analyze_memory", "description": "Consulta somente leitura a RAM física, memória disponível, cache, swap e os 10 processos com maior uso de RAM. Não altera nada e não precisa de pasta aprovada.", "arguments": {}},
     {"name": "analyze_tool_metrics", "description": "Mostra chamadas, taxa de sucesso e latência média/p95/máxima das ferramentas da Luma. Somente leitura.", "arguments": {}},
@@ -992,6 +993,82 @@ class ToolExecutor:
         if len(items) > 100:
             lines.append(f"... e mais {len(items) - 100} itens.")
         return "\n".join(lines) or "A pasta está vazia."
+
+def _tool_inspect_project_tree(self, path: str) -> str:
+        """Build a bounded, recursive inventory without following symlinks."""
+        root = self.resolve_path(path, must_exist=True)
+        if not root.is_dir():
+            raise SafetyError("A raiz do projeto não é uma pasta.")
+
+        ignored_directories = {
+            ".git", ".hg", ".svn", ".venv", "venv", "env",
+            "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache",
+            ".ruff_cache", ".cache", ".tox", ".nox", "build", "dist",
+            ".suprema-worktrees",
+        }
+        entries: list[str] = []
+        directory_count = 0
+        file_count = 0
+        ignored_count = 0
+        inaccessible_count = 0
+        truncated = False
+        max_entries = 2500
+        max_output_characters = 48000
+        started = time.monotonic()
+
+        def on_walk_error(_error: OSError) -> None:
+            nonlocal inaccessible_count
+            inaccessible_count += 1
+
+        for current, directories, filenames in os.walk(
+            root, topdown=True, followlinks=False, onerror=on_walk_error,
+        ):
+            directories.sort(key=str.casefold)
+            filenames.sort(key=str.casefold)
+            ignored = [name for name in directories if name in ignored_directories]
+            ignored_count += len(ignored)
+            directories[:] = [name for name in directories if name not in ignored_directories]
+            base = Path(current)
+
+            for name in directories:
+                relative = (base / name).relative_to(root).as_posix()
+                entries.append(f"[PASTA] {relative}/")
+                directory_count += 1
+                if len(entries) >= max_entries or time.monotonic() - started >= 10:
+                    truncated = True
+                    break
+            if truncated:
+                break
+
+            for name in filenames:
+                relative = (base / name).relative_to(root).as_posix()
+                entries.append(f"[ARQUIVO] {relative}")
+                file_count += 1
+                if len(entries) >= max_entries or time.monotonic() - started >= 10:
+                    truncated = True
+                    break
+            if truncated:
+                break
+
+            if sum(len(item) + 1 for item in entries) > max_output_characters:
+                truncated = True
+                break
+
+        header = [
+            f"INVENTÁRIO DO PROJETO: {root}",
+            f"Pastas: {directory_count} | Arquivos: {file_count} | Entradas listadas: {len(entries)}",
+            f"Diretórios ignorados por serem dependências/controle de versão/artefatos: {ignored_count}",
+        ]
+        if inaccessible_count:
+            header.append(f"AVISO: {inaccessible_count} diretório(s) não puderam ser lidos.")
+        if truncated:
+            header.append(
+                "INVENTÁRIO PARCIAL: limite de 2.500 entradas, 48.000 caracteres ou 10 segundos atingido. "
+                "Não afirme que a lista está completa."
+            )
+        else:
+            header.append("INVENTÁRIO COMPLETO dentro do escopo visível e das exclusões documentadas.")
+        return "\n".join([*header, "--- ÁRVORE ---", *entries])
 
     def _tool_read_file(self, path: str, start_line: str = "", end_line: str = "") -> str:
         target = self.resolve_path(path, must_exist=True)
