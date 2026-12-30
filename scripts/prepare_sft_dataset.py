@@ -10,7 +10,6 @@ import hashlib
 import json
 import random
 import re
-from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +34,7 @@ ALLOWED_TOOLS = {
 SECRET_PATTERNS = [
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----", re.I),
     re.compile(r"\b(?:api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret)\s*[:=]\s*\S+", re.I),
-    re.compile(r"\b(?:senha|password|passphrase)\s*[:=]\s*\S+", re.I),
+    re.compile(r"\b(?:senha|password|passphrase)\b.{0,32}(?:é|e|=|:)\s*['"`]?\S+", re.I),
     re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{16,}", re.I),
     re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I),
 ]
@@ -84,7 +83,9 @@ def validate_rows(rows: list[dict[str, Any]], min_examples: int, min_ratio: floa
         messages = row.get("messages")
         if not isinstance(messages, list) or len(messages) < 3:
             fail(f"{identifier}: messages precisa ter system, user e assistant")
-        roles = [message.get("role") for message in messages if isinstance(message, dict)]
+        if not all(isinstance(message, dict) for message in messages):
+            fail(f"{identifier}: cada mensagem precisa ser um objeto")
+        roles = [message.get("role") for message in messages]
         if roles != ["system", "user", "assistant"]:
             fail(f"{identifier}: use exatamente as mensagens system, user e assistant")
         if any(not isinstance(message.get("content"), str) or not message["content"].strip()
