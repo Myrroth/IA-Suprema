@@ -243,6 +243,12 @@ class SupremaAgent:
             for marker in quick_markers
         ):
             return 0
+        medium_markers = (
+            "explique", "explica", "como funciona", "o que significa",
+            "resuma", "resumir", "me ensine", "quero aprender",
+        )
+        if any(marker in normalized for marker in medium_markers):
+            return 256
         if len(normalized) <= 70:
             return 0
         return 256
