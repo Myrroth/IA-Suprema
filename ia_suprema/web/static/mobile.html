@@ -52,8 +52,8 @@ let busy=false;
 let lastHistorySignature="";
 let syncTimer=null;
 function add(role,text,scroll=true){const el=document.createElement("div");el.className="msg "+role;el.textContent=text;$("log").append(el);if(scroll)$("log").scrollTop=$("log").scrollHeight}
-function renderHistory(messages){const signature=JSON.stringify(messages||[]);if(signature===lastHistorySignature)return;const nearBottom=$("log").scrollHeight-$("log").scrollTop-$("log").clientHeight<90;$("log").replaceChildren();for(const m of messages||[])add(m.role==="user"?"user":"assistant",m.content,false);lastHistorySignature=signature;if(nearBottom)$("log").scrollTop=$("log").scrollHeight;}
-async function refreshHistory(force=false){if(busy&&!force)return;const d=await api("/api/luma/history");renderHistory(d.messages||[]);}
+function renderHistory(messages){const signature=JSON.stringify(messages||[]);if(signature===lastHistorySignature)return false;const nearBottom=$("log").scrollHeight-$("log").scrollTop-$("log").clientHeight<90;$("log").replaceChildren();for(const m of messages||[])add(m.role==="user"?"user":"assistant",m.content,false);lastHistorySignature=signature;if(nearBottom)$("log").scrollTop=$("log").scrollHeight;return true;}
+async function refreshHistory(force=false){if(busy&&!force)return;const d=await api("/api/luma/history");const changed=renderHistory(d.messages||[]);if(changed&&!busy&&($("notice").textContent.startsWith("Ação aguardando")||$("notice").textContent.startsWith("Reconectando")))$("notice").textContent="";}
 function startSync(){if(syncTimer!==null)clearInterval(syncTimer);syncTimer=setInterval(()=>{if(document.hidden||busy)return;refreshHistory().catch(()=>{$("notice").textContent="Reconectando à Luma…";});},1500);}
 function connected(){ $("login").style.display="none";$("chat").style.display="flex";$("logout").hidden=false; }
 async function load(){const d=await api("/api/luma/history");renderHistory(d.messages||[]);connected();startSync();}
