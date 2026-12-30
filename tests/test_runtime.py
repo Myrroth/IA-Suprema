@@ -7,7 +7,7 @@ from ia_suprema.runtime import LocalModelRuntime
 
 
 class RuntimeReasoningTests(unittest.TestCase):
-    def _run_chat(self, supported: bool, budget: int, response_tokens: int = 1600):
+    def _run_chat(self, supported: bool, budget: int, response_tokens: int = 2200):
         runtime = LocalModelRuntime(Settings())
         runtime.reasoning_supported = supported
         response = Mock()
@@ -39,7 +39,7 @@ class RuntimeReasoningTests(unittest.TestCase):
     def test_simple_request_can_disable_thinking_without_extra_tokens(self):
         _result, payload = self._run_chat(supported=True, budget=0)
         self.assertEqual(payload["thinking_budget_tokens"], 0)
-        self.assertEqual(payload["max_tokens"], 1600)
+        self.assertEqual(payload["max_tokens"], 2200)
         self.assertEqual(payload["temperature"], 0.25)
 
     def test_older_llama_cpp_uses_compatible_template_toggle(self):
