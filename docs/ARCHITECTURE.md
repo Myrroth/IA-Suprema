@@ -95,6 +95,13 @@ confiáveis e a Luma deve apresentar links para as fontes consultadas.
 Aplicativos externos, Konsole, arquivos e jogos Godot são iniciados por systemd-run em scopes irmãos dentro de app.slice. Assim, não herdam o MemoryMax=4G do processo da IA. Se não for possível criar o scope separado, a ferramenta recusa abrir o aplicativo em vez de colocá-lo dentro do limite da IA.
 
 
+
+A autorização persistente `agent_delegation_autonomous` é desativada por padrão e pode ser
+concedida/revogada com `/agentes-auto on|off`. Quando ativa, permite iniciar a delegação
+e solicitar a revisão de outro agente sem repetir a confirmação inicial. Não aprova pedidos
+de permissão feitos pelos CLIs auxiliares, integração de worktrees, publicação de branches,
+criação de PR ou merge; esses caminhos continuam sujeitos às confirmações normais.
+
 ## Memória, histórico e telemetria
 
 A tabela `messages` guarda contexto operacional do agente; `chat_messages` guarda apenas
