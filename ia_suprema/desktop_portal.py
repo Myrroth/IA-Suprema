@@ -128,6 +128,10 @@ class DesktopPortal:
         self._devices = 0
         self._pending: dict[str, asyncio.Future] = {}
         self._handler: Any = None
+        self._response_match_rule = (
+            "type=\'signal\',sender=\'org.freedesktop.portal.Desktop\',"
+            "interface=\'org.freedesktop.portal.Request\',member=\'Response\'"
+        )
         self._lock = threading.RLock()
 
     def _start_loop(self) -> None:
@@ -187,6 +191,25 @@ class DesktopPortal:
         self._bus = await MessageBus(negotiate_unix_fd=True).connect()
         self._handler = self._on_message
         self._bus.add_message_handler(self._handler)
+        # Low-level dbus-next handlers receive only messages routed by the
+        # daemon. Subscribe to portal Request.Response before issuing requests.
+        match_reply = await self._bus.call(Message(
+            destination="org.freedesktop.DBus",
+            path="/org/freedesktop/DBus",
+            interface="org.freedesktop.DBus",
+            member="AddMatch",
+            signature="s",
+            body=[self._response_match_rule],
+        ))
+        if match_reply.message_type == MessageType.ERROR:
+            self._bus.remove_message_handler(self._handler)
+            self._bus.disconnect()
+            self._bus = None
+            self._handler = None
+            raise RuntimeError(
+                "Não consegui assinar respostas do portal no D-Bus: "
+                + str(match_reply.body[0] if match_reply.body else match_reply.error_name)
+            )
 
     def _on_message(self, message: Any) -> bool:
         if (
@@ -502,6 +525,17 @@ class DesktopPortal:
     async def _close(self) -> None:
         await self._close_session()
         if self._bus is not None:
+            try:
+                await self._bus.call(self._Message(
+                    destination="org.freedesktop.DBus",
+                    path="/org/freedesktop/DBus",
+                    interface="org.freedesktop.DBus",
+                    member="RemoveMatch",
+                    signature="s",
+                    body=[self._response_match_rule],
+                ))
+            except Exception:
+                pass
             try:
                 if self._handler:
                     self._bus.remove_message_handler(self._handler)
