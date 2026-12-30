@@ -68,6 +68,8 @@ class ToolSecurityTests(unittest.TestCase):
             report = json.loads(self.tools.execute("list_available_agents", {}))
         agents = {item["id"]: item for item in report["detected_agents"]}
         self.assertTrue(agents["codex"]["usable_for_task_delegation"])
+        self.assertEqual(agents["codex"]["authentication_status"], "not_checked")
+        self.assertFalse(agents["codex"]["connector_handshake_verified"])
         self.assertTrue(agents["claude"]["installed"])
         self.assertFalse(agents["claude"]["usable_for_task_delegation"])
 
@@ -82,6 +84,7 @@ class ToolSecurityTests(unittest.TestCase):
         self.tools.task_submitter = Mock(return_value={
             "task": {"id": task_id, "state": "queued"},
         })
+        self.tools.task_reader = Mock(return_value={"id": task_id, "state": "queued"})
         self.tools.task_waiter = Mock(return_value={
             "id": task_id,
             "state": "completed",
