@@ -18,6 +18,7 @@ from .config import DEFAULT_DB, Settings
 from .memory import ConversationMemory
 from .runtime import LocalModelRuntime
 from .tools import ToolExecutor
+from .voice import VoiceController
 from .web.luma_client import LumaTaskClient
 
 
@@ -74,6 +75,84 @@ class TerminalLuma:
         self.scroll_offset = 0
         self.running = True
         self.screen: Any = None
+        self.voice_controller: VoiceController | None = None
+
+    def _start_voice(self) -> None:
+        try:
+            if self.voice_controller is None:
+                self.voice_controller = VoiceController(
+                    input_device_index=self.settings.voice_input_device_index
+                )
+            self.voice_controller.start()
+            self.voice_controller.set_confirmation_pending(
+                self.pending_action is not None or self.pending_permission is not None
+            )
+            self.status = "INICIANDO VOZ"
+        except Exception as exc:
+            self.messages.append(ChatLine("error", f"Não consegui iniciar a voz: {exc}"))
+            self.status = "VOZ INDISPONÍVEL"
+
+    def _stop_voice(self) -> None:
+        if self.voice_controller is not None:
+            try:
+                self.voice_controller.set_confirmation_pending(False)
+                self.voice_controller.stop()
+            except Exception as exc:
+                self.messages.append(ChatLine("error", f"Falha ao parar a voz: {exc}"))
+        self.status = "PRONTA"
+
+    def _speak(self, text: str) -> None:
+        if self.voice_controller is not None and self.voice_controller.running:
+            try:
+                self.voice_controller.speak(text)
+            except Exception as exc:
+                self.messages.append(ChatLine("error", f"Falha na síntese de voz: {exc}"))
+
+    def _set_voice_confirmation(self, pending: bool) -> None:
+        if self.voice_controller is not None:
+            self.voice_controller.set_confirmation_pending(pending)
+
+    def _handle_voice_event(self, event: str, payload: str = "") -> None:
+        if event == "command":
+            if self.busy or self.pending_action is not None or self.pending_permission is not None:
+                self.messages.append(ChatLine("system", "Comando de voz ignorado: Luma ainda está ocupada."))
+                return
+            self.input_buffer = payload
+            self._submit_input()
+        elif event == "confirm":
+            if self.pending_action is not None or self.pending_permission is not None:
+                self._approve_action()
+            else:
+                self.messages.append(ChatLine("system", "Não há ação aguardando confirmação."))
+        elif event == "cancel":
+            if self.pending_action is not None or self.pending_permission is not None:
+                self._reject_action()
+            else:
+                self.messages.append(ChatLine("system", "Não há ação aguardando cancelamento."))
+        elif event == "wake":
+            if not self.busy and self.pending_action is None and self.pending_permission is None:
+                self.status = "OUVINDO"
+        elif event == "listening":
+            if not self.busy and self.pending_action is None and self.pending_permission is None:
+                self.status = "OUVINDO"
+        elif event == "interrupted":
+            if not self.busy:
+                self.status = "OUVINDO"
+        elif event == "error":
+            self.messages.append(ChatLine("error", f"Voz: {payload}"))
+            self.status = "VOZ INDISPONÍVEL"
+        elif event == "speech_fallback":
+            self.messages.append(ChatLine("system", "Síntese neural indisponível; usando voz de fallback."))
+
+    def _poll_voice_events(self) -> None:
+        if self.voice_controller is None:
+            return
+        while True:
+            try:
+                event, payload = self.voice_controller.events.get_nowait()
+            except queue.Empty:
+                break
+            self._handle_voice_event(event, payload)
 
     def _request_agent_permission(self, permission: dict[str, Any]) -> bool:
         event = threading.Event()
