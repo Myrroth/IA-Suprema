@@ -1,6 +1,6 @@
 import json
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from ia_suprema.config import Settings
 from ia_suprema.runtime import LocalModelRuntime
@@ -14,9 +14,9 @@ class RuntimeReasoningTests(unittest.TestCase):
         response.read.return_value = json.dumps({
             "choices": [{"message": {"content": "{\"kind\":\"message\",\"text\":\"ok\"}"}}]
         }).encode("utf-8")
-        manager = Mock()
-        manager.__enter__ = Mock(return_value=response)
-        manager.__exit__ = Mock(return_value=False)
+        manager = MagicMock()
+        manager.__enter__.return_value = response
+        manager.__exit__.return_value = False
         with patch("ia_suprema.runtime.urllib.request.urlopen", return_value=manager) as urlopen:
             result = runtime.chat(
                 [{"role": "user", "content": "Analise este problema."}],
