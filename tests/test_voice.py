@@ -1,4 +1,5 @@
 import tempfile
+import time
 import unittest
 import zipfile
 from unittest.mock import patch
@@ -233,6 +234,15 @@ class VoiceEchoSafetyTests(unittest.TestCase):
             self.assertTrue(controller._handle_speech_echo("Luma"))
             stop.assert_called_once()
         self.assertEqual(controller.events.get_nowait(), ("interrupted", ""))
+        self.assertEqual(controller.events.get_nowait(), ("wake", ""))
+
+
+    def test_recent_tts_echo_cannot_confirm_after_playback_ends(self):
+        controller = VoiceController()
+        controller._last_speech_end = time.monotonic()
+        self.assertTrue(controller._handle_speech_echo("confirmar ação"))
+        self.assertTrue(controller.events.empty())
+        self.assertTrue(controller._handle_speech_echo("Luma"))
         self.assertEqual(controller.events.get_nowait(), ("wake", ""))
 
 if __name__ == "__main__":
