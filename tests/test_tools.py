@@ -71,6 +71,40 @@ class ToolSecurityTests(unittest.TestCase):
         self.assertTrue(agents["claude"]["installed"])
         self.assertFalse(agents["claude"]["usable_for_task_delegation"])
 
+    def test_delegate_task_transmits_context_and_returns_the_agent_result(self):
+        task_id = "0123456789ab"
+        handoff = (
+            "[PACOTE DE CONTEXTO DA LUMA]\n"
+            "OBJETIVO: revisar a implementação\n"
+            "CONTEXTO: decisão anterior preserva a TUI\n"
+            "CRITÉRIOS: relatar testes e limitações"
+        )
+        self.tools.task_submitter = Mock(return_value={
+            "task": {"id": task_id, "state": "queued"},
+        })
+        self.tools.task_waiter = Mock(return_value={
+            "id": task_id,
+            "state": "completed",
+            "agent_id": "codex",
+            "branch": "ia-suprema/task-" + task_id,
+            "result": "A implementação foi revisada e os testes passaram.",
+            "diff_check": "passed",
+            "diff": "diff --git a/example.py b/example.py",
+        })
+        self.tools.task_permission_handler = lambda _permission: False
+
+        result = json.loads(self.tools.execute("delegate_code_task", {
+            "prompt": handoff,
+            "agent_id": "codex",
+        }))
+
+        self.tools.task_submitter.assert_called_once_with(handoff, "codex")
+        self.tools.task_waiter.assert_called_once()
+        self.assertEqual(result["state"], "completed")
+        self.assertEqual(result["agent_id"], "codex")
+        self.assertEqual(result["diff_check"], "passed")
+        self.assertIn("testes passaram", result["result"])
+
     def test_integrate_delegated_task_requires_completed_verified_task(self):
         task_id = "0123456789ab"
         self.tools.task_reader = lambda _requested: {
