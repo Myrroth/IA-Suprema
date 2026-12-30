@@ -813,7 +813,7 @@ class ToolExecutor:
         available_tools = []
         for item in TOOL_CATALOG:
             name = item["name"]
-            if name in {"inspect_desktop", "control_desktop"} and not self.settings.desktop_access_enabled:
+            if name in {"inspect_desktop", "control_desktop", "manage_window"} and not self.settings.desktop_access_enabled:
                 continue
             if name in {"delegate_code_task", "get_delegated_task"} and self.task_submitter is None:
                 continue
