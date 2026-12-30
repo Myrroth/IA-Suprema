@@ -242,7 +242,7 @@ class TerminalInterfaceTests(unittest.TestCase):
         prepared = agent._prepare_agent_handoff(action)
         prompt = prepared["arguments"]["prompt"]
 
-        self.assertEqual(prompt, task)
+        self.assertEqual(prompt, task.strip())
         self.assertIn("contexto adicional foi omitido", prepared["reason"].lower())
         self.assertLessEqual(len(prompt), 12000)
 
