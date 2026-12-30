@@ -31,6 +31,14 @@ class LumaWebService:
     def bind_event_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
 
+    def _refresh_settings(self) -> None:
+        """Reload persistent permissions so terminal and companion honor the same consent."""
+        current = Settings.load()
+        self.settings = current
+        self.tools.settings = current
+        if self.agent is not None:
+            self.agent.tools.settings = current
+
     def _ensure_agent(self) -> SupremaAgent:
         # start() reuses a healthy loopback llama-server when desktop Luma
         # already loaded the model; it never exposes inference beyond localhost.
@@ -68,6 +76,7 @@ class LumaWebService:
 
     def respond(self, message: str) -> dict[str, Any]:
         with self._lock:
+            self._refresh_settings()
             agent = self._ensure_agent()
             self.memory.record_chat_message("user", message)
             result = agent.respond(message)
@@ -77,6 +86,7 @@ class LumaWebService:
 
     def approve_pending(self) -> dict[str, Any]:
         with self._lock:
+            self._refresh_settings()
             agent = self._ensure_agent()
             pending = agent._pending_action
             if pending is None:
