@@ -56,7 +56,7 @@ def _inline_segments(text: str, *, streaming: bool = False,
 
     while cursor < len(text):
         if "md_code" not in inherited:
-            link = re.search(r"(!?)\\[([^\\]]+)\\]\\(([^)]+)\\)", text[cursor:])
+            link = re.search(r"(!?)\[([^\]]+)\]\(([^)]+)\)", text[cursor:])
             if link:
                 opening_index = None
                 for index in range(cursor, len(text)):
