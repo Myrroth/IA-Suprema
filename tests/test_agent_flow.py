@@ -554,5 +554,29 @@ class AgentFlowTests(unittest.TestCase):
             runtime.message_batches[0][1]["content"],
         )
 
+
+    def test_agent_delegation_requires_persistent_consent(self):
+        agent, _runtime = self.make_agent([message("unused")])
+        action = {
+            "kind": "action",
+            "tool": "delegate_code_task",
+            "arguments": {"prompt": "Revisar o projeto", "agent_id": "codex"},
+            "reason": "Delegar implementação e revisão",
+        }
+        agent.execute_approved = Mock(
+            return_value={"next": {"kind": "message", "text": "Revisão concluída."}}
+        )
+        self.tools.settings.autonomous_mode = True
+        self.tools.settings.agent_delegation_autonomous = False
+        pending = agent._run_autonomous_chain(action)
+        self.assertEqual(pending["kind"], "action")
+        agent.execute_approved.assert_not_called()
+
+        self.tools.settings.agent_delegation_autonomous = True
+        completed = agent._run_autonomous_chain(action)
+        self.assertEqual(completed["kind"], "message")
+        agent.execute_approved.assert_called_once()
+        self.assertIn("delegate_code_task", AUTONOMOUS_TOOL_NAMES)
+
 if __name__ == "__main__":
     unittest.main()
