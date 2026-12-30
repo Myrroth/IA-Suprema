@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import statistics
 import sys
 import time
 import urllib.error
@@ -138,21 +140,31 @@ def build_report(
     results: list[dict[str, Any]],
     elapsed_seconds: float,
     completed_cycles: int,
+    thinking_budget_tokens: int,
     complete: bool,
 ) -> dict[str, Any]:
     total = len(results)
     passed = sum(1 for item in results if item["passed"])
+    latencies = sorted(
+        float(item["seconds"]) for item in results if item.get("seconds") is not None
+    )
+    p50 = statistics.median(latencies) if latencies else 0.0
+    p95 = latencies[max(0, math.ceil(len(latencies) * 0.95) - 1)] if latencies else 0.0
     return {
         "model_endpoint": base_url,
         "workspace": str(workspace),
         "repeat_cycles": repeat,
         "completed_cycles": completed_cycles,
+        "thinking_budget_tokens": thinking_budget_tokens,
         "cases_per_cycle": len(tasks),
         "total_cases": total,
         "passed": passed,
         "failed": total - passed,
         "accuracy": round(passed / total, 4) if total else 0.0,
         "duration_seconds": round(elapsed_seconds, 3),
+        "latency_mean_seconds": round(statistics.mean(latencies), 3) if latencies else 0.0,
+        "latency_p50_seconds": round(p50, 3),
+        "latency_p95_seconds": round(p95, 3),
         "complete": complete,
         "results": results,
     }
@@ -226,7 +238,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         elapsed = time.perf_counter() - started
         interim = build_report(
             args.base_url, workspace, args.repeat, tasks, results,
-            elapsed, completed_cycles, complete=completed_cycles == args.repeat,
+            elapsed, completed_cycles, args.thinking_budget,
+            complete=completed_cycles == args.repeat,
         )
         current_passed = interim["passed"]
         print(
@@ -242,7 +255,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
 
     return build_report(
         args.base_url, workspace, args.repeat, tasks, results,
-        time.perf_counter() - started, completed_cycles, complete=True,
+        time.perf_counter() - started, completed_cycles,
+        args.thinking_budget, complete=True,
     )
 
 
