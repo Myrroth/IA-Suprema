@@ -101,6 +101,11 @@ class TerminalLuma:
             try:
                 self.voice_controller.set_confirmation_pending(False)
                 self.voice_controller.stop()
+                while True:
+                    try:
+                        self.voice_controller.events.get_nowait()
+                    except queue.Empty:
+                        break
             except Exception as exc:
                 self.messages.append(ChatLine("error", f"Falha ao parar a voz: {exc}"))
         self.status = "PRONTA"
