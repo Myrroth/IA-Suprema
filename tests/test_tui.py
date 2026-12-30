@@ -654,5 +654,23 @@ class TerminalInterfaceTests(unittest.TestCase):
         app.voice_controller.stop.assert_called_once()
         app.runtime.stop.assert_called_once()
 
+
+    def test_terminal_speaks_new_assistant_replies_from_mobile_chat_once(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
+            memory.record_chat_message("user", "Pergunta enviada pelo celular.")
+            app = TerminalLuma.__new__(TerminalLuma)
+            app.memory = memory
+            app._last_chat_history = memory.chat_history(120)
+            app.messages = [ChatLine("user", "Pergunta enviada pelo celular.")]
+            app.voice_controller = Mock()
+            app.voice_controller.running = True
+            memory.record_chat_message("assistant", "Resposta sincronizada.")
+
+            app._sync_visible_history()
+            app._sync_visible_history()
+
+            app.voice_controller.speak.assert_called_once_with("Resposta sincronizada.")
+
 if __name__ == "__main__":
     unittest.main()
