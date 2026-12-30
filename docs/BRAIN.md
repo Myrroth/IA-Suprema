@@ -13,6 +13,14 @@ O Cérebro é a infraestrutura de memória, pesquisa e execução da **Luma**. N
 
 O runtime local é carregado quando a TUI inicia. O launcher limita a IA a MemoryHigh=3584M, MemoryMax=4G e MemorySwapMax=0.
 
+## Padrão de qualidade das respostas
+
+A Luma adapta a profundidade ao pedido: perguntas simples continuam curtas; pedidos de auditoria, inventário, explicação detalhada ou análise de projeto exigem investigação proporcional antes da síntese.
+
+Para projetos locais, `inspect_project_tree` gera uma árvore recursiva somente leitura da pasta aprovada, com contagens e indicação explícita de resultado parcial. A ferramenta ignora diretórios de controle de versão, dependências e artefatos de build; portanto, o relatório deve declarar esse escopo. Depois do inventário, a Luma deve ler a documentação e os arquivos de entrada/configuração relevantes, seguir referências com `search_text` e comparar implementação, integração e testes.
+
+As respostas técnicas distinguem código presente, integração no fluxo ativo, cobertura por testes, itens apenas documentados/planejados e comportamento não verificado em execução real. Caminhos, funções, dependências, commits e resultados de testes só podem ser citados quando observados nas fontes consultadas. Inventários e leituras com limites atingidos nunca devem ser apresentados como completos.
+
 ## Ferramentas da Luma
 
 ### Pesquisa na internet
