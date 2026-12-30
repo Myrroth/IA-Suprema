@@ -239,6 +239,7 @@ def markdown_segments(text: str, *, streaming: bool = False, width: int = 100) -
             _append(result, "────────", ("md_rule",))
             if has_newline:
                 _append(result, "\n", ())
+            line_index += 1
             continue
         if heading:
             content = heading.group(2)
