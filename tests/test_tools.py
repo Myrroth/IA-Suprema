@@ -715,7 +715,7 @@ class ToolSecurityTests(unittest.TestCase):
             "control_name": "Nova guia",
             "action": "activate",
         }
-        with self.assertRaisesRegex(SafetyError, "acesso ao desktop está desativado"):
+        with self.assertRaisesRegex(SafetyError, "acesso visual ao desktop está desativado"):
             tools.execute("control_desktop", arguments)
 
         tools.settings.desktop_access_enabled = True
