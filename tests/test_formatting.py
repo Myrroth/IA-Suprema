@@ -63,6 +63,18 @@ class MarkdownFormattingTests(unittest.TestCase):
         self.assertIn("suficientemente", output)
         self.assertIn("várias", output)
 
+    def test_markdown_links_keep_their_destination_visible(self):
+        source = "Leia a [documentação](https://example.com/docs)."
+        segments = markdown_segments(source)
+        output = "".join(value for value, _tags in segments)
+        tags = [tag for _value, segment_tags in segments for tag in segment_tags]
+        self.assertEqual(
+            output,
+            "Leia a documentação <https://example.com/docs>.",
+        )
+        self.assertIn("md_link", tags)
+        self.assertEqual(speech_text(source), "Leia a documentação.")
+
     def test_pipe_table_inside_fenced_code_is_not_parsed_as_a_table(self):
         fence = chr(96) * 3
         source = fence + "text\n| A | B |\n| --- | --- |\n" + fence
