@@ -893,6 +893,50 @@ class ToolSecurityTests(unittest.TestCase):
         self.assertTrue(report["agents"][1]["wait_timed_out"])
         self.assertIn("não terminou", report["agents"][1]["warning"].lower())
 
+    def test_research_team_preserves_codex_report_when_goose_fails_context_limit(self):
+        submitted_prompts = {}
+        tasks = {
+            "goose": {"task": {"id": "111111111111", "state": "queued"}},
+            "codex": {"task": {"id": "222222222222", "state": "queued"}},
+        }
+
+        def submit(prompt, agent_id):
+            submitted_prompts[agent_id] = prompt
+            return tasks[agent_id]
+
+        def wait(task_id, *, permission_handler=None):
+            if task_id == "111111111111":
+                return {
+                    "id": task_id, "state": "failed", "agent_id": "goose",
+                    "error": "Context length exceeded: 4096 tokens.", "result": "", "diff": "",
+                }
+            return {
+                "id": task_id, "state": "completed", "agent_id": "codex",
+                "result": "Fonte verificada: https://example.org/history",
+                "diff": "",
+            }
+
+        self.tools.task_submitter = submit
+        self.tools.task_waiter = wait
+        self.tools.task_permission_handler = lambda _permission: False
+        with patch.object(
+            self.tools, "_tool_list_available_agents",
+            return_value=json.dumps({"delegatable_agents": ["codex", "goose"]}),
+        ):
+            report = json.loads(self.tools.execute("delegate_research_team", {
+                "prompt": "Investigue os Illuminati da Baviera.", "agent_ids": "auto",
+            }))
+
+        self.assertEqual(set(submitted_prompts), {"goose", "codex"})
+        self.assertTrue(all(len(item) <= 6000 for item in submitted_prompts.values()))
+        self.assertTrue(all("até 1.800 caracteres" in item for item in submitted_prompts.values()))
+        self.assertEqual(report["completed"], 1)
+        self.assertTrue(report["partial"])
+        agents = {item["agent_id"]: item for item in report["agents"]}
+        self.assertEqual(agents["goose"]["state"], "failed")
+        self.assertIn("4096 tokens", agents["goose"]["error"])
+        self.assertIn("https://example.org/history", agents["codex"]["result"])
+
     def test_inspect_window_requires_desktop_opt_in_and_returns_window_metadata(self):
         tools = ToolExecutor(Settings(approved_roots=[], desktop_access_enabled=False))
         with self.assertRaisesRegex(SafetyError, "acesso visual ao desktop está desativado"):
