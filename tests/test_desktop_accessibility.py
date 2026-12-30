@@ -1,6 +1,8 @@
 import unittest
 
-from ia_suprema.desktop_accessibility import (\n    control_accessible_desktop, control_accessible_window, inspect_accessible_desktop,\n)
+from ia_suprema.desktop_accessibility import (
+    control_accessible_desktop, control_accessible_window, inspect_accessible_desktop,
+)
 
 
 class FakeStateSet:
