@@ -101,7 +101,7 @@ class ToolExecutor:
         # The terminal Luma client attaches the private local Brain backend when configured.
         self.task_submitter = None
         self.task_reader = None
-        # Desktop Luma can wait for the worker and relay one-time approvals in its own UI.
+        # Terminal Luma waits for the worker and relays one-time approvals in its TUI.
         self.task_waiter = None
         self.task_permission_handler = None
 
