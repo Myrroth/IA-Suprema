@@ -21,7 +21,7 @@ rm -f "$HOME/.local/share/applications/ia-suprema.desktop"
 systemctl --user daemon-reload >/dev/null 2>&1 || true
 
 echo
-echo
 echo "Instalação concluída. Baixe o modelo de linguagem com:"
 echo "  python '$ROOT/scripts/download_model.py'"
-echo "Inicie a interface exclusiva de terminal com: luma"\necho "A interface gráfica antiga não é iniciada nem instalada por este script."
+echo "Inicie a interface exclusiva de terminal com: luma"
+echo "A interface gráfica antiga não é iniciada nem instalada por este script."
