@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from ia_suprema.config import Settings
+from ia_suprema.tools import SafetyError
 from ia_suprema.web.luma import LumaWebService
 
 
@@ -136,16 +137,17 @@ class LumaWebServiceTests(unittest.TestCase):
                 agent = SimpleNamespace(
                     _pending_action=pending,
                     tools=SimpleNamespace(settings=None),
-                    execute_approved=Mock(return_value={
-                        "next": {"kind": "message", "text": "Navegador aberto."}
-                    }),
                     is_autonomous_action=Mock(return_value=False),
                     cancel_chain=Mock(),
                 )
+                def execute_pending(action):
+                    agent._pending_action = None
+                    return {"next": {"kind": "message", "text": "Navegador aberto."}}
+                agent.execute_approved = Mock(side_effect=execute_pending)
                 service.agent = agent
                 service._pending_action_id = "c" * 32
 
-                with self.assertRaisesRegex(Exception, "ação pendente mudou"):
+                with self.assertRaisesRegex(SafetyError, "ação pendente mudou"):
                     service.resolve_pending_action(True, "d" * 32)
                 agent.execute_approved.assert_not_called()
 
@@ -162,8 +164,8 @@ class LumaWebServiceTests(unittest.TestCase):
                 agent = SimpleNamespace(
                     _pending_action={"kind": "action", "tool": "open_application", "arguments": {}},
                     tools=SimpleNamespace(settings=None),
-                    cancel_chain=Mock(),
                 )
+                agent.cancel_chain = Mock(side_effect=lambda: setattr(agent, "_pending_action", None))
                 service.agent = agent
                 service._pending_action_id = "e" * 32
                 result = service.resolve_pending_action(False, "e" * 32)
