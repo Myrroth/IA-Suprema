@@ -82,7 +82,7 @@ TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "github_read_file", "description": "Lê um arquivo do repositório remoto GitHub sem alterar nada.", "arguments": {"repo": "proprietario/repositorio", "path": "caminho do arquivo", "ref": "branch, tag ou SHA; vazio usa branch padrão"}},
     {"name": "github_push_branch", "description": "Publica as alterações de uma tarefa Luma concluída e verificada: cria commit no worktree isolado e envia apenas a branch ia-suprema/* para origin. Sempre exige autorização.", "arguments": {"path": "caminho exato do worktree da tarefa", "branch": "branch ia-suprema/* da tarefa", "repo": "proprietario/repositorio", "task_id": "identificador da tarefa concluída e verificada"}},
     {"name": "github_create_pr", "description": "Cria um pull request a partir de branch ia-suprema/* já publicada. Não faz merge. Sempre exige autorização.", "arguments": {"repo": "proprietario/repositorio", "head": "branch ia-suprema/* publicada", "base": "branch de destino", "title": "título do PR", "body": "descrição do PR"}},
-    {"name": "delegate_code_task", "description": "Envia uma solicitação, análise ou tarefa de programação a um agente auxiliar em worktree isolado; a Luma acompanha e recebe o resultado. Para alterações de código, inclui diff e verificação. Nunca faz merge automaticamente. Sempre exige autorização.", "arguments": {"prompt": "pedido, contexto e critérios de conclusão", "agent_id": "auto, codex, goose, copilot, kiro ou antigravity"}},
+    {"name": "delegate_code_task", "description": "Envia uma solicitação completa a um agente auxiliar por ACP/Codex App Server em worktree isolado. A Luma inclui o contexto recente da conversa e o estado do projeto na prévia de autorização, acompanha a tarefa, recebe resumo/diff/verificação e pode repassar o retorno a outro agente. Sempre exige autorização; nunca faz merge automaticamente.", "arguments": {"prompt": "objetivo, contexto, restrições e critérios de conclusão", "agent_id": "auto, codex, goose, copilot, kiro ou antigravity"}},
     {"name": "get_delegated_task", "description": "Consulta o estado, resultado, eventos e diff de uma tarefa delegada anteriormente.", "arguments": {"task_id": "identificador retornado ao criar a tarefa"}},
     {"name": "integrate_delegated_task", "description": "Integra no workspace local uma tarefa delegada concluída e aprovada pela verificação independente. Só pode ser executada depois de uma autorização explícita Y na interface; recusa tarefas não verificadas, workspaces alterados ou branches que não correspondem ao registro do Cérebro.", "arguments": {"task_id": "identificador da tarefa concluída e verificada"}},
 ]
@@ -427,10 +427,10 @@ class ToolExecutor:
             "branch": task.get("branch"),
             "worktree": task.get("worktree"),
             "workspace": task.get("workspace"),
-            "result": str(task.get("result", ""))[:12000],
-            "error": str(task.get("error", ""))[:2000],
-            "diff_check": str(task.get("diff_check", ""))[:4000],
-            "diff": str(task.get("diff", ""))[:10000],
+            "result": str(task.get("result", ""))[:5200],
+            "error": str(task.get("error", ""))[:1200],
+            "diff_check": str(task.get("diff_check", ""))[:1200],
+            "diff": str(task.get("diff", ""))[:2200],
             "wait_timed_out": bool(task.get("wait_timed_out", False)),
             "message": (
                 "O agente concluiu. A Luma recebeu o resultado e deve revisá-lo antes de responder."
@@ -450,9 +450,9 @@ class ToolExecutor:
         return json.dumps({
             "id": task.get("id"), "state": task.get("state"), "agent_id": task.get("agent_id"),
             "branch": task.get("branch"), "worktree": task.get("worktree"),
-            "workspace": task.get("workspace"), "result": task.get("result", "")[:10000],
-            "error": task.get("error", ""), "diff_check": task.get("diff_check", ""),
-            "diff": task.get("diff", "")[:16000],
+            "workspace": task.get("workspace"), "result": task.get("result", "")[:5000],
+            "error": task.get("error", "")[:1200], "diff_check": task.get("diff_check", "")[:1200],
+            "diff": task.get("diff", "")[:3500],
         }, ensure_ascii=False)
 
     @staticmethod
@@ -787,7 +787,11 @@ class ToolExecutor:
             "kiro": ("kiro-cli", "ACP"),
             "antigravity": ("agy", "ACP"),
         }
-        bridge_connected = self.task_submitter is not None and self.task_reader is not None
+        bridge_connected = (
+            self.task_submitter is not None
+            and self.task_reader is not None
+            and self.task_waiter is not None
+        )
         agents = []
         for item in catalog:
             agent_id = str(item.get("id", ""))
@@ -802,6 +806,16 @@ class ToolExecutor:
                 "cli_path": item.get("executable"),
                 "usable_for_task_delegation": bool(bridge_connected and installed and has_connector),
                 "delegation_protocol": connector[1] if has_connector else None,
+                "connector_handshake_verified": False,
+                "authentication_status": "not_checked",
+                "availability_note": (
+                    "CLI e conector encontrados; a autenticação e o handshake serão confirmados ao iniciar a tarefa."
+                    if bridge_connected and installed and has_connector else
+                    "Ponte local offline." if not bridge_connected else
+                    "CLI instalado sem conector ACP/Codex suportado neste fluxo."
+                    if installed and not has_connector else
+                    "CLI não instalado."
+                ),
                 "cli_only_or_manual": bool(installed and not has_connector),
                 "models": item.get("models", []) if agent_id == "ollama" else [],
             })
@@ -816,9 +830,10 @@ class ToolExecutor:
                 "router_models": ollama_models,
                 "fallback_order_without_router": ["goose", "codex", "copilot", "kiro", "antigravity"],
                 "note": (
-                    "O roteador automático só escolhe entre conectores instalados e disponíveis. "
-                    "Claude, Devin e Aider podem aparecer como CLIs instaladas, mas não são "
-                    "conectores de tarefa ACP/Codex neste fluxo."
+                    "O roteador automático só escolhe entre CLIs com conector detectado e ponte local conectada. "
+                    "CLI instalada não confirma autenticação: o login e o handshake só são provados quando "
+                    "a tarefa inicia. Claude, Devin e Aider podem aparecer como CLIs instaladas, mas não "
+                    "são conectores ACP/Codex neste fluxo."
                 ),
             },
         }, ensure_ascii=False, indent=2)
