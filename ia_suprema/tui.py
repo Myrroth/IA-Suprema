@@ -99,7 +99,7 @@ class TerminalLuma:
 
         def worker() -> None:
             try:
-                self.events.put(("action_result", self.agent.execute_approved(action)))
+                self.events.put(("action_result", (action.get("tool", ""), self.agent.execute_approved(action))))
             except Exception as exc:
                 self.events.put(("error", str(exc)))
 
@@ -143,10 +143,11 @@ class TerminalLuma:
                 self.status = "PRONTA"
         elif kind == "action_result":
             self.busy = False
-            result = str(payload.get("result", "")).strip()
-            if result:
+            tool_name, outcome = payload
+            result = str(outcome.get("result", "")).strip()
+            if result and tool_name != "delegate_code_task":
                 self.messages.append(ChatLine("tool", result[:6000]))
-            next_step = payload.get("next") or {"kind": "message", "text": "Etapa concluída."}
+            next_step = outcome.get("next") or {"kind": "message", "text": "Etapa concluída."}
             if next_step.get("kind") == "action":
                 self._show_action(next_step)
             else:
