@@ -928,13 +928,13 @@ class TerminalLuma:
                         pass
                     self._last_history_sync = now
                 self._poll_remote_action(now)
-                self._poll_voice_events()
                 while True:
                     try:
                         kind, payload = self.events.get_nowait()
                     except queue.Empty:
                         break
                     self._handle_event(kind, payload)
+                self._poll_voice_events()
                 if (
                     self._queued_voice_command
                     and not self.busy
