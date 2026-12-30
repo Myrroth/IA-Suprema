@@ -721,7 +721,8 @@ class SupremaAgent:
         )
         if not match:
             return None
-        name = " ".join(match.group(1).strip().rstrip(" ,;:").split())
+        raw_name = re.split(r"\\s+e\\s+", match.group(1), maxsplit=1, flags=re.IGNORECASE)[0]
+        name = " ".join(raw_name.strip().rstrip(" ,;:").split())
         if len(name) > 100 or not name:
             return None
         return name
