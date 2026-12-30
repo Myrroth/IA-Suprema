@@ -620,5 +620,39 @@ class TerminalInterfaceTests(unittest.TestCase):
         app.voice_controller.set_confirmation_pending.assert_called_once_with(True)
         app.voice_controller.speak.assert_called_once()
 
+
+    def test_voice_controller_uses_the_configured_microphone_device(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.settings = Settings(voice_input_device_index=3)
+        app.voice_controller = None
+        app.pending_action = None
+        app.pending_permission = None
+        app.messages = []
+        app.status = "PRONTA"
+
+        with patch("ia_suprema.tui.VoiceController") as voice_cls:
+            app._start_voice()
+
+        voice_cls.assert_called_once_with(input_device_index=3)
+        voice_cls.return_value.start.assert_called_once()
+        voice_cls.return_value.set_confirmation_pending.assert_called_once_with(False)
+
+    def test_run_starts_voice_automatically_when_preference_is_enabled(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.settings = Settings(voice_autostart=True)
+        app.runtime = Mock()
+        app.agent = Mock()
+        app.voice_controller = Mock()
+        app._start_voice = Mock()
+        app.pending_permission = None
+
+        with patch("ia_suprema.tui.curses.wrapper"):
+            app.run()
+
+        app.runtime.start.assert_called_once()
+        app._start_voice.assert_called_once()
+        app.voice_controller.stop.assert_called_once()
+        app.runtime.stop.assert_called_once()
+
 if __name__ == "__main__":
     unittest.main()
