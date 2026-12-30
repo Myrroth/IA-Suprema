@@ -91,11 +91,11 @@ class TerminalInterfaceTests(unittest.TestCase):
 
     def test_github_timeout_fallback_keeps_verified_commit_lines(self):
         report = (
-            "## Repositório: Myrroth/IA-Suprema\\n"
-            "- Branch padrão: main\\n"
-            "## Branches disponíveis\\n- feat/tui-multiline-clipboard · abc1234\\n"
-            "## Últimos 2 commits de feat/test\\n"
-            "- [abc1234](https://github.com/example) · 2026-12-30 · Ajusta terminal\\n"
+            "## Repositório: Myrroth/IA-Suprema\n"
+            "- Branch padrão: main\n"
+            "## Branches disponíveis\n- feat/tui-multiline-clipboard · abc1234\n"
+            "## Últimos 2 commits de feat/test\n"
+            "- [abc1234](https://github.com/example) · 2026-12-30 · Ajusta terminal\n"
         )
         answer = SupremaAgent._github_report_fallback(report)
         self.assertIn("Branch padrão: main", answer)
@@ -103,7 +103,7 @@ class TerminalInterfaceTests(unittest.TestCase):
 
     def test_terminal_renderer_keeps_blank_lines_between_paragraphs(self):
         app = TerminalLuma.__new__(TerminalLuma)
-        app.messages = [ChatLine("assistant", "Primeiro parágrafo.\\n\\nSegundo parágrafo.")]
+        app.messages = [ChatLine("assistant", "Primeiro parágrafo.\n\nSegundo parágrafo.")]
         lines = app._wrapped_messages(80)
         blank_indices = [i for i, (_role, text) in enumerate(lines) if not text]
         self.assertTrue(blank_indices)
