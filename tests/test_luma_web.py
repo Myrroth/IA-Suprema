@@ -1,7 +1,8 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from ia_suprema.config import Settings
 from ia_suprema.web.luma import LumaWebService
@@ -99,6 +100,77 @@ class LumaWebServiceTests(unittest.TestCase):
             self.assertTrue(service.settings.agent_delegation_autonomous)
             self.assertIs(service.tools.settings, updated)
             self.assertIs(service.agent.tools.settings, updated)
+
+
+    def test_mobile_action_is_visible_to_terminal_with_a_unique_action_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            action = {
+                "kind": "action",
+                "tool": "open_application",
+                "arguments": {"app": "brave"},
+                "reason": "Abrir navegador",
+            }
+            with patch("ia_suprema.web.luma.DEFAULT_DB", Path(tmp) / "memory.sqlite3"), \
+                 patch("ia_suprema.web.luma.LocalModelRuntime"), \
+                 patch("ia_suprema.web.luma.SupremaAgent") as agent_cls:
+                agent_cls.return_value.respond.return_value = action
+                agent_cls.return_value._pending_action = action
+                service = LumaWebService(FakeManager(tmp), FakeBrain())
+                result = service.respond("Abra o navegador.")
+                pending = service.pending_action()
+
+            self.assertEqual(result["kind"], "action")
+            self.assertEqual(pending["tool"], "open_application")
+            self.assertEqual(pending["action_id"], result["action_id"])
+            self.assertEqual(len(pending["action_id"]), 32)
+
+    def test_terminal_must_approve_the_exact_pending_action_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("ia_suprema.web.luma.DEFAULT_DB", Path(tmp) / "memory.sqlite3"), \
+                 patch("ia_suprema.web.luma.LocalModelRuntime"):
+                service = LumaWebService(FakeManager(tmp), FakeBrain())
+                pending = {
+                    "kind": "action", "tool": "open_application",
+                    "arguments": {"app": "brave"},
+                }
+                agent = SimpleNamespace(
+                    _pending_action=pending,
+                    tools=SimpleNamespace(settings=None),
+                    execute_approved=Mock(return_value={
+                        "next": {"kind": "message", "text": "Navegador aberto."}
+                    }),
+                    is_autonomous_action=Mock(return_value=False),
+                    cancel_chain=Mock(),
+                )
+                service.agent = agent
+                service._pending_action_id = "c" * 32
+
+                with self.assertRaisesRegex(Exception, "ação pendente mudou"):
+                    service.resolve_pending_action(True, "d" * 32)
+                agent.execute_approved.assert_not_called()
+
+                result = service.resolve_pending_action(True, "c" * 32)
+                self.assertEqual(result["kind"], "message")
+                agent.execute_approved.assert_called_once_with(pending)
+                self.assertIsNone(service.pending_action())
+
+    def test_terminal_can_reject_mobile_action_without_phone_approval(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("ia_suprema.web.luma.DEFAULT_DB", Path(tmp) / "memory.sqlite3"), \
+                 patch("ia_suprema.web.luma.LocalModelRuntime"):
+                service = LumaWebService(FakeManager(tmp), FakeBrain())
+                agent = SimpleNamespace(
+                    _pending_action={"kind": "action", "tool": "open_application", "arguments": {}},
+                    tools=SimpleNamespace(settings=None),
+                    cancel_chain=Mock(),
+                )
+                service.agent = agent
+                service._pending_action_id = "e" * 32
+                result = service.resolve_pending_action(False, "e" * 32)
+                self.assertEqual(result["kind"], "message")
+                self.assertIn("recusada", result["text"].casefold())
+                agent.cancel_chain.assert_called_once()
+                self.assertIsNone(service.pending_action())
 
 if __name__ == "__main__":
     unittest.main()
