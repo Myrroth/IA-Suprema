@@ -655,6 +655,7 @@ class AgentFlowTests(unittest.TestCase):
                 action = agent.respond(question)
                 self.assertEqual(action["kind"], "action")
                 self.assertEqual(action["tool"], "web_search")
+                self.assertLessEqual(len(action["arguments"]["query"]), 400)
                 self.assertIn("Adam Weishaupt", action["arguments"]["query"])
                 self.assertIn("1785", action["arguments"]["query"])
                 self.assertIn("teorias conspiratórias", action["arguments"]["query"])

@@ -891,14 +891,13 @@ Pronto: uma lista simples, sem precisar definir preços."""
         return any(alias in normalized for alias in aliases)
 
     def _request_illuminati_history_research(self, text: str) -> dict[str, Any]:
+        # search_web enforces a hard 400-character limit. Keep the query
+        # short, source-oriented, and independent of the user's original wording.
         query = (
-            "História documentada dos Illuminati da Baviera: fundação em Ingolstadt em 1776, "
-            "Adam Weishaupt, objetivos ligados ao Iluminismo, estrutura e membros documentados, "
-            "relação com a maçonaria, proibições bávaras de 1784/1785 e evidências posteriores "
-            "até 1787 em Gotha. Diferencie a ordem histórica das teorias conspiratórias modernas. "
-            "Priorize universidades, centros de pesquisa histórica, arquivos, documentos primários "
-            "e enciclopédias acadêmicas. Inclua URLs e datas. Pedido do usuário: "
-            + text.strip()
+            "Illuminati da Baviera: Adam Weishaupt, fundação em Ingolstadt 1776, "
+            "objetivos iluministas, maçonaria, proibições bávaras 1784-1785 e "
+            "Gotha 1787. Fontes universitárias e documentos históricos; diferenciar "
+            "a sociedade histórica de teorias conspiratórias modernas."
         )
         action = {
             "kind": "action",
