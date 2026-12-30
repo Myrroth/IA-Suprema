@@ -775,7 +775,7 @@ Pronto: uma lista simples, sem precisar definir preços."""
         """Package the current task, recent session context and verified project identity."""
         prepared = dict(action)
         arguments = dict(prepared.get("arguments") or {})
-        prompt = str(arguments.get("prompt", "")).strip()
+        prompt = self._redact_agent_context(str(arguments.get("prompt", "")).strip())
         if not prompt or "[PACOTE DE CONTEXTO DA LUMA]" in prompt:
             prepared["arguments"] = arguments
             return prepared
