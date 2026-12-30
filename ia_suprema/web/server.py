@@ -14,8 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .agents import AgentManager, is_lan_or_local
@@ -23,8 +22,6 @@ from .brain import BrainService
 from ..tools import SafetyError
 
 
-PACKAGE_DIR = Path(__file__).resolve().parent
-STATIC_DIR = PACKAGE_DIR / "static"
 CONFIG_DIR = Path.home() / ".config" / "ia-suprema"
 AUTH_FILE = CONFIG_DIR / "web-auth.json"
 SESSION_COOKIE = "ia_suprema_session"
@@ -125,7 +122,6 @@ def create_app(manager: AgentManager | None = None) -> FastAPI:
     app.state.luma = LumaWebService(app.state.manager, app.state.brain)
     app.state.sessions: dict[str, float] = {}
     app.state.login_failures: dict[str, tuple[int, float]] = {}
-    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     def valid_session(token: str | None) -> bool:
         if not token:
