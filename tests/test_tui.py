@@ -1,3 +1,4 @@
+import queue
 import tempfile
 import unittest
 from pathlib import Path
@@ -459,6 +460,104 @@ class TerminalInterfaceTests(unittest.TestCase):
                 "content": "Ação recusada; nenhuma alteração foi executada.",
             })
             app.agent.cancel_chain.assert_called_once()
+
+
+    def test_terminal_live_syncs_messages_written_by_mobile_companion(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
+            app = TerminalLuma.__new__(TerminalLuma)
+            app.memory = memory
+            app.messages = []
+            app._last_chat_history = []
+            memory.record_chat_message("user", "Mensagem enviada pelo celular.")
+
+            app._sync_visible_history()
+
+            self.assertEqual(len(app.messages), 1)
+            self.assertEqual(app.messages[0].role, "user")
+            self.assertEqual(app.messages[0].text, "Mensagem enviada pelo celular.")
+
+    def test_terminal_surfaces_a_remote_action_once_for_approval(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.bridge_ready = True
+        app.busy = False
+        app.pending_action = None
+        app.pending_permission = None
+        app.pending_action_source = None
+        app.messages = []
+        app.status = "PRONTA"
+        app.task_client = Mock()
+        action = {
+            "kind": "action",
+            "action_id": "f" * 32,
+            "tool": "open_application",
+            "arguments": {"app": "brave"},
+            "reason": "Abrir navegador solicitado pelo celular.",
+        }
+        app.task_client.pending_action.return_value = action
+
+        app._poll_remote_action(now=10.0)
+        app._poll_remote_action(now=12.0)
+
+        self.assertEqual(app.pending_action_source, "remote")
+        self.assertEqual(app.pending_action["action_id"], "f" * 32)
+        self.assertEqual(app.task_client.pending_action.call_count, 1)
+        self.assertTrue(any("chat móvel" in item.text for item in app.messages))
+
+    def test_remote_action_approval_uses_loopback_bridge_not_local_agent(self):
+        class InlineThread:
+            def __init__(self, target, **_kwargs):
+                self.target = target
+            def start(self):
+                self.target()
+
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.pending_action = {"action_id": "a" * 32, "tool": "open_application"}
+        app.pending_action_source = "remote"
+        app.pending_permission = None
+        app.busy = False
+        app.status = "AGUARDANDO AUTORIZAÇÃO"
+        app.task_client = Mock()
+        app.task_client.resolve_pending_action.return_value = {
+            "kind": "message", "text": "Navegador aberto."
+        }
+        app.events = queue.Queue()
+        app.agent = Mock()
+
+        with patch("ia_suprema.tui.threading.Thread", InlineThread):
+            app._approve_action()
+
+        kind, result = app.events.get_nowait()
+        self.assertEqual(kind, "remote_action_result")
+        self.assertEqual(result["text"], "Navegador aberto.")
+        app.task_client.resolve_pending_action.assert_called_once_with(True, "a" * 32)
+        app.agent.execute_approved.assert_not_called()
+
+    def test_remote_action_rejection_uses_loopback_bridge(self):
+        class InlineThread:
+            def __init__(self, target, **_kwargs):
+                self.target = target
+            def start(self):
+                self.target()
+
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.pending_action = {"action_id": "b" * 32, "tool": "open_application"}
+        app.pending_action_source = "remote"
+        app.pending_permission = None
+        app.busy = False
+        app.status = "AGUARDANDO AUTORIZAÇÃO"
+        app.task_client = Mock()
+        app.task_client.resolve_pending_action.return_value = {
+            "kind": "message", "text": "Ação recusada."
+        }
+        app.events = queue.Queue()
+
+        with patch("ia_suprema.tui.threading.Thread", InlineThread):
+            app._reject_action()
+
+        kind, result = app.events.get_nowait()
+        self.assertEqual(kind, "remote_action_result")
+        app.task_client.resolve_pending_action.assert_called_once_with(False, "b" * 32)
 
 if __name__ == "__main__":
     unittest.main()
