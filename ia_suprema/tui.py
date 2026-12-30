@@ -104,15 +104,17 @@ class TerminalLuma:
         self.status = "PRONTA"
 
     def _speak(self, text: str) -> None:
-        if self.voice_controller is not None and self.voice_controller.running:
+        controller = getattr(self, "voice_controller", None)
+        if controller is not None and controller.running:
             try:
-                self.voice_controller.speak(text)
+                controller.speak(text)
             except Exception as exc:
                 self.messages.append(ChatLine("error", f"Falha na síntese de voz: {exc}"))
 
     def _set_voice_confirmation(self, pending: bool) -> None:
-        if self.voice_controller is not None:
-            self.voice_controller.set_confirmation_pending(pending)
+        controller = getattr(self, "voice_controller", None)
+        if controller is not None:
+            controller.set_confirmation_pending(pending)
 
     def _handle_voice_event(self, event: str, payload: str = "") -> None:
         if event == "command":
@@ -148,11 +150,12 @@ class TerminalLuma:
             self.messages.append(ChatLine("system", "Síntese neural indisponível; usando voz de fallback."))
 
     def _poll_voice_events(self) -> None:
-        if self.voice_controller is None:
+        controller = getattr(self, "voice_controller", None)
+        if controller is None:
             return
         while True:
             try:
-                event, payload = self.voice_controller.events.get_nowait()
+                event, payload = controller.events.get_nowait()
             except queue.Empty:
                 break
             self._handle_voice_event(event, payload)
