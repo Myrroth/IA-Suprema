@@ -111,6 +111,18 @@ valida esse ID antes de executar, evitando autorizar uma prévia que tenha mudad
 de aprovação retorna 403. Se a TUI não estiver aberta, a ação fica pendente até o terminal
 conectar; não há aprovação pelo celular.
 
+
+## Voz na TUI
+
+A captura de microfone, palavra de ativação e síntese de fala são executadas pelo
+`VoiceController` dentro do processo da TUI. `voice_autostart` controla o início automático
+ao abrir `luma`; `/voz on|off` altera essa preferência de forma persistente. A voz usa os
+modelos locais e não envia áudio para serviços remotos. Confirmações por voz só são aceitas
+quando existe uma ação/permissão pendente. Enquanto a síntese está falando, o reconhecedor
+descarta texto capturado dos próprios alto-falantes; somente a palavra de ativação pode
+interromper a fala. Não existe serviço de voz headless nem interface gráfica separada nesta
+arquitetura.
+
 ## Memória, histórico e telemetria
 
 A tabela `messages` guarda contexto operacional do agente; `chat_messages` guarda apenas

@@ -534,6 +534,16 @@ class VoiceController:
     def _emit(self, event: str, payload: str = "") -> None:
         self.events.put((event, payload))
 
+    def _handle_speech_echo(self, phrase: str) -> bool:
+        """Ignore microphone text while TTS plays; only a fresh wake word interrupts speech."""
+        if not self._speaking.is_set():
+            return False
+        if is_wake_trigger(phrase):
+            self.stop_speaking()
+            self._emit("interrupted")
+            self._emit("wake")
+        return True
+
     def _handle_phrase(self, phrase: str, *, waiting: bool) -> tuple[bool, float]:
         action, payload = parse_voice_utterance(
             phrase, waiting_for_command=waiting,
@@ -650,15 +660,16 @@ class VoiceController:
 
                     if waveform_complete:
                         if phrase and self._speaking.is_set():
-                            heard_action, _ = parse_voice_utterance(
-                                phrase, confirmation_pending=self._confirmation_pending
-                            )
-                            if (
-                                heard_action in {"wake", "command", "confirm", "cancel"}
-                                or is_wake_trigger(phrase)
-                            ):
-                                self.stop_speaking()
-                                self._emit("interrupted")
+                            wake_triggered = is_wake_trigger(phrase)
+                            self._handle_speech_echo(phrase)
+                            if wake_triggered:
+                                waiting = True
+                                waiting_until = time.monotonic() + 30
+                            # Never accept confirmation phrases captured from Luma's own
+                            # speakers. Only a fresh wake word can interrupt active TTS.
+                            recognizer.Reset()
+                            utterance_frames.clear()
+                            continue
 
                         if self._confirmation_pending:
                             if phrase:

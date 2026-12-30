@@ -560,5 +560,117 @@ class TerminalInterfaceTests(unittest.TestCase):
         self.assertEqual(kind, "remote_action_result")
         app.task_client.resolve_pending_action.assert_called_once_with(False, "b" * 32)
 
+
+    def test_voice_command_toggles_are_persistent_and_reversible(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.settings = Settings(voice_autostart=False)
+        app.settings.save = Mock()
+        app.messages = []
+        app.status = "PRONTA"
+        app._start_voice = Mock()
+        app._stop_voice = Mock()
+
+        app._handle_local_command("/voz on")
+        self.assertTrue(app.settings.voice_autostart)
+        app._start_voice.assert_called_once()
+        app._handle_local_command("/voz off")
+        self.assertFalse(app.settings.voice_autostart)
+        app._stop_voice.assert_called_once()
+        self.assertEqual(app.settings.save.call_count, 2)
+
+    def test_voice_command_is_submitted_to_the_normal_chat_pipeline(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.busy = False
+        app.pending_action = None
+        app.pending_permission = None
+        app.input_buffer = ""
+        app._submit_input = Mock()
+
+        app._handle_voice_event("command", "Abra o Brave")
+
+        self.assertEqual(app.input_buffer, "Abra o Brave")
+        app._submit_input.assert_called_once()
+
+    def test_voice_confirmation_routes_to_pending_action_approval(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.pending_action = {"tool": "open_application"}
+        app.pending_permission = None
+        app._approve_action = Mock()
+        app.messages = []
+
+        app._handle_voice_event("confirm", "")
+
+        app._approve_action.assert_called_once()
+
+    def test_action_preview_enables_voice_confirmation_and_speaks_prompt(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.pending_action = None
+        app.pending_action_source = None
+        app.pending_permission = None
+        app.voice_controller = Mock()
+        app.voice_controller.running = True
+        app.messages = []
+        app.status = "PRONTA"
+
+        app._show_action({
+            "kind": "action", "tool": "open_application",
+            "arguments": {"app": "brave"}, "reason": "Abrir navegador.",
+        })
+
+        app.voice_controller.set_confirmation_pending.assert_called_once_with(True)
+        app.voice_controller.speak.assert_called_once()
+
+
+    def test_voice_controller_uses_the_configured_microphone_device(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.settings = Settings(voice_input_device_index=3)
+        app.voice_controller = None
+        app.pending_action = None
+        app.pending_permission = None
+        app.messages = []
+        app.status = "PRONTA"
+
+        with patch("ia_suprema.tui.VoiceController") as voice_cls:
+            app._start_voice()
+
+        voice_cls.assert_called_once_with(input_device_index=3)
+        voice_cls.return_value.start.assert_called_once()
+        voice_cls.return_value.set_confirmation_pending.assert_called_once_with(False)
+
+    def test_run_starts_voice_automatically_when_preference_is_enabled(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.settings = Settings(voice_autostart=True)
+        app.runtime = Mock()
+        app.agent = Mock()
+        app.voice_controller = Mock()
+        app._start_voice = Mock()
+        app.pending_permission = None
+
+        with patch("ia_suprema.tui.curses.wrapper"):
+            app.run()
+
+        app.runtime.start.assert_called_once()
+        app._start_voice.assert_called_once()
+        app.voice_controller.stop.assert_called_once()
+        app.runtime.stop.assert_called_once()
+
+
+    def test_terminal_speaks_new_assistant_replies_from_mobile_chat_once(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
+            memory.record_chat_message("user", "Pergunta enviada pelo celular.")
+            app = TerminalLuma.__new__(TerminalLuma)
+            app.memory = memory
+            app._last_chat_history = memory.chat_history(120)
+            app.messages = [ChatLine("user", "Pergunta enviada pelo celular.")]
+            app.voice_controller = Mock()
+            app.voice_controller.running = True
+            memory.record_chat_message("assistant", "Resposta sincronizada.")
+
+            app._sync_visible_history()
+            app._sync_visible_history()
+
+            app.voice_controller.speak.assert_called_once_with("Resposta sincronizada.")
+
 if __name__ == "__main__":
     unittest.main()

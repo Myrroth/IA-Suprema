@@ -18,6 +18,7 @@ from .config import DEFAULT_DB, Settings
 from .memory import ConversationMemory
 from .runtime import LocalModelRuntime
 from .tools import ToolExecutor
+from .voice import VoiceController
 from .web.luma_client import LumaTaskClient
 
 
@@ -74,6 +75,90 @@ class TerminalLuma:
         self.scroll_offset = 0
         self.running = True
         self.screen: Any = None
+        self.voice_controller: VoiceController | None = None
+        self._queued_voice_command: str | None = None
+
+    def _start_voice(self) -> None:
+        try:
+            if self.voice_controller is None:
+                self.voice_controller = VoiceController(
+                    input_device_index=self.settings.voice_input_device_index
+                )
+            self.voice_controller.start()
+            self.voice_controller.set_confirmation_pending(
+                self.pending_action is not None or self.pending_permission is not None
+            )
+            self.status = "INICIANDO VOZ"
+        except Exception as exc:
+            self.messages.append(ChatLine("error", f"Não consegui iniciar a voz: {exc}"))
+            self.status = "VOZ INDISPONÍVEL"
+
+    def _stop_voice(self) -> None:
+        self._queued_voice_command = None
+        if self.voice_controller is not None:
+            try:
+                self.voice_controller.set_confirmation_pending(False)
+                self.voice_controller.stop()
+            except Exception as exc:
+                self.messages.append(ChatLine("error", f"Falha ao parar a voz: {exc}"))
+        self.status = "PRONTA"
+
+    def _speak(self, text: str) -> None:
+        controller = getattr(self, "voice_controller", None)
+        if controller is not None and controller.running:
+            try:
+                controller.speak(text)
+            except Exception as exc:
+                self.messages.append(ChatLine("error", f"Falha na síntese de voz: {exc}"))
+
+    def _set_voice_confirmation(self, pending: bool) -> None:
+        controller = getattr(self, "voice_controller", None)
+        if controller is not None:
+            controller.set_confirmation_pending(pending)
+
+    def _handle_voice_event(self, event: str, payload: str = "") -> None:
+        if event == "command":
+            if self.busy or self.pending_action is not None or self.pending_permission is not None or self.input_buffer:
+                self._queued_voice_command = payload
+                self.messages.append(ChatLine("system", "Comando de voz aguardando a etapa atual terminar."))
+                return
+            self.input_buffer = payload
+            self._submit_input()
+        elif event == "confirm":
+            if self.pending_action is not None or self.pending_permission is not None:
+                self._approve_action()
+            else:
+                self.messages.append(ChatLine("system", "Não há ação aguardando confirmação."))
+        elif event == "cancel":
+            if self.pending_action is not None or self.pending_permission is not None:
+                self._reject_action()
+            else:
+                self.messages.append(ChatLine("system", "Não há ação aguardando cancelamento."))
+        elif event == "wake":
+            if not self.busy and self.pending_action is None and self.pending_permission is None:
+                self.status = "OUVINDO"
+        elif event == "listening":
+            if not self.busy and self.pending_action is None and self.pending_permission is None:
+                self.status = "OUVINDO"
+        elif event == "interrupted":
+            if not self.busy:
+                self.status = "OUVINDO"
+        elif event == "error":
+            self.messages.append(ChatLine("error", f"Voz: {payload}"))
+            self.status = "VOZ INDISPONÍVEL"
+        elif event == "speech_fallback":
+            self.messages.append(ChatLine("system", "Síntese neural indisponível; usando voz de fallback."))
+
+    def _poll_voice_events(self) -> None:
+        controller = getattr(self, "voice_controller", None)
+        if controller is None:
+            return
+        while True:
+            try:
+                event, payload = controller.events.get_nowait()
+            except queue.Empty:
+                break
+            self._handle_voice_event(event, payload)
 
     def _request_agent_permission(self, permission: dict[str, Any]) -> bool:
         event = threading.Event()
@@ -232,8 +317,17 @@ class TerminalLuma:
     def _sync_visible_history(self) -> None:
         """Refresh the active transcript written by the mobile companion or another Luma surface."""
         current = self.memory.chat_history(120)
-        if current == getattr(self, "_last_chat_history", current):
+        previous = getattr(self, "_last_chat_history", current)
+        if current == previous:
             return
+        overlap = 0
+        for size in range(min(len(previous), len(current)), 0, -1):
+            if previous[-size:] == current[:size]:
+                overlap = size
+                break
+        for item in current[overlap:]:
+            if item["role"] == "assistant":
+                self._speak(item["content"])
         non_chat = [
             item for item in self.messages
             if item.role not in {"user", "assistant"}
@@ -371,6 +465,24 @@ class TerminalLuma:
             self.messages.append(ChatLine("system", output))
             self.status = "PRONTA"
             return True
+        if command == "/voz":
+            if argument.casefold() not in {"on", "off"}:
+                state = "ativa" if self.settings.voice_autostart else "desativada"
+                self.messages.append(ChatLine(
+                    "system", f"Voz {state}. Use /voz on ou /voz off."
+                ))
+                return True
+            enabled = argument.casefold() == "on"
+            self.settings.voice_autostart = enabled
+            self.settings.save()
+            if enabled:
+                self._start_voice()
+                self.messages.append(ChatLine("system", "Voz local ativada. Diga 'Luma' para chamar."))
+            else:
+                self._stop_voice()
+                self.messages.append(ChatLine("system", "Voz local desativada. O chat por texto continua disponível."))
+            self.status = "PRONTA" if not enabled else "INICIANDO VOZ"
+            return True
         if command == "/desktop" and argument.casefold() in {"on", "off"}:
             enabled = argument.casefold() == "on"
             self.settings.desktop_access_enabled = enabled
@@ -417,7 +529,10 @@ class TerminalLuma:
                 "system",
                 "Comandos locais: /clear limpa o contexto ativo; /resume resume e arquiva o contexto "
                 "ou /resume ID restaura uma conversa; /conversas lista o histórico ou /conversas ID "
-                "abre uma conversa; /metricas mostra o desempenho das ferramentas; /ajuda mostra esta ajuda.",
+                "abre uma conversa; /metricas mostra o desempenho das ferramentas; /voz on|off "
+                "ativa ou desativa microfone e fala; /desktop on|off controla AT-SPI; "
+                "/desktop-text-auto on|off autoriza preenchimento não sensível; "
+                "/agentes-auto on|off autoriza delegação persistente; /ajuda mostra esta ajuda.",
             ))
             self.status = "PRONTA"
             return True
@@ -536,7 +651,9 @@ class TerminalLuma:
             _permission, event, decision = self.pending_permission
             decision["approved"] = True
             self.pending_permission = None
+            self._set_voice_confirmation(False)
             event.set()
+            self._speak("Permissão concedida.")
             self.status = "AGENTE AUXILIAR AUTORIZADO UMA VEZ"
             self.messages.append(ChatLine("system", "Permissão concedida uma única vez."))
             return
@@ -546,6 +663,7 @@ class TerminalLuma:
         source = getattr(self, "pending_action_source", None) or "local"
         self.pending_action = None
         self.pending_action_source = None
+        self._set_voice_confirmation(False)
         self.busy = True
         self.status = f"EXECUTANDO {action.get('tool', 'FERRAMENTA').upper()}"
 
@@ -573,7 +691,9 @@ class TerminalLuma:
             _permission, event, decision = self.pending_permission
             decision["approved"] = False
             self.pending_permission = None
+            self._set_voice_confirmation(False)
             event.set()
+            self._speak("Permissão recusada.")
             self.status = "PERMISSÃO RECUSADA"
             self.messages.append(ChatLine("system", "Permissão recusada."))
             return
@@ -582,6 +702,7 @@ class TerminalLuma:
             source = getattr(self, "pending_action_source", None) or "local"
             self.pending_action = None
             self.pending_action_source = None
+            self._set_voice_confirmation(False)
             if source == "remote":
                 self.busy = True
                 self.status = "RECUSANDO AÇÃO REMOTA"
@@ -600,10 +721,13 @@ class TerminalLuma:
             answer = "Ação recusada; nenhuma alteração foi executada."
             self.messages.append(ChatLine("assistant", answer))
             self._record_visible_message("assistant", answer)
+            self._speak(answer)
 
     def _show_action(self, action: dict[str, Any], source: str = "local") -> None:
         self.pending_action = action
         self.pending_action_source = source
+        self._set_voice_confirmation(True)
+        self._speak("Preciso da sua autorização. Diga confirmar ação ou cancelar ação.")
         self.status = "AGUARDANDO AUTORIZAÇÃO"
         preview_limit = 16000 if action.get("tool") == "delegate_code_task" else 900
         preview_label = (
@@ -628,6 +752,7 @@ class TerminalLuma:
                 answer = str(payload.get("text", "")).strip() or "Não recebi uma resposta."
                 self.messages.append(ChatLine("assistant", answer))
                 self._record_visible_message("assistant", answer)
+                self._speak(answer)
                 self.status = "PRONTA"
         elif kind == "action_result":
             self.busy = False
@@ -641,6 +766,7 @@ class TerminalLuma:
                 if answer:
                     self.messages.append(ChatLine("assistant", answer))
                     self._record_visible_message("assistant", answer)
+                    self._speak(answer)
                 self.status = "PRONTA"
         elif kind == "local_resume":
             self.busy = False
@@ -662,18 +788,22 @@ class TerminalLuma:
                 self._last_remote_action_id = payload.get("action_id")
             else:
                 self._sync_visible_history()
+                self._set_voice_confirmation(False)
                 self.status = "PRONTA"
         elif kind == "remote_action_error":
             self.busy = False
             action, error = payload
             self.pending_action = None
             self.pending_action_source = None
+            self._set_voice_confirmation(False)
             self._last_remote_action_id = None
             self.messages.append(ChatLine("error", str(error)))
             self.status = "PONTE REMOTA INDISPONÍVEL"
         elif kind == "permission":
             permission, event, decision = payload
             self.pending_permission = (permission, event, decision)
+            self._set_voice_confirmation(True)
+            self._speak("O agente auxiliar solicitou uma permissão. Diga confirmar ação ou cancelar ação.")
             request = permission.get("payload") or {}
             details = request.get("request") or request
             self.status = "AUTORIZAÇÃO DO AGENTE AUXILIAR"
@@ -809,13 +939,25 @@ class TerminalLuma:
                     except Exception:
                         pass
                     self._last_history_sync = now
-                self._poll_remote_action(now)
                 while True:
                     try:
                         kind, payload = self.events.get_nowait()
                     except queue.Empty:
                         break
                     self._handle_event(kind, payload)
+                self._poll_remote_action(now)
+                self._poll_voice_events()
+                if (
+                    self._queued_voice_command
+                    and not self.busy
+                    and self.pending_action is None
+                    and self.pending_permission is None
+                    and not self.input_buffer
+                ):
+                    queued = self._queued_voice_command
+                    self._queued_voice_command = None
+                    self.input_buffer = queued
+                    self._submit_input()
                 self._draw()
                 try:
                     key = screen.get_wch()
@@ -834,6 +976,8 @@ class TerminalLuma:
         self.runtime.start()
         self.status = "PRONTA"
         try:
+            if self.settings.voice_autostart:
+                self._start_voice()
             curses.wrapper(self._loop)
         finally:
             if self.pending_permission is not None:
@@ -841,6 +985,8 @@ class TerminalLuma:
                 decision["approved"] = False
                 event.set()
             self.agent.cancel_chain()
+            if self.voice_controller is not None:
+                self.voice_controller.stop()
             self.runtime.stop()
 
 
