@@ -20,7 +20,7 @@ A interface oficial da Luma é um agente interativo de terminal (TUI), com visua
 - O acesso ao diretório pessoal segue a configuração persistente `full_home_access`; isso não equivale a executar qualquer comando como root. Não há shell irrestrito nem elevação silenciosa.
 - O backend local de tarefas é infraestrutura privada, não uma segunda interface de chat.
 
-A instalação não cria atalho gráfico nem inicia Tkinter. Esta fase entrega o ponto de entrada e a interface TUI; voz, HUD antigo e outras interfaces não são iniciados por `luma`.
+A instalação não cria atalho gráfico nem inicia Tkinter. Quando `voice_autostart` está ativo, o microfone e a fala local iniciam dentro da própria TUI; não há janela, HUD nem serviço gráfico separado. A voz pode ser desligada com `/voz off` e reativada com `/voz on`.
 
 
 
@@ -40,6 +40,7 @@ A conversa visível é persistida no SQLite e compartilhada entre a TUI e o comp
 - `/conversas ID`: abre uma transcrição arquivada.
 - `/resume ID`: restaura uma conversa arquivada como conversa ativa.
 - `/metricas`: mostra quantidade de chamadas, taxa de sucesso e latência média/p95/máxima das ferramentas e chamadas do modelo.
+- `/voz on|off`: ativa ou desativa microfone, palavra de ativação e fala local dentro da TUI.
 - `/desktop on|off`: habilita ou revoga a leitura/controle acessível AT-SPI.
 - `/desktop-text-auto on|off`: concede ou revoga autorização persistente para preencher campos não sensíveis; ativar botões/links continua exigindo aprovação.
 - `/agentes-auto on|off`: concede ou revoga autorização persistente para iniciar delegações e revisões independentes.
