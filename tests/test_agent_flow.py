@@ -97,6 +97,35 @@ class AgentFlowTests(unittest.TestCase):
             2200,
         )
 
+    def test_exhaustive_project_requests_reserve_the_largest_answer_budget(self):
+        for prompt in (
+            "Liste tudo que existe neste repositório.",
+            "Faça uma auditoria completa do projeto inteiro.",
+            "Mostre todos os arquivos e todas as funcionalidades, sem deixar lacunas.",
+        ):
+            self.assertEqual(
+                SupremaAgent._response_token_budget_for([
+                    {"role": "user", "content": prompt}
+                ]),
+                4096,
+            )
+
+    def test_exhaustive_project_requests_use_the_deepest_bounded_reasoning_budget(self):
+        self.assertEqual(
+            SupremaAgent._reasoning_budget_for([
+                {"role": "user", "content": "Liste tudo que existe neste repositório."}
+            ]),
+            1024,
+        )
+
+    def test_system_prompt_requires_evidence_based_project_investigation(self):
+        agent, _runtime = self.make_agent([message("Resposta.")])
+        prompt = agent._system_message()
+        self.assertIn('"name":"inspect_project_tree"', prompt)
+        self.assertIn("Não responda com um resumo superficial", prompt)
+        self.assertIn("implementado no código", prompt)
+        self.assertIn("ausência de evidência", prompt)
+
     def test_reasoning_budget_is_zero_for_greetings_and_simple_commands(self):
         self.assertEqual(
             SupremaAgent._reasoning_budget_for([
