@@ -93,13 +93,17 @@ class LumaWebService:
             return self._public_result(result, self._pending_action_id)
 
     def pending_action(self) -> dict[str, Any] | None:
-        """Expose only the pending action preview to the authenticated loopback terminal."""
-        with self._lock:
+        """Expose pending action without blocking the terminal while inference is running."""
+        if not self._lock.acquire(blocking=False):
+            return None
+        try:
             if self.agent is None or self.agent._pending_action is None:
                 return None
             if self._pending_action_id is None:
                 self._pending_action_id = uuid.uuid4().hex
             return self._public_result(self.agent._pending_action, self._pending_action_id)
+        finally:
+            self._lock.release()
 
     def resolve_pending_action(
         self, approved: bool, action_id: str
