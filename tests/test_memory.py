@@ -157,6 +157,7 @@ class ConversationMemoryTests(unittest.TestCase):
             self.assertEqual(summary[0]["failures"], 1)
             self.assertEqual(summary[0]["success_rate_percent"], 50.0)
             self.assertEqual(summary[0]["average_ms"], 20.0)
+            self.assertEqual(summary[0]["p95_ms"], 30.0)
 
     def test_invalid_role_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
