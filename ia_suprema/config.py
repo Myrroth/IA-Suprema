@@ -90,9 +90,14 @@ class Settings:
         # Persist safe migrations so every launch uses the same settings.
         autonomy_migrated = "autonomous_mode" not in data or "full_home_access" not in data
         desktop_access_migrated = "desktop_access_enabled" not in data
+        desktop_control_migrated = (
+            "desktop_control_autonomous" in data
+            and not isinstance(data.get("desktop_control_autonomous"), bool)
+        )
         if (
             result.context_size != data.get("context_size", 2048)
             or voice_migrated or autonomy_migrated or desktop_access_migrated
+            or desktop_control_migrated
         ):
             result.save()
         return result
