@@ -78,7 +78,7 @@ class TerminalLuma:
         self.voice_controller: VoiceController | None = None
         self._queued_voice_command: str | None = None
 
-    def _start_voice(self) -> None:
+    def _start_voice(self) -> bool:
         try:
             if self.voice_controller is None:
                 self.voice_controller = VoiceController(
@@ -89,9 +89,11 @@ class TerminalLuma:
                 self.pending_action is not None or self.pending_permission is not None
             )
             self.status = "INICIANDO VOZ"
+            return True
         except Exception as exc:
             self.messages.append(ChatLine("error", f"Não consegui iniciar a voz: {exc}"))
             self.status = "VOZ INDISPONÍVEL"
+            return False
 
     def _stop_voice(self) -> None:
         self._queued_voice_command = None
