@@ -724,6 +724,113 @@ class ToolSecurityTests(unittest.TestCase):
         self.assertEqual(payload["diff_check"], "passed")
 
 
+    def test_visual_desktop_control_requires_both_explicit_permissions_and_approval(self):
+        settings = Settings(
+            full_home_access=False, screen_capture_enabled=True,
+            desktop_visual_control_enabled=False,
+        )
+        tools = ToolExecutor(settings)
+        arguments = {
+            "action": "click", "x": 120, "y": 80, "key": "", "scroll_y": 0,
+        }
+        with self.assertRaisesRegex(SafetyError, "controle visual está desativado"):
+            tools.execute("control_desktop_visual", arguments)
+
+        settings.desktop_visual_control_enabled = True
+        with patch.object(tools.desktop_portal, "control", return_value="clique enviado") as control:
+            result = tools.execute("control_desktop_visual", arguments)
+        self.assertEqual(result, "clique enviado")
+        control.assert_called_once_with("click", x=120, y=80, key="", scroll_y=0)
+
+    def test_visual_desktop_control_rejects_out_of_frame_coordinates_and_unsafe_shortcuts(self):
+        tools = ToolExecutor(Settings(
+            full_home_access=False, screen_capture_enabled=True,
+            desktop_visual_control_enabled=True,
+        ))
+        with self.assertRaisesRegex(SafetyError, "coordenada horizontal"):
+            tools.validate("control_desktop_visual", {
+                "action": "click", "x": 1200, "y": 80, "key": "", "scroll_y": 0,
+            })
+        with self.assertRaisesRegex(SafetyError, "Tecla não permitida"):
+            tools.validate("control_desktop_visual", {
+                "action": "press_key", "x": 0, "y": 0, "key": "CTRL+ALT+DELETE", "scroll_y": 0,
+            })
+
+    def test_code_improvement_team_uses_distinct_implementer_and_read_only_reviewer(self):
+        tools = ToolExecutor(Settings(full_home_access=False))
+        tools._tool_list_available_agents = Mock(return_value=json.dumps({
+            "delegatable_agents": ["goose", "codex"],
+        }))
+        submitted = []
+        tasks = {
+            "111111111111": {
+                "id": "111111111111", "state": "completed", "agent_id": "goose",
+                "branch": "ia-suprema/task-111111111111", "diff_check": "passed",
+                "result": "Implementei a correção e os testes passaram.",
+                "diff": "diff --git a/module.py b/module.py\n+value = 42",
+            },
+            "222222222222": {
+                "id": "222222222222", "state": "completed", "agent_id": "codex",
+                "diff_check": "review-only", "diff": "",
+                "result": "APROVADO COM RESSALVAS: adicionar teste para entrada vazia.",
+            },
+        }
+        def submit(prompt, agent_id):
+            submitted.append((prompt, agent_id))
+            task_id = "111111111111" if len(submitted) == 1 else "222222222222"
+            return {"task": {"id": task_id, "state": "queued"}}
+        def wait(task_id, *, permission_handler=None):
+            self.assertIs(permission_handler, tools.task_permission_handler)
+            return tasks[task_id]
+        tools.task_submitter = submit
+        tools.task_waiter = wait
+        tools.task_permission_handler = lambda _permission: True
+
+        result = json.loads(tools._tool_delegate_code_team(
+            "Corrija o erro e acrescente testes de regressão.", "auto"
+        ))
+
+        self.assertEqual([agent for _prompt, agent in submitted], ["goose", "codex"])
+        self.assertIn("[AUTOAPERFEIÇOAMENTO — IMPLEMENTAÇÃO]", submitted[0][0])
+        self.assertIn("[REVISÃO DE CÓDIGO — SOMENTE LEITURA]", submitted[1][0])
+        self.assertIn("diff --git a/module.py", submitted[1][0])
+        self.assertEqual(result["decision"], "review-ready")
+        self.assertEqual(result["implementation"]["task_id"], "111111111111")
+        self.assertTrue(result["review"]["read_only_verified"])
+        self.assertIn("integrate_delegated_task", result["merge_policy"])
+
+    def test_code_improvement_team_blocks_unverified_implementation_and_reviewer_writes(self):
+        tools = ToolExecutor(Settings(full_home_access=False))
+        tools._tool_list_available_agents = Mock(return_value=json.dumps({
+            "delegatable_agents": ["goose", "codex"],
+        }))
+        tools.task_submitter = lambda prompt, agent_id: {
+            "task": {"id": "111111111111" if agent_id == "goose" else "222222222222"}
+        }
+        implementation = {
+            "id": "111111111111", "state": "completed", "agent_id": "goose",
+            "diff_check": "failed", "diff": "unverified change",
+        }
+        tools.task_waiter = lambda task_id, **_kwargs: implementation
+        tools.task_permission_handler = lambda _permission: True
+        blocked = json.loads(tools._tool_delegate_code_team("Faça a melhoria.", "auto"))
+        self.assertEqual(blocked["decision"], "blocked")
+        self.assertIsNone(blocked["review"])
+
+        implementation["diff_check"] = "passed"
+        implementation["result"] = "Teste passou."
+        review = {
+            "id": "222222222222", "state": "completed", "agent_id": "codex",
+            "diff_check": "failed: revisor modificou arquivos",
+            "diff": "diff --git a/unauthorized.txt b/unauthorized.txt",
+            "result": "APROVADO",
+        }
+        tools.task_waiter = lambda task_id, **_kwargs: implementation if task_id == "111111111111" else review
+        report = json.loads(tools._tool_delegate_code_team("Faça a melhoria.", "auto"))
+        self.assertEqual(report["decision"], "review-incomplete")
+        self.assertTrue(report["review"]["unexpected_changes"])
+        self.assertFalse(report["review"]["read_only_verified"])
+
     def test_tool_executor_records_latency_and_success_metrics(self):
         memory = ConversationMemory(self.root / "metrics.sqlite3")
         tools = ToolExecutor(
