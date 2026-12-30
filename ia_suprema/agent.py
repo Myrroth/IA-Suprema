@@ -165,8 +165,15 @@ class SupremaAgent:
         allowed = [
             item["name"] for item in TOOL_CATALOG
             if (item["name"] != "inspect_desktop" or self.tools.settings.desktop_access_enabled)
-            and (item["name"] not in {"delegate_code_task", "get_delegated_task"}
-                 or self.tools.task_submitter is not None)
+            and (
+                item["name"] not in {"delegate_code_task", "get_delegated_task"}
+                or (
+                    self.tools.task_submitter is not None
+                    and self.tools.task_reader is not None
+                    and self.tools.task_waiter is not None
+                    and self.tools.task_permission_handler is not None
+                )
+            )
             and (item["name"] != "integrate_delegated_task" or self.tools.task_merger is not None)
         ]
         schema = {
