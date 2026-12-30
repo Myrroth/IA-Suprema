@@ -32,13 +32,23 @@ class TerminalLuma:
         self.task_client = LumaTaskClient()
         self.events: queue.Queue[tuple[str, Any]] = queue.Queue()
         self.tools = ToolExecutor(self.settings, self.memory)
-        bridge_ready = self.task_client.available
+        bridge_ready = bool(self.task_client.available and self.task_client.server_ready())
+        self.bridge_ready = bridge_ready
         self.tools.task_submitter = self.task_client.submit if bridge_ready else None
         self.tools.task_reader = self.task_client.get_task if bridge_ready else None
         self.tools.task_waiter = self.task_client.wait_for_task if bridge_ready else None
         self.tools.task_permission_handler = self._request_agent_permission if bridge_ready else None
+        self.tools.task_merger = self.task_client.merge_task if bridge_ready else None
         self.agent = SupremaAgent(self.runtime, self.memory, self.tools)
-        self.messages = [ChatLine("system", "Luma pronta. Converse em português; Ctrl+C encerra.")]
+        bridge_message = (
+            "Cérebro central conectado: delegação e integração local disponíveis."
+            if bridge_ready else
+            "Cérebro central offline: conversa local disponível; delegação e integração indisponíveis."
+        )
+        self.messages = [
+            ChatLine("system", "Luma pronta. Converse em português; Ctrl+C encerra."),
+            ChatLine("system", bridge_message),
+        ]
         self.input_buffer = ""
         self.status = "INICIANDO"
         self.busy = False
@@ -145,7 +155,10 @@ class TerminalLuma:
             self.busy = False
             tool_name, outcome = payload
             result = str(outcome.get("result", "")).strip()
-            if result and tool_name != "delegate_code_task":
+            if result and tool_name not in {
+                "delegate_code_task", "inspect_self", "list_available_agents",
+                "github_inspect_repository", "github_list_commits", "integrate_delegated_task",
+            }:
                 self.messages.append(ChatLine("tool", result[:6000]))
             next_step = outcome.get("next") or {"kind": "message", "text": "Etapa concluída."}
             if next_step.get("kind") == "action":
@@ -245,7 +258,8 @@ class TerminalLuma:
                 else "Enter enviar   •   Ctrl+C sair   •   PgUp/PgDn rolar")
         self._safe_add(screen, height - 3, 2, hint, muted)
         self._safe_add(screen, height - 2, 2, "› " + self.input_buffer, cyan)
-        self._safe_add(screen, height - 1, 2, "Luma • modelo local • memória local", muted)
+        bridge_label = "delegação online" if getattr(self, "bridge_ready", False) else "delegação offline"
+        self._safe_add(screen, height - 1, 2, f"Luma • modelo local • memória local • {bridge_label}", muted)
         try:
             screen.move(height - 2, min(width - 2, 4 + len(self.input_buffer)))
             curses.curs_set(1)
