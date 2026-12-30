@@ -72,11 +72,12 @@ Com o servidor local já iniciado, escolha uma pasta de projeto que esteja autor
 python scripts/evaluate.py \
   --base-url http://127.0.0.1:12345 \
   --workspace "$HOME/Projetos/meu-projeto" \
+  --thinking-budget 0 \
   --repeat 1 \
   --output "$HOME/.local/share/ia-suprema/evaluations/baseline.json"
 ```
 
-Cada repetição executa todos os casos do arquivo `evals/tasks.json`. Com 42 casos, `--repeat 10` significa até 390 solicitações ao modelo; `--repeat 1500` significa até 58.500. Isso **não** atualiza os pesos do modelo. Checkpoints são gravados no intervalo configurado para que o relatório sobreviva a interrupções.
+Cada repetição executa todos os casos do arquivo `evals/tasks.json`. Com 42 casos, `--repeat 10` significa até 420 solicitações ao modelo; `--repeat 1500` significa até 58.500. Isso **não** atualiza os pesos do modelo. Checkpoints são gravados no intervalo configurado para que o relatório sobreviva a interrupções.
 
 Os casos que criam ou movem arquivos são avaliados pela intenção e pelos argumentos, sem executar a ação real. A avaliação não deve ser apontada para uma pasta com dados importantes; use uma pasta de teste descartável.
 
