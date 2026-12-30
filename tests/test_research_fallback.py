@@ -23,7 +23,7 @@ class GitHubFallbackTests(unittest.TestCase):
         )
         with patch("ia_suprema.research.shutil.which", return_value="/usr/bin/gh"), \
              patch("ia_suprema.research.subprocess.run", return_value=failed):
-            with self.assertRaisesRegex(RuntimeError, "fallback REST também falhou"):
+            with self.assertRaisesRegex(RuntimeError, "(?i)fallback REST também falhou"):
                 _run_gh(["pr", "create", "--repo", "owner/repo"])
 
     def test_inspection_compares_remote_branch_with_local_commit(self):
