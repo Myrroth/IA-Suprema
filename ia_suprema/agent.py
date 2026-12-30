@@ -605,8 +605,8 @@ Pronto: uma lista simples, sem precisar definir preços."""
 
     def _request_self_update(self) -> dict[str, Any]:
         context = self._normalize_intent(self.tools.project_context())
-        repo_match = re.search(r"repositorio github padrao:\\s*([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)", context)
-        branch_match = re.search(r"branch git local atual:\\s*([a-zA-Z0-9_./-]+)", context)
+        repo_match = re.search(r"repositorio github padrao:\s*([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)", context)
+        branch_match = re.search(r"branch git local atual:\s*([a-zA-Z0-9_./-]+)", context)
         if not repo_match:
             return self._request_readonly_introspection(
                 "inspect_self",
