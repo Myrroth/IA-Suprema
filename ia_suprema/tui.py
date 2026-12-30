@@ -655,11 +655,11 @@ class TerminalLuma:
         elif kind == "remote_action_error":
             self.busy = False
             action, error = payload
-            self.pending_action = action
-            self.pending_action_source = "remote"
+            self.pending_action = None
+            self.pending_action_source = None
             self._last_remote_action_id = None
             self.messages.append(ChatLine("error", str(error)))
-            self.status = "AÇÃO REMOTA PENDENTE"
+            self.status = "PONTE REMOTA INDISPONÍVEL"
         elif kind == "permission":
             permission, event, decision = payload
             self.pending_permission = (permission, event, decision)
