@@ -6,39 +6,31 @@ Projeto CPU-first para o Acer Aspire A515-57 (Intel Core i5-12450H, 8 GB RAM, Ca
 
 > Estado honesto: esta é a fundação de software. O repositório pode ser testado por CI, mas ainda não há medições reais no Acer. Não prometemos velocidade, estabilidade ou consumo medido antes de executar no hardware-alvo.
 
-## Fundação incluída
+## Primeira fase: Luma no terminal
 
-- HUD flutuante Python/Tkinter, sem moldura de janela, com núcleo holográfico ciano, conversa integrada e campo de comando no próprio painel.
-- Seleção persistente do microfone, detecção parcial da palavra de ativação durante a escuta normal e encerramento de fala tolerante a pausas.
-- Inferência local por llama.cpp, somente em 127.0.0.1.
-- Modelo inicial Qwen3.5 2B Q4_K_M (arquivo de 1,31 GB), validado por SHA-256.
-- Contexto de 16.384 tokens por padrão (ajustável até 32.768), seis threads, uma requisição paralela, lote 256 e micro-lote 64.
-- Limite cgroup: MemoryMax=4G e MemorySwapMax=0; o painel completo mostra RAM atual e pico acumulado quando aberto.
-- Memória SQLite em dois níveis: histórico de conversa e fatos duradouros salvos quando você pedir explicitamente.
-- Tela **Memórias** para consultar e esquecer fatos salvos; **Limpar conversa** não apaga essas memórias.
-- Acesso persistente à pasta pessoal (~/), com controle visível para revogar esse acesso e pastas extras autorizadas separadamente.
-- Diagnóstico somente leitura da RAM física, cache, swap e processos que mais consomem memória; análise do armazenamento; ferramentas controladas para buscar/ler arquivos por trecho, editar código por substituição exata com SHA-256 e backup, criar pastas/arquivos, mover, enviar à lixeira, abrir aplicativos, Konsole e projetos Godot.
-- Comandos de diagnóstico em allowlist fixa; nenhum shell genérico.
-- Autonomia contínua: encadeia até oito ferramentas locais permitidas sem confirmação repetida; a lixeira e outras ações fora da allowlist autônoma continuam protegidas.
-- Voz offline: Vosk detecta somente **Luma** como palavra de ativação; Whisper base multilíngue transcreve comandos em português, recebe contexto de nomes do ambiente e expressões de horário, com correções contextuais para erros conhecidos; tiny-voca pt-BR gera fala neural. eSpeak NG permanece como alternativa.
-- Inspeção visual inicial: leitura AT-SPI opcional, ativada pelo usuário, para obter nomes e estados de janelas/controles sem ler campos de texto e sem clicar ou digitar.
-- Visão local opcional: anexos PNG/JPG/WEBP são analisados pelo Qwen3.5-2B com projetor multimodal local. Ative uma vez com `python scripts/download_vision_model.py` (aprox. 668 MB); as imagens não são guardadas no histórico.
-- Calibração de voz reproduzível: grava 19 comandos no microfone selecionado, compara os perfis Whisper por WER/CER e avalia falsos alarmes da palavra de ativação.
-- Testes unitários e GitHub Actions.
-- HUD holográfico flutuante, sem janela principal, com núcleo circular animado, conversa e entrada de texto no próprio painel. A Luma fica residente em segundo plano sem mostrar interface; o detector Vosk local aguarda somente a palavra “Luma”. O HUD aparece quando chamada, pode ser arrastado e pode ser ocultado sem desligar a escuta. O modelo principal é carregado sob demanda e descarregado após dois minutos sem atividade.
+A interface oficial da Luma é um agente interativo de terminal (TUI), com visual escuro e painel de conversa inspirado em agentes de programação.
 
-## Instalação futura no CachyOS
+- Inicie com `luma` depois de instalar o projeto.
+- A Luma usa o modelo local llama.cpp, a memória SQLite e o mesmo catálogo de ferramentas do agente principal.
+- Digite pedidos em português, pressione Enter para enviar, use PgUp/PgDn para navegar e Ctrl+C para sair.
+- Ações que exigem aprovação aparecem na própria interface: Y permite a etapa e N recusa.
+- Pedidos de permissão de agentes auxiliares também retornam à interface da Luma.
+- O acesso ao diretório pessoal segue a configuração persistente `full_home_access`; isso não equivale a executar qualquer comando como root. Não há shell irrestrito nem elevação silenciosa.
+- O backend local de tarefas é infraestrutura privada, não uma segunda interface de chat.
 
-1. Clone este repositório e entre na pasta.
-2. Execute `bash scripts/install_arch.sh`. Além das dependências e dos três modelos de voz offline, ele instala o serviço `luma.service` do usuário e atualiza o atalho do KDE. O serviço não é iniciado automaticamente no login.
-3. Baixe o modelo de linguagem com `python scripts/download_model.py`.
-4. Se algum download de voz falhar, execute novamente `bash scripts/setup_voice.sh` depois de corrigir a conexão ou dependência indicada.
-5. Execute `python scripts/diagnose.py` para um diagnóstico offline.
-6. Abra Luma pelo menu de aplicativos. Ela inicia silenciosa em segundo plano; diga “Luma” para chamar o HUD e depois faça seu pedido. Você também pode digitar no campo inferior. Abrir Luma pelo menu novamente enquanto o serviço estiver ativo mostra o mesmo HUD. Use o botão × para ocultá-lo sem desligar a escuta. Para encerrar, diga “Luma, desligar” ou use o menu ⋯. A escuta local permanece ativa enquanto o serviço estiver ligado; o modelo de conversa é carregado apenas após a chamada e descarregado depois de dois minutos ocioso.
-7. Para habilitar análise de imagens, execute opcionalmente `python scripts/download_vision_model.py` e reinicie a IA.
-8. Para calibrar reconhecimento e fala com o seu microfone, execute `python scripts/voice_benchmark.py all`.
+A instalação não cria atalho gráfico nem inicia Tkinter. Esta fase entrega o ponto de entrada e a interface TUI; voz, HUD antigo e outras interfaces não são iniciados por `luma`.
 
-O lançador exige cgroup v2 e systemd do usuário. Se não conseguir impor 4 GiB, recusa-se a iniciar sem proteção. O detector de palavra de ativação continua usando microfone e memória em segundo plano; não é consumo zero. Jogos, Godot e outros aplicativos abertos pela IA usam scopes separados e não entram no limite de memória da IA. Consulte docs/SECURITY.md, docs/ARCHITECTURE.md e docs/VOICE.md.
+## Instalação no CachyOS / Arch
+
+```bash
+git clone https://github.com/Myrroth/IA-Suprema.git
+cd IA-Suprema
+bash scripts/install_arch.sh
+python scripts/download_model.py
+luma
+```
+
+O modelo é executado localmente em CPU, com o limite de memória definido pelo runtime do projeto. O primeiro carregamento pode demorar.
 
 ## Os 1.500 ciclos
 
