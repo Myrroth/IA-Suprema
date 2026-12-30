@@ -73,7 +73,7 @@ class LumaTaskClient:
 
     def pending_action(self) -> dict[str, Any] | None:
         """Read the web companion's pending action over the authenticated loopback bridge."""
-        result = self._request("/api/internal/luma/pending-action", timeout=2)
+        result = self._request("/api/internal/luma/pending-action", timeout=1)
         action = result.get("action")
         return action if isinstance(action, dict) else None
 
