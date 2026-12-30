@@ -94,3 +94,10 @@ O token fica em `~/.config/ia-suprema/luma-internal-token`, com diretório 0700 
 - O pacote `bubblewrap` é necessário para validar o próprio IA-Suprema; sem ele, a verificação falha de forma fechada e a tarefa não pode ser integrada nem publicada.
 - Os testes automáticos padronizados estão configurados para o próprio IA-Suprema. Para outros repositórios, a Luma usa o resultado do agente e `git diff --check`, sem presumir um comando de teste universal.
 - A Luma não faz merge remoto automático, não treina pesos e não se autoaltera em segundo plano. A voz ainda não está integrada à TUI.
+
+
+## Gerenciamento de janelas e controle do desktop
+
+Com `desktop_access_enabled` ativo, `manage_window` pode minimizar, maximizar, restaurar ou fechar uma janela se ela expuser a ação correspondente pela árvore AT-SPI. O alvo precisa ser o nome exato de uma única janela; nomes duplicados, árvores truncadas e ações não expostas falham sem executar nada. Toda ação de janela exige aprovação na TUI, inclusive no modo autônomo.
+
+`close` fecha somente a janela. A Luma não envia sinais para processos, não força a saída de aplicativos e não encerra processos por nome/PID: essa operação pode destruir trabalho não salvo e o AT-SPI não fornece identidade de processo suficientemente confiável para fazê-la com segurança. Aplicativos sem ações de janela exportadas pela acessibilidade permanecem fora do controle de janela por esse caminho.
