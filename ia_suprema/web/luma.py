@@ -69,7 +69,10 @@ class LumaWebService:
     def respond(self, message: str) -> dict[str, Any]:
         with self._lock:
             agent = self._ensure_agent()
+            self.memory.record_chat_message("user", message)
             result = agent.respond(message)
+            if result.get("kind") == "message":
+                self.memory.record_chat_message("assistant", str(result.get("text", "")))
             return self._public_result(result)
 
     def approve_pending(self) -> dict[str, Any]:
@@ -95,6 +98,8 @@ class LumaWebService:
             ):
                 outcome = agent.execute_approved(result)
                 result = outcome.get("next", {"kind": "message", "text": "Etapa concluída."})
+            if result.get("kind") == "message":
+                self.memory.record_chat_message("assistant", str(result.get("text", "")))
             return self._public_result(result)
 
     def reject_pending(self) -> dict[str, Any]:
@@ -103,19 +108,14 @@ class LumaWebService:
             if agent._pending_action is None:
                 raise SafetyError("Não há nenhuma ação aguardando recusa.")
             agent.cancel_chain()
+            answer = "Ação recusada. Nenhuma alteração foi executada."
             self.memory.add("assistant", "A ação solicitada foi recusada pelo usuário.")
-            return {"kind": "message", "text": "Ação recusada. Nenhuma alteração foi executada."}
+            self.memory.record_chat_message("assistant", answer)
+            return {"kind": "message", "text": answer}
 
-    def history(self, limit: int = 30) -> list[dict[str, str]]:
-        # Tool payloads are kept in SQLite for reasoning continuity, not shown
-        # as fake user messages in the visible chat transcript.
-        internal_prefixes = ("[RESULTADO DA FERRAMENTA", "[DADOS VERIFICADOS DA FERRAMENTA")
-        history = self.memory.recent_shared(limit)
-        return [
-            item for item in history
-            if not item["content"].startswith(internal_prefixes)
-            and not item["content"].startswith("Ação solicitada:")
-        ]
+    def history(self, limit: int = 120) -> list[dict[str, str]]:
+        """Return only the visible user/Luma transcript shared with the terminal."""
+        return self.memory.chat_history(limit)
 
     def status(self) -> dict[str, Any]:
         return {
