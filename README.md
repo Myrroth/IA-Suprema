@@ -12,7 +12,7 @@ A interface oficial da Luma é um agente interativo de terminal (TUI), com visua
 
 - Inicie com `luma` depois de instalar o projeto.
 - A Luma usa o modelo local llama.cpp, a memória SQLite e o mesmo catálogo de ferramentas do agente principal.
-- Digite pedidos em português; use Shift+Enter para criar novas linhas e Enter para enviar.
+- Digite pedidos em português; use Shift+Enter para criar novas linhas e Enter para enviar. Pressione Esc ou Ctrl+C para sair.
 - Cole texto com Ctrl+Shift+V no Konsole: a colagem mantém as quebras de linha. Use PgUp/PgDn para navegar no histórico e Ctrl+C para sair.
 - Para anexar uma imagem copiada, pressione Ctrl+V dentro da Luma e depois Enter. O suporte usa wl-paste no Wayland ou xclip no X11; imagens PNG, JPEG e WebP de até 8 MiB são aceitas.
 - Ações que exigem aprovação aparecem na própria interface: Y permite a etapa e N recusa.
@@ -48,3 +48,11 @@ O servidor HTTPS local é infraestrutura privada para o Cérebro: recebe tarefas
 A TUI verifica o endpoint autenticado de loopback em `https://127.0.0.1:8443` antes de anunciar delegação. Se o serviço não estiver ativo, a conversa com o modelo local continua disponível e a Luma informa que a delegação está offline. Para ativar o backend no CachyOS/Arch, instale as dependências `uv`, `mkcert` e `nss`, configure os certificados com `bash scripts/setup_web_tls.sh` e instale/inicie `bash scripts/install_web_service.sh`.
 
 O Cérebro cria worktrees e branches `ia-suprema/*`, executa as verificações independentes e só integra uma tarefa no workspace quando a Luma recebe autorização explícita na TUI. Publicação de branch e criação de PR são operações separadas, também sujeitas à aprovação. Worktree não é sandbox do sistema operacional; CLIs mantêm suas próprias permissões. Nada disso treina os pesos do modelo.
+
+### Delegação e troca de contexto
+
+A Luma pode encaminhar tarefas aos conectores detectados: Codex App Server, Goose ACP, GitHub Copilot ACP, Kiro ACP e Antigravity ACP. Claude Code, Devin e Aider podem aparecer como CLIs instaladas, mas não possuem adaptador de delegação neste fluxo. Uma CLI instalada não significa que esteja autenticada; o login e o handshake só são confirmados quando a tarefa começa.
+
+Peça, por exemplo, `Consulte o Codex para revisar esta implementação` ou `Peça ao Goose para investigar este erro`. A Luma inclui no pedido o objetivo, até oito mensagens recentes da sessão atual e a identidade Git do projeto (repositório, branch e commit). Padrões comuns de credenciais são mascarados. O pacote completo aparece na prévia; pressione `Y` para enviar ou `N` para cancelar, mesmo quando o modo autônomo está ativo.
+
+O resultado, a branch, a verificação e um trecho do diff retornam à memória da conversa. A Luma pode então pedir uma segunda opinião a outro agente, transmitindo o resultado anterior como contexto. Para alterações, a integração no workspace continua separada e exige nova autorização. O contexto transferido é limitado e não inclui automaticamente todo o histórico ou memórias persistentes.
