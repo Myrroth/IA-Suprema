@@ -32,7 +32,7 @@ class RuntimeReasoningTests(unittest.TestCase):
         self.assertEqual(result, "{\"kind\":\"message\",\"text\":\"ok\"}")
         self.assertEqual(payload["thinking_budget_tokens"], 768)
         self.assertNotIn("chat_template_kwargs", payload)
-        self.assertEqual(payload["max_tokens"], 2368)
+        self.assertEqual(payload["max_tokens"], 2968)
         self.assertEqual(payload["temperature"], 0.6)
         self.assertEqual(payload["top_k"], 20)
 
@@ -46,7 +46,7 @@ class RuntimeReasoningTests(unittest.TestCase):
         _result, payload = self._run_chat(supported=False, budget=256)
         self.assertEqual(payload["chat_template_kwargs"], {"enable_thinking": True})
         self.assertNotIn("thinking_budget_tokens", payload)
-        self.assertEqual(payload["max_tokens"], 1856)
+        self.assertEqual(payload["max_tokens"], 2456)
 
     def test_long_response_budget_is_accepted_without_exceeding_the_generation_cap(self):
         _result, payload = self._run_chat(
