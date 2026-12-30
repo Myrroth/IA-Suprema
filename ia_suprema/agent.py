@@ -13,7 +13,7 @@ from .tools import TOOL_CATALOG, SafetyError, ToolExecutor
 PROMPT_HISTORY_BUDGET = 8500
 SAVED_FACTS_BUDGET = 1500
 AUTONOMOUS_TOOL_NAMES = frozenset({
-    "list_directory", "inspect_project_tree", "analyze_storage", "analyze_memory", "analyze_tool_metrics", "inspect_desktop", "control_desktop", "manage_window", "read_file",
+    "list_directory", "inspect_project_tree", "analyze_storage", "analyze_memory", "analyze_tool_metrics", "inspect_desktop", "control_desktop", "read_file",
     "create_directory", "search_text", "create_file", "edit_text",
     "apply_text_changes", "remember_fact", "replace_file", "rename_path",
     "move_path", "open_path", "open_application", "open_terminal",
