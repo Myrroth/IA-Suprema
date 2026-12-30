@@ -204,11 +204,14 @@ def inspect_accessible_window(
             name = _clean_label(accessible.getName(), 100)
         except Exception:
             name = ""
-        if name.casefold() == window_name.casefold():
-            if "frame" in role or "window" in role:
+        if "frame" in role or "window" in role:
+            if name.casefold() == window_name.casefold():
                 frame_matches.append(accessible)
-            elif "application" in role:
-                application_matches.append(accessible)
+            # Top-level frame children are controls/content, not other desktop windows.
+            # Inspect them only after the exact window has been selected.
+            continue
+        if name.casefold() == window_name.casefold() and "application" in role:
+            application_matches.append(accessible)
 
         if depth >= 8:
             try:
