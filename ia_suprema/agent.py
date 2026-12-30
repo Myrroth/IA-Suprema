@@ -1078,19 +1078,25 @@ Pronto: uma lista simples, sem precisar definir preços."""
             return self._run_autonomous_chain(result)
         return result
 
+    def is_autonomous_action(self, action: dict[str, Any]) -> bool:
+        """Check both the read-only allowlist and every persistent-consent gate."""
+        tool_name = action.get("tool", "")
+        if tool_name not in AUTONOMOUS_TOOL_NAMES:
+            return False
+        if tool_name == "control_desktop":
+            return (
+                action.get("arguments", {}).get("action") == "set_text"
+                and self.tools.settings.desktop_control_autonomous
+            )
+        if tool_name == "delegate_code_task":
+            return self.tools.settings.agent_delegation_autonomous
+        return True
+
     def _run_autonomous_chain(self, first_action: dict[str, Any]) -> dict[str, Any]:
-        """Run only allowlisted local actions under the user's persistent consent."""
+        """Run only allowlisted actions under the user's persistent consent."""
         current = first_action
         while current.get("kind") == "action":
-            tool_name = current.get("tool", "")
-            if tool_name not in AUTONOMOUS_TOOL_NAMES:
-                return current
-            if tool_name == "control_desktop" and (
-                current.get("arguments", {}).get("action") != "set_text"
-                or not self.tools.settings.desktop_control_autonomous
-            ):
-                return current
-            if tool_name == "delegate_code_task" and not self.tools.settings.agent_delegation_autonomous:
+            if not self.is_autonomous_action(current):
                 return current
             outcome = self.execute_approved(current)
             current = outcome.get("next", {"kind": "message", "text": "Tarefa concluída."})
