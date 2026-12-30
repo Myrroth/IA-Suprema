@@ -1307,7 +1307,7 @@ Pronto: uma lista simples, sem precisar definir preços."""
                 action.get("arguments", {}).get("action") == "set_text"
                 and self.tools.settings.desktop_control_autonomous
             )
-        if tool_name in {"delegate_code_task", "delegate_research_team"}:
+        if tool_name in {"delegate_code_task", "delegate_code_team", "delegate_research_team"}:
             return self.tools.settings.agent_delegation_autonomous
         return True
 
