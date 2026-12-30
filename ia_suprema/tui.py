@@ -478,12 +478,14 @@ class TerminalLuma:
             self.settings.voice_autostart = enabled
             self.settings.save()
             if enabled:
-                self._start_voice()
-                self.messages.append(ChatLine("system", "Voz local ativada. Diga 'Luma' para chamar."))
+                started = self._start_voice()
+                if started:
+                    self.messages.append(ChatLine("system", "Iniciando voz local. Diga 'Luma' para chamar."))
+                self.status = "INICIANDO VOZ" if started else "VOZ INDISPONÍVEL"
             else:
                 self._stop_voice()
                 self.messages.append(ChatLine("system", "Voz local desativada. O chat por texto continua disponível."))
-            self.status = "PRONTA" if not enabled else "INICIANDO VOZ"
+                self.status = "PRONTA"
             return True
         if command == "/desktop" and argument.casefold() in {"on", "off"}:
             enabled = argument.casefold() == "on"
