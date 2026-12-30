@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from ia_suprema.config import Settings
 from ia_suprema.memory import ConversationMemory
 
 from ia_suprema.agent import SupremaAgent
@@ -409,6 +410,29 @@ class TerminalInterfaceTests(unittest.TestCase):
             app._submit_input()
             app.agent.respond.assert_not_called()
             self.assertEqual(memory.chat_history(), [])
+
+
+    def test_desktop_access_and_persistent_text_consent_are_revocable(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.settings = Settings(
+            desktop_access_enabled=False,
+            desktop_control_autonomous=False,
+        )
+        app.settings.save = Mock()
+        app.messages = []
+        app.status = "PRONTA"
+
+        app._handle_local_command("/desktop on")
+        self.assertTrue(app.settings.desktop_access_enabled)
+        app._handle_local_command("/desktop-text-auto on")
+        self.assertTrue(app.settings.desktop_control_autonomous)
+        app._handle_local_command("/desktop-text-auto off")
+        self.assertFalse(app.settings.desktop_control_autonomous)
+        app._handle_local_command("/desktop-text-auto on")
+        app._handle_local_command("/desktop off")
+        self.assertFalse(app.settings.desktop_access_enabled)
+        self.assertFalse(app.settings.desktop_control_autonomous)
+        self.assertGreaterEqual(app.settings.save.call_count, 5)
 
 if __name__ == "__main__":
     unittest.main()
