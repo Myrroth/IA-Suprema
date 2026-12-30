@@ -362,7 +362,7 @@ class TerminalLuma:
     def _show_action(self, action: dict[str, Any]) -> None:
         self.pending_action = action
         self.status = "AGUARDANDO AUTORIZAÇÃO"
-        preview_limit = 8000 if action.get("tool") == "delegate_code_task" else 900
+        preview_limit = 16000 if action.get("tool") == "delegate_code_task" else 900
         preview_label = (
             "Pacote completo de transferência (revise antes de enviar):"
             if action.get("tool") == "delegate_code_task" else "Argumentos:"
