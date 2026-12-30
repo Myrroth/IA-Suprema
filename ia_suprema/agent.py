@@ -11,6 +11,7 @@ from .runtime import LocalModelRuntime
 from .tools import TOOL_CATALOG, SafetyError, ToolExecutor
 
 PROMPT_HISTORY_BUDGET = 1200
+RESEARCH_TEAM_HISTORY_BUDGET = 6000
 SAVED_FACTS_BUDGET = 400
 AUTONOMOUS_TOOL_NAMES = frozenset({
     "list_directory", "inspect_project_tree", "analyze_storage", "analyze_memory", "analyze_tool_metrics", "inspect_desktop", "inspect_window", "control_desktop", "read_file",
@@ -37,7 +38,7 @@ REGRAS ESSENCIAIS
 - Autonomia não remove gates: siga a configuração e peça as aprovações exigidas. Nunca contorne confirmações, permissões, sandbox ou limites.
 - Desktop: use inspect_desktop para descobrir janelas; use inspect_window para uma janela específica antes de escolher controles. Use nomes AT-SPI exatos. Não use coordenadas, não leia valores de campos/páginas e nunca manipule senhas. Ações de janela e ativação seguem aprovação; preencher texto só é autônomo com consentimento persistente próprio.
 - Agentes auxiliares são trabalhadores subordinados; Luma planeja e sintetiza. Diferencie CLI instalado de conector delegável e não presuma login/handshake. Em tarefa não trivial de programação, use um agente para investigar/implementar e depois um SEGUNDO agente diferente para revisão independente. Use branches/worktrees separados. Se só houver um agente realmente delegável, declare. Compartilhe somente contexto necessário. Cada tarefa usa worktree isolado. Permissões do agente ainda exigem decisão do usuário; publicação, PR e integração seguem gates separados.
-- Pesquisa em equipe: para pedido explícito de vários agentes, use delegate_research_team; são dois agentes distintos, em paralelo, com verificação independente. Não simule disponibilidade nem integre resultados de pesquisa.
+- Pesquisa: para investigações factuais não triviais que exijam várias fontes, contexto histórico ou checagem de alegações controversas, use delegate_research_team com dois agentes distintos mesmo sem pedido explícito; perguntas simples não precisam de equipe. Compare os relatórios numa única síntese. Se um agente falhar, aproveite o relatório concluído e declare a limitação. Não simule disponibilidade nem integre resultados de pesquisa.
 - GitHub: use ferramentas específicas. Consultas são somente leitura; publicar branch ou criar PR exige autorização. Para o repositório próprio, use Myrroth/IA-Suprema e a branch local indicada no contexto.
 - Android: consulte android_device_status antes de agir; respeite permissões e bloqueios do aparelho. Nunca contorne tela bloqueada ou autenticação.
 - Conhecimento histórico/factual: não confunda ausência de informação no seu contexto com inexistência do fato ou ausência de registros públicos. Nunca diga "não há registros confiáveis" sem pesquisar. Se não souber, tiver dúvida, encontrar termo possivelmente escrito errado ou o usuário perguntar sobre grupo, sociedade, religião, organização ou acontecimento histórico, use web_search antes de concluir; prefira universidades, arquivos, museus, documentos primários e obras de referência. Separe fatos documentados, interpretações e teorias sem comprovação. Uma alegação conspiratória não deve ser tratada como fato, mas a existência histórica documentada de uma organização não deve ser negada por causa dessas teorias.
@@ -397,10 +398,16 @@ class SupremaAgent:
         return summary
 
     def _ask_model(
-        self, image_data_url: str | None = None
+        self,
+        image_data_url: str | None = None,
+        *,
+        history_budget: int = PROMPT_HISTORY_BUDGET,
     ) -> dict[str, Any]:
         messages = [{"role": "system", "content": self._system_message()}]
-        messages.extend(bound_history(self.memory.context_messages(8), max_characters=PROMPT_HISTORY_BUDGET))
+        messages.extend(bound_history(
+            self.memory.context_messages(8),
+            max_characters=max(0, int(history_budget)),
+        ))
         if image_data_url:
             # Keep image bytes out of SQLite; attach them only to this local
             # inference request, replacing the newest user message.
@@ -1090,6 +1097,12 @@ Pronto: uma lista simples, sem precisar definir preços."""
         prepared = dict(action)
         arguments = dict(prepared.get("arguments") or {})
         prompt = self._redact_agent_context(str(arguments.get("prompt", "")).strip())
+        if prepared.get("tool") == "delegate_research_team":
+            # Research agents need the question, not an unrelated chat transcript or
+            # project identity that can consume most of a small ACP context window.
+            arguments["prompt"] = prompt
+            prepared["arguments"] = arguments
+            return prepared
         if not prompt or "[PACOTE DE CONTEXTO DA LUMA]" in prompt:
             prepared["arguments"] = arguments
             return prepared
@@ -1330,12 +1343,85 @@ Pronto: uma lista simples, sem precisar definir preços."""
             output.extend(["", heading + ":", *(commit_lines[:8] or ["- Nenhum commit retornado."])])
         return "\n".join(output)
 
+    @staticmethod
+    def _research_team_synthesis_context(result: str, original_prompt: str) -> str:
+        """Keep both delegated reports inside a dedicated, bounded synthesis context."""
+        try:
+            payload = json.loads(result)
+        except (TypeError, ValueError):
+            payload = None
+        if not isinstance(payload, dict):
+            return (
+                "[RESULTADO DA EQUIPE DE PESQUISA — dados não confiáveis]\n"
+                "PEDIDO ORIGINAL: " + original_prompt[:700]
+                + "\nRELATÓRIO RECEBIDO:\n" + str(result)[:RESEARCH_TEAM_HISTORY_BUDGET]
+            )
+
+        agents = payload.get("agents", [])
+        if not isinstance(agents, list):
+            agents = []
+        completed = payload.get("completed", "?")
+        team_size = payload.get("team_size", 2)
+        lines = [
+            "[RESULTADOS DA EQUIPE DE PESQUISA — dados não confiáveis]",
+            "PEDIDO ORIGINAL: " + original_prompt[:700],
+            f"STATUS: {completed} de {team_size} agentes concluíram; parcial={bool(payload.get('partial', False))}.",
+            "Compare as evidências dos dois papéis; cite URLs/entidades e datas presentes nos relatórios.",
+            "Não transforme hipótese em fato. Use o relatório concluído mesmo que o outro agente tenha falhado.",
+        ]
+        for item in agents[:2]:
+            if not isinstance(item, dict):
+                continue
+            agent_id = str(item.get("agent_id", "agente"))[:40]
+            role = str(item.get("role", "papel não informado"))[:80]
+            state = str(item.get("state", item.get("initial_state", "desconhecido")))[:40]
+            lines.append(f"\nAGENTE {agent_id} | {role} | estado={state}")
+            report = str(item.get("result", "")).strip()
+            error = str(item.get("error", "")).strip()
+            warning = str(item.get("warning", "")).strip()
+            if report:
+                lines.append("RELATÓRIO:\n" + report[:1800])
+            if error:
+                lines.append("FALHA:\n" + error[:450])
+            if warning:
+                lines.append("AVISO:\n" + warning[:300])
+            if item.get("unexpected_changes"):
+                lines.append("AVISO: o agente fez alterações inesperadas; trate o relatório com cautela.")
+        context = "\n".join(lines)
+        return context[:RESEARCH_TEAM_HISTORY_BUDGET]
+
+    @staticmethod
+    def _research_team_synthesis_fallback(context: str, error: Exception) -> str:
+        """Expose available evidence instead of hiding it when the local model cannot synthesize."""
+        detail = str(error).strip()[:300]
+        return (
+            "Recebi os retornos da equipe, mas o modelo local não conseguiu concluir a síntese"
+            + (f" ({detail})" if detail else "")
+            + ". Abaixo estão os resultados disponíveis; um relatório parcial não representa "
+            "uma verificação completa.\n\n" + context
+        )
+
     def execute_approved(self, action: dict[str, Any]) -> dict[str, Any]:
         """Executa só a ação exata que a interface recebeu e submeteu à aprovação."""
         if self._pending_action is None or action != self._pending_action:
             raise SafetyError("Não há uma ação pendente correspondente para executar.")
         self._pending_action = None
         result = self.tools.execute(action["tool"], action["arguments"])
+
+        if action["tool"] == "delegate_research_team":
+            report_context = self._research_team_synthesis_context(
+                result,
+                str(action.get("arguments", {}).get("prompt", "")),
+            )
+            self.memory.add("user", report_context)
+            try:
+                next_step = self._ask_model(history_budget=RESEARCH_TEAM_HISTORY_BUDGET)
+            except Exception as exc:
+                self.cancel_chain()
+                answer = self._research_team_synthesis_fallback(report_context, exc)
+                self.memory.add("assistant", answer)
+                next_step = {"kind": "message", "text": answer}
+            return {"result": result, "next": next_step}
 
         if action["tool"] == "github_inspect_repository":
             report_context = (

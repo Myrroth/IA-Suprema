@@ -663,7 +663,47 @@ class AgentFlowTests(unittest.TestCase):
                 self.assertIn("fontes primárias", prompt)
                 self.assertIn("teorias conspiratórias modernas", prompt)
                 self.assertIn("Pergunta original do usuário", prompt)
+                self.assertNotIn("[PACOTE DE CONTEXTO DA LUMA]", prompt)
         self.assertEqual(runtime.calls, 0)
+
+    def test_research_synthesis_keeps_successful_agent_report_when_goose_overflows(self):
+        agent, runtime = self.make_agent([message("Síntese baseada no relatório do Codex.")])
+        pending = agent.respond("O que você sabe sobre o culto dos Illuminati?")
+        self.assertEqual(pending["tool"], "delegate_research_team")
+        report = (
+            "RELATÓRIO DO CODEX: Adam Weishaupt fundou a sociedade em Ingolstadt, em 1776. "
+            "Fonte acadêmica: https://example.org/illuminati-history . "
+            + ("Evidência histórica verificada. " * 90)
+        )
+        team_result = json.dumps({
+            "mode": "two-agent-independent-research",
+            "team_size": 2,
+            "completed": 1,
+            "partial": True,
+            "agents": [
+                {
+                    "agent_id": "goose", "role": "pesquisador principal",
+                    "state": "failed", "error": "Context length exceeded: 4096 tokens.",
+                    "result": "",
+                },
+                {
+                    "agent_id": "codex", "role": "verificador independente",
+                    "state": "completed", "result": report,
+                },
+            ],
+        }, ensure_ascii=False)
+        with patch.object(self.tools, "execute", return_value=team_result):
+            outcome = agent.execute_approved(pending)
+
+        self.assertEqual(outcome["next"]["text"], "Síntese baseada no relatório do Codex.")
+        user_context = [
+            item["content"] for item in runtime.message_batches[-1]
+            if item["role"] == "user"
+        ]
+        self.assertTrue(any("RELATÓRIO DO CODEX" in item for item in user_context))
+        self.assertTrue(any("https://example.org/illuminati-history" in item for item in user_context))
+        self.assertTrue(any("4096 tokens" in item for item in user_context))
+        self.assertGreater(max(map(len, user_context)), PROMPT_HISTORY_BUDGET)
 
 
     def test_system_prompt_rejects_absence_of_context_as_evidence_of_nonexistence(self):
@@ -688,7 +728,7 @@ class AgentFlowTests(unittest.TestCase):
         self.assertEqual(pending["kind"], "action")
         self.assertEqual(pending["tool"], "delegate_research_team")
         self.assertEqual(pending["arguments"]["agent_ids"], "auto")
-        self.assertIn("[PACOTE DE CONTEXTO DA LUMA]", pending["arguments"]["prompt"])
+        self.assertNotIn("[PACOTE DE CONTEXTO DA LUMA]", pending["arguments"]["prompt"])
         self.assertEqual(runtime.calls, 0)
 
     def test_research_team_delegation_requires_persistent_consent(self):

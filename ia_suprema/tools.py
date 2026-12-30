@@ -544,8 +544,9 @@ class ToolExecutor:
                 "brief": (
                     "Faça o levantamento factual principal. Investigue a pergunta por ângulos relevantes, "
                     "priorize documentação oficial, fontes primárias e dados diretamente verificáveis. "
-                    "Registre URL, autor/entidade e data de publicação ou atualização quando disponíveis. "
-                    "Separe fatos confirmados, estimativas e pontos sem evidência."
+                    "Registre URL completa, autor/entidade e data quando disponíveis. Separe fatos "
+                    "confirmados, estimativas e pontos sem evidência. Seja objetivo: relatório final "
+                    "de até 1.800 caracteres, com as fontes mais importantes primeiro."
                 ),
             },
             {
@@ -554,7 +555,8 @@ class ToolExecutor:
                     "Faça uma investigação independente, sem apenas repetir o outro agente. Verifique as "
                     "afirmações centrais em fontes diferentes, procure contraevidências, divergências, "
                     "alternativas, datas conflitantes e lacunas. Priorize fontes primárias próprias e "
-                    "explique o que confirma ou enfraquece cada conclusão."
+                    "explique o que confirma ou enfraquece cada conclusão. Seja objetivo: relatório final "
+                    "de até 1.800 caracteres, priorizando URLs e divergências verificadas."
                 ),
             },
         )
@@ -570,12 +572,13 @@ class ToolExecutor:
                 + "\n\nREGRAS: não edite, crie, renomeie ou exclua arquivos; não faça commits, "
                 "push, merge ou publicação; não altere configurações. O workspace é apenas contexto "
                 "opcional. Retorne uma análise independente, fontes e URLs, datas, evidências, "
-                "incertezas e limitações. Não invente acesso, fontes ou verificações."
+                "incertezas e limitações. Não invente acesso, fontes ou verificações. Limite o relatório "
+                "final a 1.800 caracteres e coloque URLs completas perto das afirmações correspondentes."
             )
-            if len(agent_prompt) > 12000:
+            if len(agent_prompt) > 6000:
                 raise SafetyError(
-                    "O pacote de contexto é grande demais para a equipe. Reduza um pouco o pedido "
-                    "para que as instruções de cada agente caibam no limite de tarefa."
+                    "A pergunta de pesquisa excede o limite compacto de contexto. Encurte o pedido; "
+                    "o Cérebro não deve enviar histórico antigo aos agentes de pesquisa."
                 )
             try:
                 submitted = self.task_submitter(agent_prompt, agent_id)
@@ -617,8 +620,8 @@ class ToolExecutor:
                     changed_files = bool(str(task.get("diff", "")).strip())
                     item.update({
                         "state": str(task.get("state", "unknown")),
-                        "result": str(task.get("result", ""))[:4200],
-                        "error": str(task.get("error", ""))[:1000],
+                        "result": str(task.get("result", ""))[:2400],
+                        "error": str(task.get("error", ""))[:500],
                         "branch": str(task.get("branch", ""))[:160],
                         "wait_timed_out": bool(task.get("wait_timed_out", False)),
                         "unexpected_changes": changed_files,
@@ -633,7 +636,7 @@ class ToolExecutor:
                             "A tarefa ainda não terminou. Não trate este resultado parcial como conclusão."
                         )
                 except Exception as exc:
-                    item.update({"state": "wait_failed", "error": str(exc)[:1000]})
+                    item.update({"state": "wait_failed", "error": str(exc)[:500]})
 
         complete = sum(1 for item in assignments if item.get("state") == "completed")
         return json.dumps({
