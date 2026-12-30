@@ -12,7 +12,7 @@ mkdir -p "$HOME/.local/bin"
 VENV="$HOME/.local/share/ia-suprema/venv"
 python -m venv "$VENV"
 "$VENV/bin/python" -m pip install -e "$ROOT"
-ln -sfn "$VENV/bin/luma" "$HOME/.local/bin/luma"
+install -Dm755 "$ROOT/scripts/luma.sh" "$HOME/.local/bin/luma"
 
 # Retire o antigo iniciador gráfico do caminho de uso, sem apagar os arquivos do projeto.
 systemctl --user disable --now luma.service >/dev/null 2>&1 || true
