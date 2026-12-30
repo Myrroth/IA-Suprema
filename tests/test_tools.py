@@ -409,6 +409,36 @@ class ToolSecurityTests(unittest.TestCase):
         result = self.tools.execute("search_text", {"path": str(self.root), "query": "answer"})
         self.assertIn("source.py:1", result)
 
+def test_inspect_project_tree_lists_nested_files_and_excludes_generated_directories(self):
+        source = self.root / "src" / "nested"
+        source.mkdir(parents=True)
+        (source / "module.py").write_text("value = 1\n", encoding="utf-8")
+        (self.root / "README.md").write_text("# Project\n", encoding="utf-8")
+        (self.root / "node_modules").mkdir()
+        (self.root / "node_modules" / "dependency.js").write_text("ignored\n", encoding="utf-8")
+        (self.root / ".git").mkdir()
+        (self.root / ".git" / "config").write_text("ignored\n", encoding="utf-8")
+
+        result = self.tools.execute("inspect_project_tree", {"path": str(self.root)})
+
+        self.assertIn("[PASTA] src/", result)
+        self.assertIn("[PASTA] src/nested/", result)
+        self.assertIn("[ARQUIVO] src/nested/module.py", result)
+        self.assertIn("[ARQUIVO] README.md", result)
+        self.assertNotIn("node_modules/dependency.js", result)
+        self.assertNotIn(".git/config", result)
+        self.assertIn("Pastas: 2 | Arquivos: 2", result)
+        self.assertIn("Diretórios ignorados", result)
+        self.assertIn("INVENTÁRIO COMPLETO", result)
+
+    def test_inspect_project_tree_cannot_escape_approved_roots(self):
+        outside = tempfile.TemporaryDirectory()
+        try:
+            with self.assertRaises(SafetyError):
+                self.tools.execute("inspect_project_tree", {"path": outside.name})
+        finally:
+            outside.cleanup()
+
     def test_external_apps_use_a_separate_systemd_scope(self):
         with patch("ia_suprema.tools.shutil.which", return_value="/usr/bin/systemd-run"):
             with patch("ia_suprema.tools.subprocess.Popen") as popen:
