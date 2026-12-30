@@ -660,5 +660,36 @@ class AgentFlowTests(unittest.TestCase):
         agent.execute_approved.assert_called_once()
         self.assertIn("delegate_research_team", AUTONOMOUS_TOOL_NAMES)
 
+    def test_contextual_window_intent_extracts_exact_window_name(self):
+        self.assertEqual(
+            SupremaAgent._requested_window_name("Inspecione a janela do Brave."),
+            "Brave",
+        )
+        self.assertEqual(
+            SupremaAgent._requested_window_name('Analise a janela "Visual Studio Code".'),
+            "Visual Studio Code",
+        )
+        self.assertIsNone(
+            SupremaAgent._requested_window_name("O que tem na tela agora?")
+        )
+
+    def test_contextual_window_request_routes_to_inspect_window(self):
+        agent, runtime = self.make_agent([message("unused")])
+        self.tools.settings.desktop_access_enabled = True
+
+        pending = agent.respond("Inspecione a janela do Brave.")
+
+        self.assertEqual(pending["kind"], "action")
+        self.assertEqual(pending["tool"], "inspect_window")
+        self.assertEqual(pending["arguments"], {"window_name": "Brave"})
+        self.assertEqual(runtime.calls, 0)
+
+    def test_inspect_window_is_hidden_until_desktop_permission_is_enabled(self):
+        agent, _runtime = self.make_agent([message("Resposta.")])
+        self.assertNotIn('"name":"inspect_window"', agent._system_message())
+        self.tools.settings.desktop_access_enabled = True
+        self.assertIn('"name":"inspect_window"', agent._system_message())
+        self.assertIn("inspect_window", AUTONOMOUS_TOOL_NAMES)
+
 if __name__ == "__main__":
     unittest.main()
