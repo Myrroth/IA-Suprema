@@ -48,6 +48,13 @@ class RuntimeReasoningTests(unittest.TestCase):
         self.assertNotIn("thinking_budget_tokens", payload)
         self.assertEqual(payload["max_tokens"], 1856)
 
+    def test_long_response_budget_is_accepted_without_exceeding_the_generation_cap(self):
+        _result, payload = self._run_chat(
+            supported=True, budget=768, response_tokens=4096
+        )
+        self.assertEqual(payload["max_tokens"], 4864)
+        self.assertEqual(payload["thinking_budget_tokens"], 768)
+
     def test_reasoning_budget_rejects_invalid_values(self):
         runtime = LocalModelRuntime(Settings())
         with self.assertRaises(ValueError):
@@ -59,7 +66,7 @@ class RuntimeReasoningTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             runtime.chat([], response_tokens=100)
         with self.assertRaises(ValueError):
-            runtime.chat([], response_tokens=4000)
+            runtime.chat([], response_tokens=5000)
 
     def test_reasoning_support_requires_both_runtime_controls(self):
         with patch(
