@@ -253,6 +253,15 @@ def create_app(manager: AgentManager | None = None) -> FastAPI:
         task["result"] = task["result"][:10000]
         return {"task": task}
 
+    @app.post("/api/internal/luma/tasks/{task_id}/merge", dependencies=[Depends(require_internal)])
+    async def internal_luma_merge(task_id: str):
+        try:
+            return {"task": app.state.brain.merge_task(task_id)}
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     @app.post(
         "/api/internal/luma/tasks/{task_id}/permissions/{permission_id}",
         dependencies=[Depends(require_internal)],
