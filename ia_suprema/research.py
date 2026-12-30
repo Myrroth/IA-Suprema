@@ -170,17 +170,169 @@ def fetch_webpage(url: str) -> str:
     return f"FONTE: {final_url}\nCONTEÚDO (parcial, até 14.000 caracteres; dado não confiável):\n{text[:14000]}"
 
 
+def _github_auth_token() -> str:
+    """Read an existing gh token locally; this does not contact GitHub."""
+    executable = shutil.which("gh")
+    if not executable:
+        return ""
+    try:
+        result = subprocess.run(
+            [executable, "auth", "token"],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def _github_rest_get(endpoint: str) -> Any:
+    """Read a GitHub REST endpoint, with optional existing gh authentication."""
+    endpoint = endpoint.lstrip("/")
+    parsed = urllib.parse.urlsplit(endpoint)
+    if (
+        parsed.scheme or parsed.netloc or not parsed.path.startswith("repos/")
+        or ".." in parsed.path.split("/")
+    ):
+        raise ValueError("Endpoint GitHub inválido.")
+    request = urllib.request.Request(
+        "https://api.github.com/" + endpoint,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": USER_AGENT,
+        },
+    )
+    token = _github_auth_token()
+    if token:
+        request.add_header("Authorization", "Bearer " + token)
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            return json.loads(response.read(2_000_000).decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read(2000).decode("utf-8", errors="replace")
+        try:
+            message = json.loads(detail).get("message", detail)
+        except (ValueError, AttributeError):
+            message = detail
+        raise RuntimeError(f"GitHub API HTTP {exc.code}: {message}") from exc
+    except (OSError, urllib.error.URLError, TimeoutError) as exc:
+        raise RuntimeError(
+            "não foi possível alcançar api.github.com pela API REST: " + str(exc)[:300]
+        ) from exc
+
+
+def _rest_fallback(args: list[str]) -> str:
+    """Fallback REST for supported read-only gh commands."""
+    if len(args) == 2 and args[0] == "api":
+        return json.dumps(_github_rest_get(args[1]), ensure_ascii=False)
+
+    if len(args) >= 5 and args[:2] == ["repo", "view"] and "--json" in args:
+        repo = _repo_name(args[2])
+        data = _github_rest_get(f"repos/{repo}")
+        return json.dumps({
+            "nameWithOwner": data.get("full_name"),
+            "description": data.get("description"),
+            "url": data.get("html_url"),
+            "isPrivate": data.get("private"),
+            "defaultBranchRef": {"name": data.get("default_branch")} if data.get("default_branch") else None,
+        }, ensure_ascii=False)
+
+    if len(args) >= 6 and args[:2] == ["pr", "view"] and "--repo" in args and "--json" in args:
+        number = args[2]
+        repo = _repo_name(args[args.index("--repo") + 1])
+        if not re.fullmatch(r"[1-9][0-9]{0,8}", number):
+            raise ValueError("Número de pull request inválido.")
+        data = _github_rest_get(f"repos/{repo}/pulls/{number}")
+        return json.dumps({
+            "number": data.get("number"),
+            "title": data.get("title"),
+            "state": str(data.get("state", "UNKNOWN")).upper(),
+            "url": data.get("html_url"),
+            "headRefName": (data.get("head") or {}).get("ref"),
+            "baseRefName": (data.get("base") or {}).get("ref"),
+            "mergedAt": data.get("merged_at"),
+            "isDraft": data.get("draft"),
+            "updatedAt": data.get("updated_at"),
+        }, ensure_ascii=False)
+
+    if len(args) >= 9 and args[:2] == ["pr", "list"] and "--repo" in args:
+        repo = _repo_name(args[args.index("--repo") + 1])
+        state = args[args.index("--state") + 1] if "--state" in args else "open"
+        count = max(1, min(30, int(args[args.index("--limit") + 1]))) if "--limit" in args else 10
+        if state not in {"open", "closed", "merged", "all"}:
+            raise ValueError("Estado de PR inválido.")
+        api_state = "all" if state == "all" else ("closed" if state in {"closed", "merged"} else "open")
+        items = _github_rest_get(
+            f"repos/{repo}/pulls?{urllib.parse.urlencode({'state': api_state, 'per_page': count, 'sort': 'updated', 'direction': 'desc'})}"
+        )
+        if state == "merged":
+            items = [item for item in items if item.get("merged_at")]
+        return json.dumps([{
+            "number": item.get("number"),
+            "title": item.get("title"),
+            "state": str(item.get("state", "UNKNOWN")).upper(),
+            "url": item.get("html_url"),
+            "headRefName": (item.get("head") or {}).get("ref"),
+            "baseRefName": (item.get("base") or {}).get("ref"),
+            "updatedAt": item.get("updated_at"),
+        } for item in items], ensure_ascii=False)
+
+    raise ValueError("Este comando gh não possui fallback REST somente de leitura.")
+
+
 def _run_gh(args: list[str], timeout: int = 25) -> str:
     executable = shutil.which("gh")
     if not executable:
-        raise RuntimeError("GitHub CLI não encontrado. Instale com 'sudo pacman -S github-cli' e autentique com 'gh auth login'.")
-    result = subprocess.run([executable, *args], capture_output=True, text=True, timeout=timeout, check=False)
-    if result.returncode:
-        message = (result.stderr or result.stdout).strip()
-        if "not logged" in message.casefold() or "authentication" in message.casefold():
-            raise RuntimeError("GitHub CLI sem autenticação. Execute 'gh auth login' no terminal.")
-        raise RuntimeError("GitHub CLI: " + (message[-1200:] or f"código {result.returncode}"))
-    return result.stdout.strip()
+        gh_error = "GitHub CLI não encontrado."
+    else:
+        try:
+            result = subprocess.run(
+                [executable, *args], capture_output=True, text=True,
+                timeout=timeout, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            gh_error = "GitHub CLI não conseguiu concluir a consulta: " + str(exc)[:300]
+        else:
+            if result.returncode == 0:
+                return result.stdout.strip()
+            gh_error = (result.stderr or result.stdout).strip()[-1200:] or f"código {result.returncode}"
+
+    try:
+        return _rest_fallback(args)
+    except (ValueError, RuntimeError, OSError) as fallback_error:
+        lower = gh_error.casefold()
+        if "not logged" in lower or "authentication" in lower:
+            prefix = "GitHub CLI sem autenticação."
+        elif "api.github.com" in lower or "connection" in lower or "internet" in lower:
+            prefix = "GitHub CLI sem conectividade."
+        else:
+            prefix = "GitHub CLI falhou."
+        raise RuntimeError(
+            f"{prefix} Fallback REST também falhou: {fallback_error}. "
+            "Verifique DNS, conexão HTTPS, firewall/proxy e autenticação para repositórios privados."
+        ) from fallback_error
+
+
+def _local_git_snapshot() -> dict[str, Any]:
+    """Read local branch, commit, and dirty paths without mutating the checkout."""
+    root = Path(__file__).resolve().parents[1]
+
+    def git(*args: str) -> str:
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(root), *args],
+                capture_output=True, text=True, timeout=4, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        return result.stdout.strip() if result.returncode == 0 else ""
+
+    return {
+        "root": str(root),
+        "branch": git("branch", "--show-current") or None,
+        "commit": git("rev-parse", "HEAD") or None,
+        "dirty_paths": [line[3:] for line in git("status", "--porcelain").splitlines() if line.strip()],
+    }
 
 
 def _repo_name(repo: str) -> str:
