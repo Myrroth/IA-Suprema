@@ -248,7 +248,7 @@ class ToolExecutor:
             raise SafetyError("Argumentos ausentes ou não permitidos.")
         if name in {"inspect_desktop", "control_desktop"} and not self.settings.desktop_access_enabled:
             raise SafetyError(
-                "O acesso ao desktop está desativado. Ative 'Acesso visual ao desktop' "
+                "O acesso visual ao desktop está desativado. Ative 'Acesso visual ao desktop' "
                 "nas configurações para permitir leitura e ações AT-SPI."
             )
         if name == "control_desktop":
