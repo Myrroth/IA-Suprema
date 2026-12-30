@@ -267,8 +267,8 @@ class SupremaAgent:
             "em profundidade", "detalhadamente",
         )
         if any(marker in normalized for marker in long_markers):
-            return 2600
-        return 1600
+            return 4096
+        return 2200
 
     @staticmethod
     def _reasoning_budget_for(messages: list[dict[str, Any]]) -> int:
