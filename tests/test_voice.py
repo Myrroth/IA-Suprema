@@ -1,3 +1,4 @@
+import os
 import tempfile
 import time
 import unittest
@@ -5,7 +6,7 @@ import zipfile
 from unittest.mock import patch
 from pathlib import Path
 from scripts.download_voice_model import find_model_dir, is_vosk_model, safe_extract
-from ia_suprema.voice import (parse_voice_utterance, normalize_phrase, strip_asr_wake_prefix, is_wake_trigger, normalize_known_software_terms, normalize_common_asr_mishearing, configure_vosk_recognizer, VoiceController, VOSK_ENDPOINT_START_MAX, VOSK_ENDPOINT_SILENCE, VOSK_ENDPOINT_MAX, LIVE_WHISPER_PROFILE, WHISPER_PROMPT)
+from ia_suprema.voice import (parse_voice_utterance, normalize_phrase, strip_asr_wake_prefix, is_wake_trigger, normalize_known_software_terms, normalize_common_asr_mishearing, configure_vosk_recognizer, VoiceController, VOSK_ENDPOINT_START_MAX, VOSK_ENDPOINT_SILENCE, VOSK_ENDPOINT_MAX, LIVE_WHISPER_PROFILE, WHISPER_PROMPT, _capture_native_audio_stderr, _quiet_native_audio_call)
 
 class VoiceParsingTests(unittest.TestCase):
     def test_luma_wake_word_alone(self):
@@ -215,6 +216,31 @@ class VoiceParsingTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 safe_extract(archive, root)
             self.assertFalse((Path(temporary) / "outside.txt").exists())
+
+
+class NativeAudioDiagnosticsTests(unittest.TestCase):
+    def test_native_stderr_is_logged_and_terminal_stderr_is_restored_on_error(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            log_path = Path(temporary) / "audio-backend.log"
+            with patch("ia_suprema.voice.AUDIO_DIAGNOSTICS_PATH", log_path):
+                before = os.fstat(2)
+                with self.assertRaisesRegex(RuntimeError, "stream setup failed"):
+                    with _capture_native_audio_stderr():
+                        os.write(2, b"ALSA diagnostic from PortAudio\\n")
+                        raise RuntimeError("stream setup failed")
+                after = os.fstat(2)
+
+            self.assertEqual((before.st_dev, before.st_ino), (after.st_dev, after.st_ino))
+            self.assertIn("ALSA diagnostic from PortAudio", log_path.read_text())
+
+    def test_native_audio_call_preserves_return_values_and_real_exceptions(self):
+        self.assertEqual(_quiet_native_audio_call(lambda: "opened"), "opened")
+
+        def fail():
+            raise OSError("microphone unavailable")
+
+        with self.assertRaisesRegex(OSError, "microphone unavailable"):
+            _quiet_native_audio_call(fail)
 
 
 class VoiceEchoSafetyTests(unittest.TestCase):

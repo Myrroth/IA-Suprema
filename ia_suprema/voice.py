@@ -1,17 +1,20 @@
 from __future__ import annotations
 
 import json
+import os
 import queue
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unicodedata
 import wave
+from contextlib import contextmanager
 from pathlib import Path
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 from .formatting import speech_text
 
@@ -47,6 +50,73 @@ TTS_VOICE = "F"
 TTS_SPEED = 0.95
 TTS_SEMITONES = 0.0
 TTS_PITCH_RANGE = 1.0
+
+_STATE_HOME = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state")))
+AUDIO_DIAGNOSTICS_PATH = _STATE_HOME / "ia-suprema" / "audio-backend.log"
+_AUDIO_DIAGNOSTICS_MAX_BYTES = 256 * 1024
+_NATIVE_AUDIO_STDERR_LOCK = threading.RLock()
+
+
+@contextmanager
+def _capture_native_audio_stderr() -> Iterator[None]:
+    """Keep native ALSA/JACK/PortAudio diagnostics out of the live terminal UI.
+
+    Native libraries write directly to file descriptor 2, bypassing
+    contextlib.redirect_stderr(). Their output is retained in a small state
+    log so genuine backend problems remain diagnosable.
+    """
+    with _NATIVE_AUDIO_STDERR_LOCK:
+        log_handle = None
+        saved_stderr_fd = None
+        redirected = False
+        try:
+            AUDIO_DIAGNOSTICS_PATH.parent.mkdir(parents=True, exist_ok=True)
+            if (
+                AUDIO_DIAGNOSTICS_PATH.exists()
+                and AUDIO_DIAGNOSTICS_PATH.stat().st_size > _AUDIO_DIAGNOSTICS_MAX_BYTES
+            ):
+                AUDIO_DIAGNOSTICS_PATH.write_bytes(b"")
+            log_handle = AUDIO_DIAGNOSTICS_PATH.open("ab", buffering=0)
+        except OSError:
+            # Audio must continue to work even when the state directory is
+            # unavailable. In that case, discard only native backend chatter.
+            try:
+                log_handle = open(os.devnull, "wb", buffering=0)
+            except OSError:
+                log_handle = None
+
+        try:
+            try:
+                sys.stderr.flush()
+                if log_handle is not None:
+                    saved_stderr_fd = os.dup(2)
+                    os.dup2(log_handle.fileno(), 2)
+                    redirected = True
+            except OSError:
+                if saved_stderr_fd is not None:
+                    os.close(saved_stderr_fd)
+                    saved_stderr_fd = None
+
+            yield
+        finally:
+            try:
+                sys.stderr.flush()
+            except Exception:
+                pass
+            if redirected and saved_stderr_fd is not None:
+                try:
+                    os.dup2(saved_stderr_fd, 2)
+                finally:
+                    os.close(saved_stderr_fd)
+            if log_handle is not None:
+                log_handle.close()
+
+
+def _quiet_native_audio_call(function, *args, **kwargs):
+    """Call one PortAudio operation without letting native stderr corrupt the TUI."""
+    with _capture_native_audio_stderr():
+        return function(*args, **kwargs)
+
 
 
 def build_whisper_command(
@@ -250,8 +320,8 @@ class VoiceController:
             self._asr_process = None
             if self._speech_stream is not None:
                 try:
-                    self._speech_stream.stop_stream()
-                    self._speech_stream.close()
+                    _quiet_native_audio_call(self._speech_stream.stop_stream)
+                    _quiet_native_audio_call(self._speech_stream.close)
                 except Exception:
                     pass
                 self._speech_stream = None
@@ -276,8 +346,8 @@ class VoiceController:
             stream = self._speech_stream
             if stream is not None:
                 try:
-                    stream.stop_stream()
-                    stream.close()
+                    _quiet_native_audio_call(stream.stop_stream)
+                    _quiet_native_audio_call(stream.close)
                 except Exception:
                     pass
                 self._speech_stream = None
@@ -306,8 +376,8 @@ class VoiceController:
                 self._speech_process.terminate()
             if self._speech_stream is not None:
                 try:
-                    self._speech_stream.stop_stream()
-                    self._speech_stream.close()
+                    _quiet_native_audio_call(self._speech_stream.stop_stream)
+                    _quiet_native_audio_call(self._speech_stream.close)
                 except Exception:
                     pass
                 self._speech_stream = None
@@ -345,8 +415,8 @@ class VoiceController:
             if stop_event.is_set() or self._stop.is_set():
                 return
             pcm = (np.clip(waveform, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
-            audio = pyaudio.PyAudio()
-            stream = audio.open(
+            audio = _quiet_native_audio_call(pyaudio.PyAudio)
+            stream = _quiet_native_audio_call(audio.open,
                 format=pyaudio.paInt16,
                 channels=1,
                 rate=TTS_SAMPLE_RATE,
@@ -355,7 +425,7 @@ class VoiceController:
             )
             with self._speech_lock:
                 if stop_event.is_set() or self._stop.is_set():
-                    stream.close()
+                    _quiet_native_audio_call(stream.close)
                     stream = None
                     return
                 self._speech_stream = stream
@@ -377,13 +447,13 @@ class VoiceController:
         finally:
             if stream is not None:
                 try:
-                    stream.stop_stream()
-                    stream.close()
+                    _quiet_native_audio_call(stream.stop_stream)
+                    _quiet_native_audio_call(stream.close)
                 except Exception:
                     pass
             if audio is not None:
                 try:
-                    audio.terminate()
+                    _quiet_native_audio_call(audio.terminate)
                 except Exception:
                     pass
             with self._speech_lock:
@@ -598,7 +668,7 @@ class VoiceController:
             waiting = False
             waiting_until = 0.0
             utterance_frames: list[bytes] = []
-            audio = pyaudio.PyAudio()
+            audio = _quiet_native_audio_call(pyaudio.PyAudio)
             stream = None
             try:
                 stream_options = {
@@ -611,12 +681,12 @@ class VoiceController:
                 if self.input_device_index is not None:
                     stream_options["input_device_index"] = self.input_device_index
                 try:
-                    stream = audio.open(**stream_options)
+                    stream = _quiet_native_audio_call(audio.open, **stream_options)
                 except (OSError, ValueError) as exc:
                     if self.input_device_index is None:
                         raise
                     stream_options.pop("input_device_index", None)
-                    stream = audio.open(**stream_options)
+                    stream = _quiet_native_audio_call(audio.open, **stream_options)
                     self._emit(
                         "microphone_fallback",
                         f"O microfone escolhido não abriu ({exc}). "
@@ -739,11 +809,11 @@ class VoiceController:
             finally:
                 if stream is not None:
                     try:
-                        stream.stop_stream()
-                        stream.close()
+                        _quiet_native_audio_call(stream.stop_stream)
+                        _quiet_native_audio_call(stream.close)
                     except OSError:
                         pass
-                audio.terminate()
+                _quiet_native_audio_call(audio.terminate)
         except Exception as exc:
             self._emit("error", str(exc))
         finally:
