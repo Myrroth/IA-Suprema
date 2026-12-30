@@ -291,7 +291,10 @@ class TerminalLuma:
                 )):
                     return
                 else:
+                    # An Escape followed by a non-supported sequence is still a
+                    # user cancellation; do not silently swallow the key.
                     self._escape_buffer = ""
+                    self.running = False
                 return
             if key == "\x1b":
                 self._escape_buffer = key
