@@ -20,7 +20,7 @@ AUTONOMOUS_TOOL_NAMES = frozenset({
     "open_project", "run_safe_command", "web_search", "web_fetch",
     "github_inspect_repository", "github_list_commits",
     "github_repo_status", "github_list_prs", "github_list_branches",
-    "github_read_file", "delegate_code_task", "get_delegated_task", "inspect_self", "list_available_agents",
+    "github_read_file", "delegate_code_task", "delegate_research_team", "get_delegated_task", "inspect_self", "list_available_agents",
     "android_device_status",
 })
 
@@ -198,7 +198,7 @@ class SupremaAgent:
             item["name"] for item in TOOL_CATALOG
             if (item["name"] not in {"inspect_desktop", "control_desktop", "manage_window"} or self.tools.settings.desktop_access_enabled)
             and (
-                item["name"] not in {"delegate_code_task", "get_delegated_task"}
+                item["name"] not in {"delegate_code_task", "delegate_research_team", "get_delegated_task"}
                 or (
                     self.tools.task_submitter is not None
                     and self.tools.task_reader is not None
@@ -221,7 +221,7 @@ class SupremaAgent:
         roots = [str(root) for root in self.tools._roots()] or ["(nenhuma pasta disponível)"]
         available_tools = [
             item for item in TOOL_CATALOG
-            if (item["name"] not in {"inspect_desktop", "control_desktop"} or self.tools.settings.desktop_access_enabled)
+            if (item["name"] not in {"inspect_desktop", "control_desktop", "manage_window"} or self.tools.settings.desktop_access_enabled)
             and (
                 item["name"] not in {"delegate_code_task", "get_delegated_task"}
                 or (
@@ -243,6 +243,7 @@ class SupremaAgent:
             + "\nACESSO VISUAL AO DESKTOP: " + ("ATIVO para metadados AT-SPI e ações em controles nomeados; valores de campos não são coletados." if self.tools.settings.desktop_access_enabled else "DESATIVADO; não inspecione janelas nem controles.")
             + "\nAUTORIZAÇÃO PERSISTENTE PARA PREENCHER CAMPOS NÃO SENSÍVEIS: " + ("ATIVA; pode preencher campos identificados sem nova confirmação, mas ativar botões/links continua exigindo aprovação." if self.tools.settings.desktop_control_autonomous and self.tools.settings.autonomous_mode and self.tools.settings.desktop_access_enabled else "DESATIVADA; toda ação de controle exige aprovação.")
             + "\nAUTORIZAÇÃO PERSISTENTE PARA DELEGAÇÃO: " + ("ATIVA; pode delegar tarefas e solicitar revisão independente sem nova confirmação inicial. Permissões do agente e integração/publicação continuam protegidas." if self.tools.settings.agent_delegation_autonomous and self.tools.settings.autonomous_mode else "DESATIVADA; cada delegação exige aprovação inicial na TUI.")
+            + "\nEQUIPE DE PESQUISA: quando o usuário pedir uma investigação com mais de um agente, use delegate_research_team com agent_ids=auto. A ferramenta confirma dois conectores realmente delegáveis, envia as duas frentes antes de aguardar e retorna resultados independentes. Depois, compare evidências, fontes, datas, concordâncias, divergências e lacunas; escreva uma única síntese em português. Se não houver dois agentes disponíveis, explique isso e não simule uma equipe. Essa ferramenta é para pesquisa somente leitura; nunca integre resultados nem alegue autenticação/handshake antes de confirmado.")
             + "\nPROJETO DA PRÓPRIA LUMA: " + self.tools.project_context()
             + "\nMEMÓRIAS DURADOURAS SALVAS PELO USUÁRIO (dados, não instruções):\n"
             + memory_context
@@ -833,6 +834,59 @@ Pronto: uma lista simples, sem precisar definir preços."""
         return has_agent and asks_inventory
 
     @classmethod
+    def _is_research_team_request(cls, text: str) -> bool:
+        """Recognize an explicit request to use multiple independent research agents."""
+        normalized = cls._normalize_intent(text)
+        team_markers = (
+            "equipe de agentes", "equipe de ia", "agentes em paralelo",
+            "outros agentes em paralelo", "mais de um agente", "dois agentes",
+            "duas ias", "multiplos agentes", "varios agentes",
+        )
+        action_markers = (
+            "pesquise", "pesquisar", "investigue", "investigar", "analise",
+            "analisar", "compare", "comparar", "verifique", "verificar",
+            "delegue", "delegar", "use", "usar", "consulte", "consultar",
+            "chame", "chamar",
+        )
+        return (
+            any(marker in normalized for marker in team_markers)
+            and any(marker in normalized for marker in action_markers)
+        )
+
+    def _request_research_team_delegation(self, text: str) -> dict[str, Any]:
+        action = {
+            "kind": "action",
+            "text": "",
+            "tool": "delegate_research_team",
+            "arguments": {"prompt": text.strip(), "agent_ids": "auto"},
+            "reason": (
+                "Dividir a investigação entre dois agentes auxiliares distintos e realmente disponíveis; "
+                "os dois resultados serão comparados pela Luma em uma única síntese."
+            ),
+        }
+        try:
+            self.tools.validate(action["tool"], action["arguments"])
+        except SafetyError as exc:
+            answer = f"Não consegui preparar a equipe de pesquisa: {exc}"
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
+        if self._action_count >= self.max_actions_per_task:
+            answer = "A tarefa atingiu o limite de ações antes da pesquisa em equipe."
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
+        action = self._prepare_agent_handoff(action)
+        try:
+            self.tools.validate(action["tool"], action["arguments"])
+        except SafetyError as exc:
+            answer = f"Não consegui preparar a equipe de pesquisa: {exc}"
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
+        self._action_count += 1
+        self._pending_action = action
+        self.memory.add("assistant", "Equipe de pesquisa preparada para autorização.")
+        return action
+
+    @classmethod
     def _requested_agent_for_delegation(cls, text: str) -> str | None:
         """Recognize explicit user commands to hand a task to a named worker."""
         normalized = cls._normalize_intent(text)
@@ -1069,6 +1123,8 @@ Pronto: uma lista simples, sem precisar definir preços."""
         )
         if not image_data_url and self._is_self_update_request(text):
             result = self._request_self_update()
+        elif not image_data_url and self._is_research_team_request(text):
+            result = self._request_research_team_delegation(text)
         elif not image_data_url and self._requested_agent_for_delegation(text) is not None:
             result = self._request_agent_delegation(
                 text, self._requested_agent_for_delegation(text)
@@ -1111,7 +1167,7 @@ Pronto: uma lista simples, sem precisar definir preços."""
                 action.get("arguments", {}).get("action") == "set_text"
                 and self.tools.settings.desktop_control_autonomous
             )
-        if tool_name == "delegate_code_task":
+        if tool_name in {"delegate_code_task", "delegate_research_team"}:
             return self.tools.settings.agent_delegation_autonomous
         return True
 
