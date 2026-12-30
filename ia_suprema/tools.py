@@ -238,6 +238,7 @@ class ToolExecutor:
             optional.add("path")
         if name == "control_desktop":
             optional.add("text")
+            required.discard("text")
             required.discard("path")
         if name == "read_file":
             optional.update({"start_line", "end_line"})
