@@ -39,22 +39,10 @@ A meta é melhoria supervisionada e mensurável, não repetir o benchmark cegame
 O arquivo do modelo é distribuído separadamente e tem seus próprios termos de licença. Consulte a página do fornecedor antes de redistribuir os pesos.
 
 
-## Protótipo de servidor web
+## Backend local do Cérebro
 
-A IA-Suprema agora inclui uma central HTTPS local para detectar, iniciar, acompanhar e encerrar CLIs de agentes no navegador. O protótipo conecta Codex, Devin CLI, Antigravity, GitHub Copilot CLI, Kiro CLI, Claude Code, Goose, Aider e modelos Ollama instalados, cada um em seu próprio pseudo-terminal.
+O servidor HTTPS local é infraestrutura privada para o Cérebro: recebe tarefas da TUI, coordena CLIs com ACP/Codex, acompanha permissões e devolve diffs e verificações. Ele não é uma segunda interface de conversa. As páginas de chat e painel no navegador foram retiradas do fluxo de uso; a interface principal é somente o terminal com `luma`.
 
-Na raiz do repositório, no CachyOS/Arch:
+A TUI verifica o endpoint autenticado de loopback em `https://127.0.0.1:8443` antes de anunciar delegação. Se o serviço não estiver ativo, a conversa com o modelo local continua disponível e a Luma informa que a delegação está offline. Para ativar o backend no CachyOS/Arch, instale as dependências `uv`, `mkcert` e `nss`, configure os certificados com `bash scripts/setup_web_tls.sh` e instale/inicie `bash scripts/install_web_service.sh`.
 
-~~~bash
-sudo pacman -S --needed uv mkcert nss avahi nss-mdns
-sudo systemctl enable --now avahi-daemon
-uv sync --extra web
-bash scripts/setup_web_tls.sh
-bash scripts/run_web.sh
-~~~
-
-Na primeira execução, guarde a senha inicial mostrada no terminal. Abra o endereço HTTPS .local exibido pelo servidor. Para iniciar com o KDE depois de validar o funcionamento, execute **bash scripts/install_web_service.sh**.
-
-O painel tem a Luma como inteligência central na rota **`/luma`**. A interface web usa a mesma classe `SupremaAgent`, o mesmo modelo local e o mesmo SQLite da Luma desktop, incluindo histórico recente compartilhado. Luma pode pesquisar na internet, consultar branches/arquivos/PRs do GitHub via GitHub CLI autenticado e delegar programação a agentes ACP/Codex. A página **Cérebro** (`/brain`) é o console operacional para memória, tarefas, eventos e revisão; não é uma segunda IA.
-
-A Luma pode iniciar melhorias em worktrees e branches `ia-suprema/*`, acompanhar testes e apresentar diffs. Delegação, publicação de branch e criação de PR exigem aprovação; integração ao workspace e merge remoto não são automáticos. O modelo é reutilizado quando já está ativo no desktop e o serviço web impõe MemoryHigh=3584M, MemoryMax=4G e MemorySwapMax=0. Sessões PTY continuam independentes e recebem contexto manualmente. Worktree não é sandbox do sistema operacional e os CLIs conservam as permissões próprias. Nada disso treina os pesos do modelo. Leia [docs/WEB_SERVER.md](docs/WEB_SERVER.md), [docs/BRAIN.md](docs/BRAIN.md) e [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+O Cérebro cria worktrees e branches `ia-suprema/*`, executa as verificações independentes e só integra uma tarefa no workspace quando a Luma recebe autorização explícita na TUI. Publicação de branch e criação de PR são operações separadas, também sujeitas à aprovação. Worktree não é sandbox do sistema operacional; CLIs mantêm suas próprias permissões. Nada disso treina os pesos do modelo.
