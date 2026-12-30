@@ -6,7 +6,7 @@ if [[ "$EUID" -eq 0 ]]; then
   exit 1
 fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-sudo pacman -S --needed python python-pip bubblewrap llama-cpp git github-cli
+sudo pacman -S --needed python python-pip bubblewrap llama-cpp git github-cli wl-clipboard xclip
 
 mkdir -p "$HOME/.local/bin"
 VENV="$HOME/.local/share/ia-suprema/venv"
