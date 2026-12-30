@@ -719,7 +719,7 @@ class SupremaAgent:
             "use o botao", "use o botão", "controle",
         )
         names_a_window = re.search(
-            r"\\b(?:janela|aplicativo|programa)\\s+", normalized
+            r"\b(?:janela|aplicativo|programa)\s+", normalized
         ) is not None
         contextual_control = names_a_window and any(
             verb in normalized for verb in control_verbs
@@ -733,7 +733,7 @@ class SupremaAgent:
         )
         if not match:
             return None
-        raw_name = re.split(r"\\s+e\\s+", match.group(1), maxsplit=1, flags=re.IGNORECASE)[0]
+        raw_name = re.split(r"\s+e\s+", match.group(1), maxsplit=1, flags=re.IGNORECASE)[0]
         name = " ".join(raw_name.strip().rstrip(" ,;:").split())
         if len(name) > 100 or not name:
             return None
@@ -768,6 +768,7 @@ class SupremaAgent:
         )
         return action
 
+    @staticmethod
     def _is_desktop_inspection_request(text: str) -> bool:
         normalized = unicodedata.normalize("NFKD", text.casefold())
         normalized = "".join(
