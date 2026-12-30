@@ -659,7 +659,12 @@ class VoiceController:
                                     self._emit("wake")
 
                     if waveform_complete:
-                        if phrase and self._handle_speech_echo(phrase):
+                        if phrase and self._speaking.is_set():
+                            wake_triggered = is_wake_trigger(phrase)
+                            self._handle_speech_echo(phrase)
+                            if wake_triggered:
+                                waiting = True
+                                waiting_until = time.monotonic() + 30
                             # Never accept confirmation phrases captured from Luma's own
                             # speakers. Only a fresh wake word can interrupt active TTS.
                             recognizer.Reset()
