@@ -38,6 +38,10 @@ FORMATAÇÃO DAS RESPOSTAS:
 - Em respostas com mais de uma ideia, não entregue um único bloco de texto corrido.
 - Use listas com marcadores para etapas, opções ou vários itens.
 - Preserve quebras de linha intencionais dentro do campo JSON "text".
+- Ajuste a profundidade ao pedido: pergunta direta = resposta objetiva; explicação normal = contexto e exemplo; pedido de explicação detalhada, texto longo, "explique melhor", "não entendi" ou "faça um texto maior" = resposta realmente desenvolvida, sem economizar conteúdo.
+- Em pedidos de explicação extensa, organize a resposta em introdução, conceitos explicados em linguagem simples, funcionamento por etapas, exemplos concretos, analogias quando úteis, limitações e conclusão. Use títulos e parágrafos; não repita a mesma ideia para aumentar artificialmente o tamanho.
+- Se o usuário disser que não entendeu, explique de outra maneira e parta do básico. Não repita literalmente a resposta anterior nem termine com "Como posso ajudar?" quando a pergunta já estiver clara.
+- Não confunda "natural e direta" com "sempre curta". Respeite expressões explícitas de tamanho e profundidade solicitadas pelo usuário.
 
 REGRAS:
 1. Você não executa comandos nem acessa arquivos diretamente. Solicite ferramentas listadas abaixo; o aplicativo valida e executa cada ferramenta conforme as permissões persistentes do usuário.
@@ -218,6 +222,37 @@ class SupremaAgent:
         )
 
     @staticmethod
+    def _response_token_budget_for(messages: list[dict[str, Any]]) -> int:
+        """Reserve enough output space for normal and explicitly long answers."""
+        user_text = ""
+        for item in reversed(messages):
+            if item.get("role") != "user":
+                continue
+            content = item.get("content", "")
+            if isinstance(content, str):
+                user_text = content
+            elif isinstance(content, list):
+                user_text = " ".join(
+                    str(part.get("text", ""))
+                    for part in content if isinstance(part, dict)
+                )
+            break
+        normalized = unicodedata.normalize("NFKD", user_text.casefold())
+        normalized = "".join(
+            char for char in normalized if not unicodedata.combining(char)
+        )
+        long_markers = (
+            "texto grande", "texto longo", "texto maior", "mais longo",
+            "mais detalhado", "explicacao detalhada", "explique melhor",
+            "explique com detalhes", "nao entendi", "nao compreendi",
+            "escreva bastante", "desenvolva mais", "aula completa",
+            "em profundidade", "detalhadamente",
+        )
+        if any(marker in normalized for marker in long_markers):
+            return 2600
+        return 1600
+
+    @staticmethod
     def _reasoning_budget_for(messages: list[dict[str, Any]]) -> int:
         """Choose 0/256/768 thinking tokens from the latest user request."""
         user_text = ""
@@ -293,11 +328,13 @@ class SupremaAgent:
                     }
                     break
         thinking_budget = self._reasoning_budget_for(messages)
+        response_budget = self._response_token_budget_for(messages)
         payload = parse_assistant_payload(
             self.runtime.chat(
                 messages,
                 response_format=self._response_format(),
                 thinking_budget_tokens=thinking_budget,
+                response_tokens=response_budget,
             )
         )
         if payload["kind"] == "action":

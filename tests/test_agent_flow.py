@@ -76,6 +76,27 @@ class AgentFlowTests(unittest.TestCase):
         execute.assert_called_once_with("inspect_desktop", {})
         self.assertEqual(runtime.calls, 1)
 
+    def test_explicit_requests_for_longer_explanations_get_larger_output_budget(self):
+        for prompt in (
+            "Faça um texto maior sobre como funciona uma IA.",
+            "Não entendi, explique melhor.",
+            "Escreva uma explicação detalhada sobre memória.",
+        ):
+            self.assertEqual(
+                SupremaAgent._response_token_budget_for([
+                    {"role": "user", "content": prompt}
+                ]),
+                2600,
+            )
+
+    def test_normal_questions_keep_a_bounded_but_substantial_output_budget(self):
+        self.assertEqual(
+            SupremaAgent._response_token_budget_for([
+                {"role": "user", "content": "O que é uma rede neural?"}
+            ]),
+            1600,
+        )
+
     def test_reasoning_budget_is_zero_for_greetings_and_simple_commands(self):
         self.assertEqual(
             SupremaAgent._reasoning_budget_for([
@@ -108,6 +129,7 @@ class AgentFlowTests(unittest.TestCase):
         )
         self.assertEqual(response["kind"], "message")
         self.assertEqual(runtime.chat_options[-1]["thinking_budget_tokens"], 768)
+        self.assertEqual(runtime.chat_options[-1]["response_tokens"], 2600)
 
     def test_reasoning_budget_for_image_analysis_uses_complex_mode(self):
         self.assertEqual(
