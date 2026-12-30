@@ -87,6 +87,7 @@ class LumaWebService:
                 agent.cancel_chain()
                 answer = "A ação foi bloqueada: " + str(exc)
                 self.memory.add("assistant", answer)
+                self.memory.record_chat_message("assistant", answer)
                 return {"kind": "message", "text": answer}
             result = outcome.get("next", {"kind": "message", "text": "Etapa concluída."})
             # An approval can unlock a chain of read-only actions. Writes and
