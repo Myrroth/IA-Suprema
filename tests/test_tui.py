@@ -417,6 +417,7 @@ class TerminalInterfaceTests(unittest.TestCase):
         app.settings = Settings(
             desktop_access_enabled=False,
             desktop_control_autonomous=False,
+            agent_delegation_autonomous=False,
         )
         app.settings.save = Mock()
         app.messages = []
@@ -432,7 +433,11 @@ class TerminalInterfaceTests(unittest.TestCase):
         app._handle_local_command("/desktop off")
         self.assertFalse(app.settings.desktop_access_enabled)
         self.assertFalse(app.settings.desktop_control_autonomous)
-        self.assertGreaterEqual(app.settings.save.call_count, 5)
+        app._handle_local_command("/agentes-auto on")
+        self.assertTrue(app.settings.agent_delegation_autonomous)
+        app._handle_local_command("/agentes-auto off")
+        self.assertFalse(app.settings.agent_delegation_autonomous)
+        self.assertGreaterEqual(app.settings.save.call_count, 7)
 
 if __name__ == "__main__":
     unittest.main()
