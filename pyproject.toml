@@ -16,6 +16,9 @@ web = [
     "fastapi>=0.115,<1",
     "uvicorn[standard]>=0.34,<1",
 ]
+desktop = [
+    "dbus-next>=0.2.3,<1",
+]
 voice = [
     "numpy>=1.26",
     "onnxruntime>=1.20",
