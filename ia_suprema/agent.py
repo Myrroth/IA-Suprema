@@ -197,7 +197,7 @@ class SupremaAgent:
         roots = [str(root) for root in self.tools._roots()] or ["(nenhuma pasta disponível)"]
         available_tools = [
             item for item in TOOL_CATALOG
-            if (item["name"] != "inspect_desktop" or self.tools.settings.desktop_access_enabled)
+            if (item["name"] not in {"inspect_desktop", "control_desktop"} or self.tools.settings.desktop_access_enabled)
             and (
                 item["name"] not in {"delegate_code_task", "get_delegated_task"}
                 or (
