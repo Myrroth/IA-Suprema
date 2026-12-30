@@ -13,7 +13,8 @@ A interface oficial da Luma é um agente interativo de terminal (TUI), com visua
 - Inicie com `luma` depois de instalar o projeto.
 - A Luma usa o modelo local llama.cpp, a memória SQLite e o mesmo catálogo de ferramentas do agente principal.
 - Digite pedidos em português; use Shift+Enter para criar novas linhas, Enter para enviar e Esc ou Ctrl+C para sair. Pressione Esc ou Ctrl+C para sair.
-- Cole texto com Ctrl+Shift+V no Konsole: a colagem mantém as quebras de linha. Use PgUp/PgDn para navegar no histórico e Ctrl+C para sair.
+- Cole texto com Ctrl+Shift+V no Konsole: a colagem mantém as quebras de linha. Use PgUp/PgDn ou a roda do mouse para navegar no histórico e Ctrl+C para sair.
+- A Luma reserva até 2.200 tokens para respostas normais e até 4.096 tokens quando você pede explicitamente uma explicação longa ou detalhada.
 - Para anexar uma imagem copiada, pressione Ctrl+V dentro da Luma e depois Enter. O suporte usa wl-paste no Wayland ou xclip no X11; imagens PNG, JPEG e WebP de até 8 MiB são aceitas.
 - Ações que exigem aprovação aparecem na própria interface: Y permite a etapa e N recusa.
 - Pedidos de permissão de agentes auxiliares também retornam à interface da Luma.
