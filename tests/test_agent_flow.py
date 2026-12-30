@@ -486,5 +486,45 @@ class AgentFlowTests(unittest.TestCase):
         self.assertIn("branches/worktrees separados", prompt)
         self.assertIn("Se só houver um agente realmente delegável", prompt)
 
+
+    def test_desktop_text_autonomy_requires_explicit_persistent_consent(self):
+        agent, _runtime = self.make_agent([message("unused")])
+        action = {
+            "kind": "action",
+            "tool": "control_desktop",
+            "arguments": {"action": "set_text"},
+            "reason": "Preencher campo não sensível",
+        }
+        agent.execute_approved = patcher = __import__("unittest.mock", fromlist=["Mock"]).Mock(
+            return_value={"next": message("Campo preenchido.")}
+        )
+        self.tools.settings.autonomous_mode = True
+        self.tools.settings.desktop_access_enabled = True
+        self.tools.settings.desktop_control_autonomous = False
+        pending = agent._run_autonomous_chain(action)
+        self.assertEqual(pending["kind"], "action")
+        patcher.assert_not_called()
+
+        self.tools.settings.desktop_control_autonomous = True
+        completed = agent._run_autonomous_chain(action)
+        self.assertEqual(completed["kind"], "message")
+        patcher.assert_called_once()
+
+    def test_desktop_button_activation_always_waits_for_confirmation(self):
+        agent, _runtime = self.make_agent([message("unused")])
+        action = {
+            "kind": "action",
+            "tool": "control_desktop",
+            "arguments": {"action": "activate"},
+            "reason": "Ativar botão",
+        }
+        agent.execute_approved = __import__("unittest.mock", fromlist=["Mock"]).Mock()
+        self.tools.settings.autonomous_mode = True
+        self.tools.settings.desktop_access_enabled = True
+        self.tools.settings.desktop_control_autonomous = True
+        pending = agent._run_autonomous_chain(action)
+        self.assertEqual(pending["kind"], "action")
+        agent.execute_approved.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
