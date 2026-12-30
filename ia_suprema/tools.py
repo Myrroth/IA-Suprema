@@ -236,10 +236,10 @@ class ToolExecutor:
         optional: set[str] = set()
         if name in {"open_terminal", "run_safe_command"}:
             optional.add("path")
+            required.discard("path")
         if name == "control_desktop":
             optional.add("text")
             required.discard("text")
-            required.discard("path")
         if name == "read_file":
             optional.update({"start_line", "end_line"})
             required.discard("start_line")
