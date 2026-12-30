@@ -140,8 +140,8 @@ def build_report(
     results: list[dict[str, Any]],
     elapsed_seconds: float,
     completed_cycles: int,
-    thinking_budget_tokens: int,
     complete: bool,
+    thinking_budget_tokens: int = 0,
 ) -> dict[str, Any]:
     total = len(results)
     passed = sum(1 for item in results if item["passed"])
@@ -238,8 +238,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         elapsed = time.perf_counter() - started
         interim = build_report(
             args.base_url, workspace, args.repeat, tasks, results,
-            elapsed, completed_cycles, args.thinking_budget,
+            elapsed, completed_cycles,
             complete=completed_cycles == args.repeat,
+            thinking_budget_tokens=args.thinking_budget,
         )
         current_passed = interim["passed"]
         print(
@@ -256,7 +257,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     return build_report(
         args.base_url, workspace, args.repeat, tasks, results,
         time.perf_counter() - started, completed_cycles,
-        args.thinking_budget, complete=True,
+        complete=True, thinking_budget_tokens=args.thinking_budget,
     )
 
 
