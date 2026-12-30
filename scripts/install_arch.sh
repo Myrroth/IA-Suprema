@@ -11,7 +11,6 @@ sudo pacman -S --needed python python-pip bubblewrap llama-cpp git github-cli
 mkdir -p "$HOME/.local/bin"
 VENV="$HOME/.local/share/ia-suprema/venv"
 python -m venv "$VENV"
-"$VENV/bin/python" -m pip install --upgrade pip
 "$VENV/bin/python" -m pip install -e "$ROOT"
 ln -sfn "$VENV/bin/luma" "$HOME/.local/bin/luma"
 
