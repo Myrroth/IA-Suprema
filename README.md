@@ -64,7 +64,15 @@ python scripts/download_model.py
 luma
 ```
 
-O instalador inclui wl-clipboard e xclip para permitir anexar imagens da área de transferência no Wayland e no X11. O modelo é executado localmente em CPU, com o limite de memória definido pelo runtime do projeto. O primeiro carregamento pode demorar.
+O instalador inclui wl-clipboard e xclip para permitir anexar imagens da área de transferência no Wayland e no X11. Também instala PortAudio/PyAudio do repositório Arch e o extra Python `[voice]` (Vosk, NumPy e ONNX Runtime). O ambiente virtual é criado com acesso aos módulos nativos do sistema para que a extensão binária PyAudio instalada pelo pacman fique visível dentro da Luma. O modelo é executado localmente em CPU, com o limite de memória definido pelo runtime do projeto. O primeiro carregamento pode demorar.
+
+Para corrigir uma instalação antiga, atualize o repositório e execute novamente `bash scripts/install_arch.sh`. Isso instala a dependência nativa e atualiza o ambiente virtual já existente. Para conferir o resultado sem iniciar a TUI:
+
+```bash
+~/.local/share/ia-suprema/venv/bin/python -c "import pyaudio, vosk, numpy, onnxruntime; print('Áudio pronto:', pyaudio.__file__); print('Vosk:', vosk.__file__); print('NumPy:', numpy.__version__); print('ONNX Runtime:', onnxruntime.__version__)"
+```
+
+O PyAudio é fornecido pelo pacote oficial `python-pyaudio` do Arch e depende do PortAudio; não instale a cópia do sistema isoladamente esperando que um ambiente virtual sem acesso aos pacotes do sistema a enxergue.
 
 ## Os 1.500 ciclos
 
