@@ -23,6 +23,13 @@ A interface oficial da Luma é um agente interativo de terminal (TUI), com visua
 A instalação não cria atalho gráfico nem inicia Tkinter. Esta fase entrega o ponto de entrada e a interface TUI; voz, HUD antigo e outras interfaces não são iniciados por `luma`.
 
 
+
+### Companion Android
+
+O companion Android nativo é opcional. Ele compartilha o chat e o histórico visível com a Luma e pode executar um conjunto fechado de ações de interface depois do pareamento. A instalação, a confiança no certificado HTTPS e as permissões de Acessibilidade/Notificações precisam ser configuradas no próprio aparelho. As permissões do Android continuam sob controle do sistema e do usuário.
+
+O companion não oferece shell arbitrário, acesso irrestrito a SMS/contatos, captura oculta, desbloqueio de tela nem bypass de permissões. A implementação de controle precisa ser validada fisicamente no aparelho antes de ser considerada operacional.
+
 ### Memória, histórico e comandos da TUI
 
 A conversa visível é persistida no SQLite e compartilhada entre a TUI e o companion conectado ao mesmo serviço. A tela de chat mostra somente mensagens do usuário e respostas finais da Luma; resultados internos de ferramentas permanecem no contexto operacional.
