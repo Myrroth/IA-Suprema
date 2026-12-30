@@ -1,6 +1,6 @@
 import unittest
 
-from ia_suprema.desktop_accessibility import inspect_accessible_desktop
+from ia_suprema.desktop_accessibility import control_accessible_desktop, inspect_accessible_desktop
 
 
 class FakeStateSet:
@@ -52,6 +52,43 @@ class FakeAtspi:
     STATE_SHOWING = "showing"
     STATE_FOCUSED = "focused"
     STATE_SENSITIVE = "sensitive"
+
+
+
+class FakeActionInterface:
+    nActions = 1
+
+    def __init__(self):
+        self.called = False
+
+    def getName(self, _index):
+        return "click"
+
+    def doAction(self, _index):
+        self.called = True
+        return True
+
+
+class FakeEditableText:
+    def __init__(self):
+        self.value = ""
+
+    def setTextContents(self, value):
+        self.value = value
+        return True
+
+
+class ActionNode(FakeNode):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.action_interface = FakeActionInterface()
+        self.editable_interface = FakeEditableText()
+
+    def queryAction(self):
+        return self.action_interface
+
+    def queryEditableText(self):
+        return self.editable_interface
 
 
 class DesktopAccessibilityTests(unittest.TestCase):
@@ -111,6 +148,60 @@ class DesktopAccessibilityTests(unittest.TestCase):
         result = self.inspect(FakeNode(role="desktop"))
         self.assertIn("não apresentou janelas", result)
 
+
+
+    def test_activates_one_exact_named_button(self):
+        button = ActionNode("Salvar", "push button")
+        window = FakeNode("Editor", "frame", children=[button])
+        desktop = FakeNode(role="desktop", children=[window])
+        FakeRegistry.desktop = desktop
+
+        result = control_accessible_desktop(
+            "Editor", "Salvar", "activate", accessibility_module=FakeAtspi
+        )
+        self.assertIn("ativado", result)
+        self.assertTrue(button.action_interface.called)
+
+    def test_fills_non_sensitive_entry_without_reading_its_value(self):
+        entry = ActionNode("Pesquisar", "entry")
+        window = FakeNode("Brave", "frame", children=[entry])
+        desktop = FakeNode(role="desktop", children=[window])
+        FakeRegistry.desktop = desktop
+
+        result = control_accessible_desktop(
+            "Brave", "Pesquisar", "set_text", "CachyOS",
+            accessibility_module=FakeAtspi,
+        )
+        self.assertIn("preenchido", result)
+        self.assertEqual(entry.editable_interface.value, "CachyOS")
+        self.assertEqual(entry.text_reads, 0)
+
+    def test_never_fills_password_fields(self):
+        password = ActionNode("Senha", "password text")
+        window = FakeNode("Login", "frame", children=[password])
+        desktop = FakeNode(role="desktop", children=[window])
+        FakeRegistry.desktop = desktop
+
+        with self.assertRaisesRegex(RuntimeError, "senha"):
+            control_accessible_desktop(
+                "Login", "Senha", "set_text", "secret",
+                accessibility_module=FakeAtspi,
+            )
+        self.assertEqual(password.editable_interface.value, "")
+
+    def test_refuses_ambiguous_control_names(self):
+        first = ActionNode("Abrir", "push button")
+        second = ActionNode("Abrir", "push button")
+        window = FakeNode("Editor", "frame", children=[first, second])
+        desktop = FakeNode(role="desktop", children=[window])
+        FakeRegistry.desktop = desktop
+
+        with self.assertRaisesRegex(RuntimeError, "ambiguidade"):
+            control_accessible_desktop(
+                "Editor", "Abrir", "activate", accessibility_module=FakeAtspi
+            )
+        self.assertFalse(first.action_interface.called)
+        self.assertFalse(second.action_interface.called)
 
 if __name__ == "__main__":
     unittest.main()
