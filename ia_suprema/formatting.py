@@ -158,7 +158,7 @@ def _render_table(rows: list[list[str]], width: int) -> list[tuple[str, tuple[st
 
 
 def markdown_segments(text: str, *, streaming: bool = False, width: int = 100) -> list[tuple[str, tuple[str, ...]]]:
-    """Return visible text chunks paired with Tk Text style tags."""
+    """Return visible Markdown chunks with tags for the terminal renderer."""
     result: list[tuple[str, tuple[str, ...]]] = []
     in_code_block = False
 
@@ -195,12 +195,14 @@ def markdown_segments(text: str, *, streaming: bool = False, width: int = 100) -
 
         if re.match(r"^\s{0,3}" + chr(96) * 3, line):
             in_code_block = not in_code_block
+            line_index += 1
             continue
 
         if in_code_block:
             _append(result, line, ("md_code",))
             if has_newline:
                 _append(result, "\n", ("md_code",))
+            line_index += 1
             continue
 
         block_tags: tuple[str, ...] = ()
