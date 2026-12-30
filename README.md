@@ -12,7 +12,9 @@ A interface oficial da Luma é um agente interativo de terminal (TUI), com visua
 
 - Inicie com `luma` depois de instalar o projeto.
 - A Luma usa o modelo local llama.cpp, a memória SQLite e o mesmo catálogo de ferramentas do agente principal.
-- Digite pedidos em português, pressione Enter para enviar, use PgUp/PgDn para navegar e Ctrl+C para sair.
+- Digite pedidos em português; use Shift+Enter para criar novas linhas e Enter para enviar.
+- Cole texto com Ctrl+Shift+V no Konsole: a colagem mantém as quebras de linha. Use PgUp/PgDn para navegar no histórico e Ctrl+C para sair.
+- Para anexar uma imagem copiada, pressione Ctrl+V dentro da Luma e depois Enter. O suporte usa wl-paste no Wayland ou xclip no X11; imagens PNG, JPEG e WebP de até 8 MiB são aceitas.
 - Ações que exigem aprovação aparecem na própria interface: Y permite a etapa e N recusa.
 - Pedidos de permissão de agentes auxiliares também retornam à interface da Luma.
 - O acesso ao diretório pessoal segue a configuração persistente `full_home_access`; isso não equivale a executar qualquer comando como root. Não há shell irrestrito nem elevação silenciosa.
@@ -30,7 +32,7 @@ python scripts/download_model.py
 luma
 ```
 
-O modelo é executado localmente em CPU, com o limite de memória definido pelo runtime do projeto. O primeiro carregamento pode demorar.
+O instalador inclui wl-clipboard e xclip para permitir anexar imagens da área de transferência no Wayland e no X11. O modelo é executado localmente em CPU, com o limite de memória definido pelo runtime do projeto. O primeiro carregamento pode demorar.
 
 ## Os 1.500 ciclos
 
