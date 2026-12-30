@@ -24,6 +24,7 @@ class Settings:
     autonomous_mode: bool = True
     full_home_access: bool = True
     desktop_access_enabled: bool = False
+    desktop_control_autonomous: bool = False
     voice_autostart: bool = True
     voice_autostart_configured: bool = False
     voice_input_device_index: int | None = None
@@ -68,6 +69,8 @@ class Settings:
             result.full_home_access = True
         if not isinstance(result.desktop_access_enabled, bool):
             result.desktop_access_enabled = False
+        if not isinstance(result.desktop_control_autonomous, bool):
+            result.desktop_control_autonomous = False
         if not isinstance(result.voice_autostart, bool):
             result.voice_autostart = True
         if not isinstance(result.voice_autostart_configured, bool):
