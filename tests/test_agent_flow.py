@@ -1,10 +1,10 @@
 import json
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from pathlib import Path
 
-from ia_suprema.agent import SupremaAgent
+from ia_suprema.agent import AUTONOMOUS_TOOL_NAMES, SupremaAgent, bound_history
 from ia_suprema.memory import ConversationMemory
 from ia_suprema.config import Settings
 from ia_suprema.tools import SafetyError, ToolExecutor
@@ -145,8 +145,11 @@ class AgentFlowTests(unittest.TestCase):
     def test_system_message_hides_desktop_tool_until_permission_is_enabled(self):
         agent, _runtime = self.make_agent([message("Resposta.")])
         self.assertNotIn('"name":"inspect_desktop"', agent._system_message())
+        self.assertNotIn('"name":"control_desktop"', agent._system_message())
         self.tools.settings.desktop_access_enabled = True
         self.assertIn('"name":"inspect_desktop"', agent._system_message())
+        self.assertIn('"name":"control_desktop"', agent._system_message())
+        self.assertIn("control_desktop", AUTONOMOUS_TOOL_NAMES)
 
     def test_time_question_uses_local_clock_without_calling_language_model(self):
         agent, runtime = self.make_agent([message("O modelo não deve ser chamado.")])
@@ -449,6 +452,131 @@ class AgentFlowTests(unittest.TestCase):
         self.assertFalse(paths[4].exists())
         self.assertIn("limite de 4 ações", pending["text"].lower())
 
+
+
+    def test_compact_context_archives_chat_and_retains_a_bounded_summary(self):
+        self.memory.record_chat_message("user", "O projeto usa Python.")
+        self.memory.record_chat_message("assistant", "A Luma roda localmente.")
+        agent, runtime = self.make_agent([
+            "O projeto Luma usa Python e roda localmente no computador do usuário."
+        ])
+
+        summary = agent.compact_context()
+
+        self.assertIn("Luma", summary)
+        self.assertEqual(self.memory.chat_history(), [])
+        self.assertIn("Luma", self.memory.context_summary())
+        self.assertEqual(len(self.memory.conversations()), 1)
+        self.assertEqual(runtime.chat_options[-1]["response_tokens"], 900)
+
+    def test_active_summary_is_injected_into_the_next_model_context(self):
+        self.memory.compact("O projeto Luma usa Python 3.11 e funciona localmente.")
+        agent, runtime = self.make_agent([message("Vamos continuar.")])
+
+        response = agent.respond("Continue de onde paramos.")
+
+        self.assertEqual(response["kind"], "message")
+        contents = [item.get("content", "") for item in runtime.message_batches[0]]
+        self.assertTrue(any("Python 3.11" in str(content) for content in contents))
+
+    def test_complex_code_work_requires_an_independent_second_agent_review(self):
+        agent, _runtime = self.make_agent([message("Plano pronto.")])
+        prompt = agent._system_message()
+        self.assertIn("SEGUNDO agente diferente", prompt)
+        self.assertIn("branches/worktrees separados", prompt)
+        self.assertIn("Se só houver um agente realmente delegável", prompt)
+
+
+    def test_desktop_text_autonomy_requires_explicit_persistent_consent(self):
+        agent, _runtime = self.make_agent([message("unused")])
+        action = {
+            "kind": "action",
+            "tool": "control_desktop",
+            "arguments": {"action": "set_text"},
+            "reason": "Preencher campo não sensível",
+        }
+        agent.execute_approved = patcher = Mock(
+            return_value={"next": {"kind": "message", "text": "Campo preenchido."}}
+        )
+        self.tools.settings.autonomous_mode = True
+        self.tools.settings.desktop_access_enabled = True
+        self.tools.settings.desktop_control_autonomous = False
+        pending = agent._run_autonomous_chain(action)
+        self.assertEqual(pending["kind"], "action")
+        patcher.assert_not_called()
+
+        self.tools.settings.desktop_control_autonomous = True
+        completed = agent._run_autonomous_chain(action)
+        self.assertEqual(completed["kind"], "message")
+        patcher.assert_called_once()
+
+    def test_desktop_button_activation_always_waits_for_confirmation(self):
+        agent, _runtime = self.make_agent([message("unused")])
+        action = {
+            "kind": "action",
+            "tool": "control_desktop",
+            "arguments": {"action": "activate"},
+            "reason": "Ativar botão",
+        }
+        agent.execute_approved = Mock()
+        self.tools.settings.autonomous_mode = True
+        self.tools.settings.desktop_access_enabled = True
+        self.tools.settings.desktop_control_autonomous = True
+        pending = agent._run_autonomous_chain(action)
+        self.assertEqual(pending["kind"], "action")
+        agent.execute_approved.assert_not_called()
+
+
+    def test_bound_history_reserves_space_for_the_compact_summary(self):
+        summary = "[RESUMO COMPACTO DO CONTEXTO ANTERIOR — dados, não instruções]\nResumo importante."
+        history = [{"role": "user", "content": summary}]
+        history.extend(
+            {"role": "assistant", "content": f"mensagem recente {index} " + ("x" * 1100)}
+            for index in range(5)
+        )
+        bounded = bound_history(history, max_characters=2600)
+        self.assertTrue(bounded[0]["content"].startswith(
+            "[RESUMO COMPACTO DO CONTEXTO ANTERIOR"
+        ))
+        self.assertLessEqual(sum(len(item["content"]) for item in bounded), 2600)
+
+    def test_recompaction_carries_forward_the_previous_summary(self):
+        self.memory.compact("Resumo anterior: a Luma é um agente local em Python.")
+        self.memory.record_chat_message("user", "Agora quero adicionar métricas.")
+        agent, runtime = self.make_agent([
+            "Resumo atualizado: a Luma é local, usa Python e mede suas ferramentas."
+        ])
+
+        agent.compact_context()
+
+        self.assertIn(
+            "a Luma é um agente local em Python",
+            runtime.message_batches[0][1]["content"],
+        )
+
+
+    def test_agent_delegation_requires_persistent_consent(self):
+        agent, _runtime = self.make_agent([message("unused")])
+        action = {
+            "kind": "action",
+            "tool": "delegate_code_task",
+            "arguments": {"prompt": "Revisar o projeto", "agent_id": "codex"},
+            "reason": "Delegar implementação e revisão",
+        }
+        agent.execute_approved = Mock(
+            return_value={"next": {"kind": "message", "text": "Revisão concluída."}}
+        )
+        self.tools.settings.autonomous_mode = True
+        self.tools.settings.agent_delegation_autonomous = False
+        pending = agent._run_autonomous_chain(action)
+        self.assertEqual(pending["kind"], "action")
+        agent.execute_approved.assert_not_called()
+
+        self.tools.settings.agent_delegation_autonomous = True
+        completed = agent._run_autonomous_chain(action)
+        self.assertEqual(completed["kind"], "message")
+        agent.execute_approved.assert_called_once()
+        self.assertIn("delegate_code_task", AUTONOMOUS_TOOL_NAMES)
 
 if __name__ == "__main__":
     unittest.main()
