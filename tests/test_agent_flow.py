@@ -35,10 +35,12 @@ class FakeRuntime:
         self.responses = list(responses)
         self.calls = 0
         self.message_batches = []
+        self.chat_options = []
 
-    def chat(self, messages, response_format=None):
+    def chat(self, messages, response_format=None, **kwargs):
         self.calls += 1
         self.message_batches.append(messages)
+        self.chat_options.append({"response_format": response_format, **kwargs})
         return self.responses.pop(0)
 
 
@@ -73,6 +75,50 @@ class AgentFlowTests(unittest.TestCase):
         self.assertIn("Brave", response["text"])
         execute.assert_called_once_with("inspect_desktop", {})
         self.assertEqual(runtime.calls, 1)
+
+    def test_reasoning_budget_is_zero_for_greetings_and_simple_commands(self):
+        self.assertEqual(
+            SupremaAgent._reasoning_budget_for([
+                {"role": "user", "content": "Bom dia, Luma!"}
+            ]),
+            0,
+        )
+        self.assertEqual(
+            SupremaAgent._reasoning_budget_for([
+                {"role": "user", "content": "Crie uma pasta chamada testes."}
+            ]),
+            0,
+        )
+
+    def test_reasoning_budget_is_bounded_and_increases_for_complex_requests(self):
+        ordinary = SupremaAgent._reasoning_budget_for([
+            {"role": "user", "content": "Me explique como funciona a memória do computador."}
+        ])
+        complex_budget = SupremaAgent._reasoning_budget_for([
+            {"role": "user", "content": "Analise cuidadosamente este erro, compare as possíveis causas e proponha um plano passo a passo."}
+        ])
+        self.assertEqual(ordinary, 256)
+        self.assertEqual(complex_budget, 768)
+        self.assertLessEqual(complex_budget, 2048)
+
+    def test_agent_passes_adaptive_reasoning_budget_to_runtime(self):
+        agent, runtime = self.make_agent([message("Vamos por partes.")])
+        response = agent.respond(
+            "Compare cuidadosamente as duas soluções e explique por que uma é melhor."
+        )
+        self.assertEqual(response["kind"], "message")
+        self.assertEqual(runtime.chat_options[-1]["thinking_budget_tokens"], 768)
+
+    def test_reasoning_budget_for_image_analysis_uses_complex_mode(self):
+        self.assertEqual(
+            SupremaAgent._reasoning_budget_for([
+                {"role": "user", "content": [
+                    {"type": "text", "text": "Analise esta imagem e explique os detalhes."},
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}},
+                ]}
+            ]),
+            768,
+        )
 
     def test_system_message_hides_desktop_tool_until_permission_is_enabled(self):
         agent, _runtime = self.make_agent([message("Resposta.")])
