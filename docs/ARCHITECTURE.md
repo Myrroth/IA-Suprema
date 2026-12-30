@@ -102,6 +102,15 @@ e solicitar a revisão de outro agente sem repetir a confirmação inicial. Não
 de permissão feitos pelos CLIs auxiliares, integração de worktrees, publicação de branches,
 criação de PR ou merge; esses caminhos continuam sujeitos às confirmações normais.
 
+
+O companion móvel consulta a transcrição visível periodicamente; a TUI consulta o mesmo SQLite
+e também verifica ações pendentes no serviço web. Ações originadas no celular permanecem no
+processo `LumaWebService`, mas a prévia é exposta somente por endpoints internos protegidos
+por token local e loopback. O terminal aprova/recusa usando um ID aleatório de ação; o serviço
+valida esse ID antes de executar, evitando autorizar uma prévia que tenha mudado. A rota pública
+de aprovação retorna 403. Se a TUI não estiver aberta, a ação fica pendente até o terminal
+conectar; não há aprovação pelo celular.
+
 ## Memória, histórico e telemetria
 
 A tabela `messages` guarda contexto operacional do agente; `chat_messages` guarda apenas
