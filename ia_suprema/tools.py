@@ -271,15 +271,19 @@ class ToolExecutor:
         if name == "delegate_code_task":
             if len(arguments["prompt"].strip()) < 5:
                 raise SafetyError("Descreva melhor a tarefa de programação.")
+            if len(arguments["prompt"]) > 12000:
+                raise SafetyError("O pacote de delegação deve ter no máximo 12.000 caracteres.")
             if arguments["agent_id"] not in {"auto", "codex", "goose", "copilot", "kiro", "antigravity"}:
                 raise SafetyError("Agente auxiliar não permitido.")
-            if self.task_submitter is None:
-                raise SafetyError("A delegação está disponível na central web da Luma, não nesta sessão desktop.")
+            if any(callback is None for callback in (
+                self.task_submitter, self.task_reader, self.task_waiter, self.task_permission_handler,
+            )):
+                raise SafetyError("A ponte local com o Cérebro não está pronta. Verifique o serviço ia-suprema-web e reinicie a Luma.")
         if name == "get_delegated_task":
             if not re.fullmatch(r"[a-f0-9]{12}", arguments["task_id"]):
                 raise SafetyError("Identificador de tarefa inválido.")
             if self.task_reader is None:
-                raise SafetyError("O acompanhamento de tarefas está disponível na central web da Luma.")
+                raise SafetyError("A ponte local com o Cérebro não está conectada para acompanhar tarefas.")
         if name == "integrate_delegated_task":
             if not re.fullmatch(r"[a-f0-9]{12}", arguments["task_id"]):
                 raise SafetyError("Identificador de tarefa inválido.")
