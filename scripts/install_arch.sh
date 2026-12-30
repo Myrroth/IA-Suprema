@@ -6,19 +6,23 @@ if [[ "$EUID" -eq 0 ]]; then
   exit 1
 fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-sudo pacman -S --needed python bubblewrap llama-cpp git github-cli
+sudo pacman -S --needed python python-pip bubblewrap llama-cpp git github-cli
 
 mkdir -p "$HOME/.local/bin"
-python -m pip install --user --break-system-packages -e "$ROOT"
+VENV="$HOME/.local/share/ia-suprema/venv"
+python -m venv "$VENV"
+"$VENV/bin/python" -m pip install --upgrade pip
+"$VENV/bin/python" -m pip install -e "$ROOT"
+ln -sfn "$VENV/bin/luma" "$HOME/.local/bin/luma"
+
+# Retire o antigo iniciador gráfico do caminho de uso, sem apagar os arquivos do projeto.
+systemctl --user disable --now luma.service >/dev/null 2>&1 || true
+rm -f "$HOME/.config/systemd/user/luma.service"
+rm -f "$HOME/.local/share/applications/ia-suprema.desktop"
+systemctl --user daemon-reload >/dev/null 2>&1 || true
 
 echo
-echo "Instalando os modelos de voz offline..."
-if ! bash "$ROOT/scripts/setup_voice.sh"; then
-  echo "AVISO: a instalação de voz ficou incompleta. Execute depois:"
-  echo "  cd \"$ROOT\" && bash scripts/setup_voice.sh"
-fi
-
 echo
 echo "Instalação concluída. Baixe o modelo de linguagem com:"
 echo "  python '$ROOT/scripts/download_model.py'"
-echo "Inicie a interface exclusiva de terminal com: luma"
+echo "Inicie a interface exclusiva de terminal com: luma"\necho "A interface gráfica antiga não é iniciada nem instalada por este script."
