@@ -1,0 +1,267 @@
+import asyncio
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from ia_suprema.memory import ConversationMemory
+from ia_suprema.web.brain import BrainService, SharedMemoryStore
+
+
+class FakeManager:
+    def __init__(self, root, commands=("goose", "codex")):
+        self.workspace = Path(root).resolve()
+        self.commands = set(commands)
+
+    def _find_executable(self, name):
+        return "/usr/bin/" + name if name in self.commands else None
+
+    def _resolve_workspace(self, requested=None):
+        path = Path(requested).resolve() if requested else self.workspace
+        path.relative_to(self.workspace)
+        return path
+
+    def ollama_models(self):
+        return []
+
+
+class SharedMemoryTests(unittest.TestCase):
+    def test_facts_persist_and_normalize(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "brain.sqlite3"
+            first = SharedMemoryStore(db)
+            first.remember(" Projeto Atual ", "IA-Suprema")
+            second = SharedMemoryStore(db)
+            self.assertEqual(second.facts()[0]["key"], "projeto atual")
+            self.assertIn("IA-Suprema", second.context())
+            self.assertTrue(second.forget("PROJETO ATUAL"))
+            self.assertEqual(second.facts(), [])
+
+    def test_memory_rejects_empty_or_oversized_values(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SharedMemoryStore(Path(tmp) / "brain.sqlite3")
+            with self.assertRaises(ValueError):
+                store.remember("", "valor")
+            with self.assertRaises(ValueError):
+                store.remember("chave", "x" * 601)
+
+    def test_luma_and_brain_share_the_same_facts_table(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "memory.sqlite3"
+            luma = ConversationMemory(db)
+            brain = SharedMemoryStore(db)
+            luma.remember("preferência", "respostas em português")
+            self.assertEqual(brain.facts()[0]["value"], "respostas em português")
+            brain.remember("projeto", "IA-Suprema")
+            self.assertEqual(luma.recall("projeto"), "IA-Suprema")
+
+    def test_legacy_brain_database_is_migrated_once_and_preserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_path = Path(tmp) / "brain.sqlite3"
+            new_path = Path(tmp) / "memory.sqlite3"
+            old = SharedMemoryStore(old_path)
+            old.remember("memoria antiga", "manter esta informação")
+            old.create_task({"id":"oldtask","state":"completed","agent_id":"goose",
+                "requested_agent":"auto","prompt":"tarefa antiga","workspace":tmp,
+                "worktree":tmp,"branch":"branch-old","base_sha":"sha"})
+            old.event("oldtask","completed",{"ok":True})
+            shared = SharedMemoryStore(new_path)
+            shared.remember("memoria luma","fato existente")
+            self.assertTrue(shared.migrate_legacy(old_path))
+            self.assertEqual(shared.task("oldtask")["prompt"], "tarefa antiga")
+            self.assertEqual(shared.facts()[0]["value"], "manter esta informação")
+            self.assertTrue(shared.migrate_legacy(old_path) is False)
+            self.assertTrue(old_path.exists())
+
+    def test_interrupted_tasks_are_recovered(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "brain.sqlite3"
+            store = SharedMemoryStore(db)
+            task = {"id":"t1","state":"queued","agent_id":"goose","requested_agent":"auto",
+                    "prompt":"teste","workspace":tmp,"worktree":tmp,"branch":"b","base_sha":"sha"}
+            store.create_task(task)
+            store.update_task("t1", state="running")
+            BrainService(FakeManager(tmp), database=db)
+            self.assertEqual(SharedMemoryStore(db).task("t1")["state"], "failed")
+
+
+class TaskPublicationMergeTests(unittest.TestCase):
+    def test_manual_merge_accepts_task_branch_already_committed_for_github(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repository"
+            root.mkdir()
+            subprocess.run(["git", "-C", str(root), "init"], capture_output=True, check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.name", "Test"], check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.email", "test@example.invalid"], check=True)
+            (root / ".gitignore").write_text(".suprema-worktrees/\n", encoding="utf-8")
+            (root / "README.md").write_text("base\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-m", "base"], capture_output=True, check=True)
+            base = subprocess.run(
+                ["git", "-C", str(root), "rev-parse", "HEAD"],
+                capture_output=True, text=True, check=True,
+            ).stdout.strip()
+
+            task_id = "0123456789ab"
+            branch = "ia-suprema/task-" + task_id
+            worktree = root / ".suprema-worktrees" / task_id
+            worktree.parent.mkdir(parents=True)
+            subprocess.run([
+                "git", "-C", str(root), "worktree", "add", "-b",
+                branch, str(worktree), base,
+            ], capture_output=True, check=True)
+            (worktree / "feature.txt").write_text("reviewed feature\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(worktree), "add", "-A"], check=True)
+            subprocess.run([
+                "git", "-C", str(worktree), "-c", "user.name=IA-Suprema",
+                "-c", "user.email=ia-suprema@localhost", "commit",
+                "-m", "IA-Suprema task " + task_id,
+            ], capture_output=True, check=True)
+
+            service = BrainService(FakeManager(root), database=Path(tmp) / "brain.sqlite3")
+            service.store.create_task({
+                "id": task_id, "state": "completed", "agent_id": "codex",
+                "requested_agent": "auto", "prompt": "Adicionar feature",
+                "workspace": str(root), "worktree": str(worktree),
+                "branch": branch, "base_sha": base,
+            })
+            service.store.update_task(task_id, diff_check="passed", diff="diff")
+
+            result = service.merge_task(task_id)
+            self.assertEqual(result["state"], "merged")
+            self.assertEqual((root / "feature.txt").read_text(encoding="utf-8"), "reviewed feature\n")
+
+
+class TaskVerificationTests(unittest.TestCase):
+    def _worktree(self, root):
+        worktree = Path(root) / "worktree"
+        (worktree / "ia_suprema").mkdir(parents=True)
+        (worktree / "ia_suprema" / "agent.py").write_text("# Luma\\n", encoding="utf-8")
+        (worktree / "tests").mkdir()
+        (worktree / ".github" / "workflows").mkdir(parents=True)
+        (worktree / ".github" / "workflows" / "tests.yml").write_text("name: tests\\n", encoding="utf-8")
+        (worktree / "scripts").mkdir()
+        (worktree / "scripts" / "check.sh").write_text("#!/bin/bash\\n", encoding="utf-8")
+        return worktree
+
+    def test_ia_suprema_task_runs_compile_shell_and_unit_checks(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            worktree = self._worktree(tmp)
+            service = BrainService(FakeManager(tmp), database=Path(tmp) / "brain.sqlite3")
+            with patch("ia_suprema.research._ensure_no_publish_secrets"), \
+                 patch("ia_suprema.web.brain.shutil.which", side_effect=lambda name: {
+                     "bwrap": "/usr/bin/bwrap", "bash": "/usr/bin/bash",
+                 }.get(name)), \
+                 patch("ia_suprema.web.brain.subprocess.run", return_value=SimpleNamespace(
+                     returncode=0, stdout="Ran 4 tests\\nOK", stderr="",
+                 )) as run:
+                passed, summary = service._run_ia_suprema_checks(worktree)
+            self.assertTrue(passed)
+            self.assertIn("Compilação Python: PASSOU", summary)
+            self.assertIn("Sintaxe shell: check.sh: PASSOU", summary)
+            self.assertIn("Testes unitários: PASSOU", summary)
+            sandbox_calls = [call for call in run.call_args_list
+                             if call.args and call.args[0][0] == "/usr/bin/bwrap"]
+            self.assertEqual(len(sandbox_calls), 3)
+            self.assertTrue(all("--unshare-all" in call.args[0] for call in sandbox_calls))
+            self.assertTrue(all("--clearenv" in call.args[0] for call in sandbox_calls))
+
+    def test_ia_suprema_task_verification_blocks_failed_tests(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            worktree = self._worktree(tmp)
+            service = BrainService(FakeManager(tmp), database=Path(tmp) / "brain.sqlite3")
+            outcomes = [
+                *[SimpleNamespace(returncode=0, stdout="", stderr="") for _ in range(7)],
+                SimpleNamespace(returncode=1, stdout="FAILED (failures=1)", stderr=""),
+            ]
+            with patch("ia_suprema.research._ensure_no_publish_secrets"), \
+                 patch("ia_suprema.web.brain.shutil.which", side_effect=lambda name: {
+                     "bwrap": "/usr/bin/bwrap", "bash": "/usr/bin/bash",
+                 }.get(name)), \
+                 patch("ia_suprema.web.brain.subprocess.run", side_effect=outcomes):
+                passed, summary = service._run_ia_suprema_checks(worktree)
+            self.assertFalse(passed)
+            self.assertIn("Testes unitários: FALHOU", summary)
+
+    def test_ia_suprema_verification_fails_closed_without_bubblewrap(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            worktree = self._worktree(tmp)
+            service = BrainService(FakeManager(tmp), database=Path(tmp) / "brain.sqlite3")
+            with patch("ia_suprema.web.brain.shutil.which", return_value=None), \
+                 patch("ia_suprema.web.brain.subprocess.run") as run:
+                passed, summary = service._run_ia_suprema_checks(worktree)
+            self.assertFalse(passed)
+            self.assertIn("Bubblewrap não está instalado", summary)
+            run.assert_not_called()
+
+    def test_other_projects_are_not_run_with_assumed_test_commands(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            service = BrainService(FakeManager(tmp), database=Path(tmp) / "brain.sqlite3")
+            self.assertIsNone(service._run_ia_suprema_checks(Path(tmp)))
+
+
+class RoutingTests(unittest.TestCase):
+    def test_fallback_prefers_goose(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            service = BrainService(FakeManager(tmp), database=Path(tmp)/"brain.sqlite3")
+            self.assertEqual(service._route("Revise o código"), "goose")
+
+    def test_explicit_agent_requires_supported_installed_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            service = BrainService(FakeManager(tmp, commands=("goose",)),
+                                   database=Path(tmp)/"brain.sqlite3")
+            self.assertEqual(service._route("Tarefa", "goose"), "goose")
+            with self.assertRaises(ValueError):
+                service._route("Tarefa", "devin")
+
+    def test_permission_requires_an_advertised_one_time_option(self):
+        async def scenario():
+            with tempfile.TemporaryDirectory() as tmp:
+                service = BrainService(FakeManager(tmp), database=Path(tmp)/"brain.sqlite3")
+                service.store.create_task({"id":"t1","state":"running","agent_id":"goose",
+                    "requested_agent":"auto","prompt":"teste","workspace":tmp,
+                    "worktree":tmp,"branch":"b","base_sha":"sha"})
+                pending = asyncio.create_task(service._permission("t1","goose",
+                    "session/request_permission", {"options":[
+                        {"optionId":"once","name":"Permitir uma vez","kind":"allow_once"},
+                        {"optionId":"always","name":"Permitir sempre","kind":"allow_always"},
+                        {"optionId":"deny","name":"Recusar","kind":"reject_once"}]}))
+                while not service.pending:
+                    await asyncio.sleep(0)
+                pid = next(iter(service.pending))
+                with self.assertRaises(ValueError):
+                    service.resolve_permission("t1", pid, "always")
+                service.resolve_permission("t1", pid, "once")
+                self.assertEqual(await pending, {"outcome":"selected","optionId":"once"})
+        asyncio.run(scenario())
+
+
+    def test_permission_without_allow_once_and_reject_once_is_cancelled(self):
+        async def scenario():
+            with tempfile.TemporaryDirectory() as tmp:
+                service = BrainService(FakeManager(tmp), database=Path(tmp) / "brain.sqlite3")
+                service.store.create_task({
+                    "id": "0123456789ab", "state": "running", "agent_id": "goose",
+                    "requested_agent": "goose", "prompt": "teste", "workspace": tmp,
+                    "worktree": tmp, "branch": "branch", "base_sha": "sha",
+                })
+                result = await service._permission(
+                    "0123456789ab", "goose", "session/request_permission",
+                    {"options": [
+                        {"optionId": "always", "name": "Permitir sempre", "kind": "allow_always"},
+                    ]},
+                )
+                self.assertEqual(result, {"outcome": "cancelled"})
+                self.assertEqual(service.store.pending_permissions("0123456789ab"), [])
+                events = service.store.events("0123456789ab")
+                self.assertEqual(events[-1]["kind"], "permission_unavailable")
+        asyncio.run(scenario())
+
+
+if __name__ == "__main__":
+    unittest.main()

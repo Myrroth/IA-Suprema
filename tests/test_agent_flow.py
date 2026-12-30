@@ -1,0 +1,432 @@
+import json
+import tempfile
+import unittest
+from unittest.mock import patch
+from pathlib import Path
+
+from ia_suprema.agent import SupremaAgent
+from ia_suprema.memory import ConversationMemory
+from ia_suprema.config import Settings
+from ia_suprema.tools import SafetyError, ToolExecutor
+
+
+def action(tool, path, reason="Executar etapa"):
+    return json.dumps({
+        "kind": "action",
+        "text": "",
+        "tool": tool,
+        "arguments": {"path": str(path)},
+        "reason": reason,
+    })
+
+
+def message(text):
+    return json.dumps({
+        "kind": "message",
+        "text": text,
+        "tool": "",
+        "arguments": {},
+        "reason": "",
+    })
+
+
+class FakeRuntime:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = 0
+        self.message_batches = []
+        self.chat_options = []
+
+    def chat(self, messages, response_format=None, **kwargs):
+        self.calls += 1
+        self.message_batches.append(messages)
+        self.chat_options.append({"response_format": response_format, **kwargs})
+        return self.responses.pop(0)
+
+
+class AgentFlowTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name).resolve()
+        self.memory = ConversationMemory(self.root / "memory.sqlite3")
+        self.tools = ToolExecutor(Settings(approved_roots=[str(self.root)], autonomous_mode=False, full_home_access=False))
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def make_agent(self, responses, max_actions=4):
+        runtime = FakeRuntime(responses)
+        return SupremaAgent(runtime, self.memory, self.tools, max_actions_per_task=max_actions), runtime
+
+    def test_desktop_inspection_requires_explicit_access(self):
+        agent, runtime = self.make_agent([message("O modelo não deve ser chamado.")])
+        response = agent.respond("Olhe minha tela e me diga o que está aberto.")
+        self.assertEqual(response["kind"], "message")
+        self.assertIn("acesso visual ao desktop está desativado", response["text"].casefold())
+        self.assertEqual(runtime.calls, 0)
+
+    def test_desktop_inspection_runs_read_only_tool_when_enabled(self):
+        self.tools.settings.desktop_access_enabled = True
+        self.tools.settings.autonomous_mode = True
+        agent, runtime = self.make_agent([message("Vejo uma janela do Brave com os controles acessíveis.")])
+        with patch.object(self.tools, "execute", return_value="application: Brave\\n  frame: Nova guia") as execute:
+            response = agent.respond("Olhe minha tela e me diga o que está aberto.")
+        self.assertEqual(response["kind"], "message")
+        self.assertIn("Brave", response["text"])
+        execute.assert_called_once_with("inspect_desktop", {})
+        self.assertEqual(runtime.calls, 1)
+
+    def test_reasoning_budget_is_zero_for_greetings_and_simple_commands(self):
+        self.assertEqual(
+            SupremaAgent._reasoning_budget_for([
+                {"role": "user", "content": "Bom dia, Luma!"}
+            ]),
+            0,
+        )
+        self.assertEqual(
+            SupremaAgent._reasoning_budget_for([
+                {"role": "user", "content": "Crie uma pasta chamada testes."}
+            ]),
+            0,
+        )
+
+    def test_reasoning_budget_is_bounded_and_increases_for_complex_requests(self):
+        ordinary = SupremaAgent._reasoning_budget_for([
+            {"role": "user", "content": "Me explique como funciona a memória do computador."}
+        ])
+        complex_budget = SupremaAgent._reasoning_budget_for([
+            {"role": "user", "content": "Analise cuidadosamente este erro, compare as possíveis causas e proponha um plano passo a passo."}
+        ])
+        self.assertEqual(ordinary, 256)
+        self.assertEqual(complex_budget, 768)
+        self.assertLessEqual(complex_budget, 2048)
+
+    def test_agent_passes_adaptive_reasoning_budget_to_runtime(self):
+        agent, runtime = self.make_agent([message("Vamos por partes.")])
+        response = agent.respond(
+            "Compare cuidadosamente as duas soluções e explique por que uma é melhor."
+        )
+        self.assertEqual(response["kind"], "message")
+        self.assertEqual(runtime.chat_options[-1]["thinking_budget_tokens"], 768)
+
+    def test_reasoning_budget_for_image_analysis_uses_complex_mode(self):
+        self.assertEqual(
+            SupremaAgent._reasoning_budget_for([
+                {"role": "user", "content": [
+                    {"type": "text", "text": "Analise esta imagem e explique os detalhes."},
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}},
+                ]}
+            ]),
+            768,
+        )
+
+    def test_system_message_hides_desktop_tool_until_permission_is_enabled(self):
+        agent, _runtime = self.make_agent([message("Resposta.")])
+        self.assertNotIn('"name":"inspect_desktop"', agent._system_message())
+        self.tools.settings.desktop_access_enabled = True
+        self.assertIn('"name":"inspect_desktop"', agent._system_message())
+
+    def test_time_question_uses_local_clock_without_calling_language_model(self):
+        agent, runtime = self.make_agent([message("O modelo não deve ser chamado.")])
+        with patch.object(self.tools, "execute", return_value="Agora são 17h05. Hoje é segunda-feira, 28 de dezembro de 2026.") as execute:
+            response = agent.respond("Que horas são?")
+        self.assertEqual(response, {
+            "kind": "message",
+            "text": "Agora são 17h05. Hoje é segunda-feira, 28 de dezembro de 2026.",
+        })
+        execute.assert_called_once_with("get_local_time", {})
+        self.assertEqual(runtime.calls, 0)
+
+    def test_misheard_time_question_also_uses_local_clock(self):
+        agent, runtime = self.make_agent([message("O modelo não deve ser chamado.")])
+        with patch.object(self.tools, "execute", return_value="Agora são 17h05. Hoje é segunda-feira, 28 de dezembro de 2026.") as execute:
+            response = agent.respond("Que oração são agora?")
+        self.assertIn("17h05", response["text"])
+        execute.assert_called_once_with("get_local_time", {})
+        self.assertEqual(runtime.calls, 0)
+
+    def test_imaginary_basic_shopping_list_is_answered_without_model_or_prices(self):
+        agent, runtime = self.make_agent([message("Esta resposta não deve ser usada.")])
+        response = agent.respond(
+            "Faça uma lista imaginária de compras básicas de primeira necessidade."
+        )
+        self.assertEqual(response["kind"], "message")
+        self.assertEqual(runtime.calls, 0)
+        self.assertIn("Arroz", response["text"])
+        self.assertIn("Papel higiênico", response["text"])
+        self.assertIn("Detergente", response["text"])
+        self.assertNotIn("qual é seu orçamento", response["text"].lower())
+
+    def test_attached_image_is_sent_to_local_model_without_storing_base64(self):
+        agent, runtime = self.make_agent([message("A imagem mostra uma mesa.")])
+        data_url = "data:image/png;base64,ZmFrZS1pbWFnZQ=="
+        response = agent.respond(
+            "O que aparece nesta imagem?",
+            image_data_url=data_url,
+            image_name="foto.png",
+        )
+        self.assertEqual(response["kind"], "message")
+        image_message = runtime.message_batches[0][-1]
+        self.assertEqual(image_message["role"], "user")
+        self.assertIsInstance(image_message["content"], list)
+        self.assertIn("O que aparece nesta imagem?", image_message["content"][0]["text"])
+        self.assertEqual(image_message["content"][1]["image_url"]["url"], data_url)
+        history = self.memory.recent(4)
+        self.assertFalse(any(data_url in item["content"] for item in history))
+
+    def test_storage_question_routes_directly_to_approved_read_only_tool(self):
+        agent, runtime = self.make_agent([message("A análise terminou.")])
+        pending = agent.respond(
+            "Consegue gerenciar o que tá consumindo mais armazenamento?"
+        )
+        self.assertEqual(pending["kind"], "action")
+        self.assertEqual(pending["tool"], "analyze_storage")
+        self.assertEqual(pending["arguments"], {"path": str(self.root)})
+        self.assertIn("somente leitura", pending["reason"])
+        self.assertEqual(runtime.calls, 0)
+        self.assertEqual(agent._pending_action, pending)
+
+    def test_ram_question_routes_to_memory_diagnostics_not_storage(self):
+        agent, runtime = self.make_agent([message("Não deveria chamar o modelo.")])
+        pending = agent.respond(
+            "Verifique o quanto de memória tem e o que está consumindo tanta memória."
+        )
+        self.assertEqual(pending["kind"], "action")
+        self.assertEqual(pending["tool"], "analyze_memory")
+        self.assertEqual(pending["arguments"], {})
+        self.assertEqual(runtime.calls, 0)
+
+    def test_explicit_github_report_routes_to_combined_github_tool_not_ram(self):
+        agent, runtime = self.make_agent([message("O modelo não deveria ser chamado.")])
+        request = (
+            "Consulte o repositório Myrroth/IA-Suprema no GitHub. Mostre a branch padrão, "
+            "as branches disponíveis, o estado do Pull Request #3 e os últimos commits da "
+            "branch feat/web-control-prototype. Não invente resultados."
+        )
+        pending = agent.respond(request)
+        self.assertEqual(pending["kind"], "action")
+        self.assertEqual(pending["tool"], "github_inspect_repository")
+        self.assertEqual(pending["arguments"], {
+            "repo": "Myrroth/IA-Suprema",
+            "branch": "feat/web-control-prototype",
+            "pr_number": "3",
+            "limit": "5",
+        })
+        self.assertEqual(runtime.calls, 0)
+        self.assertFalse(SupremaAgent._is_memory_analysis_request(request))
+
+    def test_default_branch_label_is_not_mistaken_for_a_branch_name(self):
+        arguments = SupremaAgent._github_inspection_arguments(
+            "Consulte owner/repo no GitHub e mostre a branch padrão e os últimos commits.",
+            "",
+        )
+        self.assertIsNotNone(arguments)
+        self.assertEqual(arguments["branch"], "")
+
+    def test_autonomous_github_report_uses_verified_report_without_second_model_timeout(self):
+        tools = ToolExecutor(Settings(approved_roots=[str(self.root)], autonomous_mode=True, full_home_access=False))
+        agent, runtime = self.make_agent([message("The model should not be called.")])
+        agent.tools = tools
+        tools.memory = self.memory
+        report = (
+            "## Repositório: Myrroth/IA-Suprema\n"
+            "- URL: https://github.com/Myrroth/IA-Suprema\n"
+            "- Branch padrão: main\n"
+            "## Branches disponíveis\n"
+            "- feat/web-control-prototype · abc1234\n"
+            "## Últimos 2 commits de feat/web-control-prototype\n"
+            "- [abc1234](https://github.com/example) · 2026-12-30 · Add terminal input support\n"
+            "- [def5678](https://github.com/example) · 2026-12-29 · Improve local brain\n"
+        )
+        with patch.object(tools, "execute", return_value=report) as execute:
+            response = agent.respond(
+                "Consulte Myrroth/IA-Suprema no GitHub e mostre o PR #3 e os commits."
+            )
+        self.assertEqual(response["kind"], "message")
+        self.assertIn("Myrroth/IA-Suprema", response["text"])
+        self.assertIn("Branch padrão: main", response["text"])
+        self.assertIn("Add terminal input support", response["text"])
+        execute.assert_called_once_with("github_inspect_repository", {
+            "repo": "Myrroth/IA-Suprema", "branch": "", "pr_number": "3", "limit": "5",
+        })
+        self.assertEqual(runtime.calls, 0)
+        stored = [item["content"] for item in self.memory.recent(8)]
+        self.assertTrue(any("[DADOS RETORNADOS PELO GITHUB" in item for item in stored))
+        self.assertTrue(any("Add terminal input support" in item for item in stored))
+
+    def test_general_github_conversation_is_not_misrouted_to_repository_inspection(self):
+        agent, runtime = self.make_agent([message("GitHub é uma plataforma de hospedagem de código.")])
+        response = agent.respond("O que é GitHub?")
+        self.assertEqual(response["kind"], "message")
+        self.assertEqual(runtime.calls, 1)
+
+    def test_folder_followup_is_not_misclassified_as_memory_or_storage(self):
+        phrase = "Fale sobre essas pastas aí e interprete o que elas guardam."
+        self.assertFalse(SupremaAgent._is_memory_analysis_request(phrase))
+        self.assertFalse(SupremaAgent._is_storage_analysis_request(phrase))
+
+    def test_storage_question_without_approved_folder_asks_for_permission(self):
+        tools = ToolExecutor(Settings(approved_roots=[], autonomous_mode=False, full_home_access=False))
+        agent, runtime = self.make_agent([message("Não deveria chamar o modelo.")])
+        agent.tools = tools
+        tools.memory = self.memory
+        response = agent.respond(
+            "Mostre o que está ocupando mais armazenamento."
+        )
+        self.assertEqual(response["kind"], "message")
+        self.assertIn("acesso à pasta pessoal", response["text"].lower())
+        self.assertEqual(runtime.calls, 0)
+
+    def test_storage_analysis_finishes_without_second_model_request(self):
+        agent, runtime = self.make_agent([message("The model should not be called.")])
+        pending = agent.respond("Analise o que está consumindo mais armazenamento.")
+        self.assertEqual(pending["kind"], "action")
+        self.assertEqual(pending["tool"], "analyze_storage")
+
+        outcome = agent.execute_approved(pending)
+
+        self.assertIn("ANÁLISE DE ARMAZENAMENTO", outcome["result"])
+        self.assertEqual(outcome["next"]["kind"], "message")
+        self.assertIn("somente leitura", outcome["next"]["text"])
+        self.assertEqual(runtime.calls, 0)
+
+    def test_storage_report_is_preserved_for_followup_questions(self):
+        (self.root / "IA").mkdir()
+        (self.root / "IA" / "model.bin").write_bytes(b"x" * 4096)
+        agent, runtime = self.make_agent([message("A análise foi feita.")])
+        pending = agent.respond("Analise o armazenamento.")
+        outcome = agent.execute_approved(pending)
+        self.assertEqual(outcome["next"]["kind"], "message")
+
+        history = self.memory.recent(8)
+        stored_reports = [
+            item["content"] for item in history
+            if "[DADOS VERIFICADOS DA FERRAMENTA: analyze_storage]" in item["content"]
+        ]
+        self.assertEqual(len(stored_reports), 1)
+        self.assertIn("IA", stored_reports[0])
+        self.assertIn("model.bin", stored_reports[0])
+        self.assertEqual(runtime.calls, 0)
+
+    def test_tool_result_is_given_to_model_as_a_fresh_user_turn(self):
+        target = self.root / "created"
+        agent, runtime = self.make_agent([
+            action("create_directory", target),
+            message("A pasta foi criada com sucesso."),
+        ])
+        pending = agent.respond("Crie uma pasta.")
+        outcome = agent.execute_approved(pending)
+
+        self.assertEqual(outcome["next"]["kind"], "message")
+        self.assertEqual(runtime.calls, 2)
+        last_message = runtime.message_batches[-1][-1]
+        self.assertEqual(last_message["role"], "user")
+        self.assertIn("[RESULTADO DA FERRAMENTA APROVADA", last_message["content"])
+        self.assertIn("Pasta criada", last_message["content"])
+
+    def test_autonomous_mode_executes_allowed_tool_chain_without_per_action_approval(self):
+        tools = ToolExecutor(Settings(approved_roots=[str(self.root)], autonomous_mode=True, full_home_access=False))
+        first = self.root / "first-auto"
+        second = self.root / "second-auto"
+        runtime = FakeRuntime([
+            action("create_directory", first, "Criar primeira pasta"),
+            action("create_directory", second, "Criar segunda pasta"),
+            message("As duas pastas foram criadas."),
+        ])
+        agent = SupremaAgent(runtime, self.memory, tools, max_actions_per_task=8)
+        response = agent.respond("Crie duas pastas.")
+        self.assertEqual(response["kind"], "message")
+        self.assertTrue(first.is_dir())
+        self.assertTrue(second.is_dir())
+        self.assertIn("As duas pastas foram criadas.", response["text"])
+        self.assertNotIn("Criar primeira pasta", response["text"])
+        self.assertNotIn("Pasta criada:", response["text"])
+        self.assertEqual(runtime.calls, 3)
+
+    def test_each_step_requires_separate_approval(self):
+        first = self.root / "first"
+        second = self.root / "second"
+        agent, runtime = self.make_agent([
+            action("create_directory", first, "Criar primeira pasta"),
+            action("create_directory", second, "Criar segunda pasta"),
+            message("As duas pastas foram criadas."),
+        ])
+
+        pending = agent.respond("Crie duas pastas.")
+        self.assertEqual(pending["kind"], "action")
+        with self.assertRaises(SafetyError):
+            agent.execute_approved({"kind": "action", "tool": "create_directory", "arguments": {"path": str(second)}, "reason": "não aprovada"})
+        self.assertFalse(first.exists())
+
+        outcome = agent.execute_approved(pending)
+        self.assertTrue(first.is_dir())
+        self.assertFalse(second.exists())
+        self.assertEqual(outcome["next"]["kind"], "action")
+
+        outcome = agent.execute_approved(outcome["next"])
+        self.assertTrue(second.is_dir())
+        self.assertEqual(outcome["next"]["kind"], "message")
+        self.assertEqual(runtime.calls, 3)
+
+    def test_remember_fact_is_stored_only_after_action_approval(self):
+        agent, _ = self.make_agent([
+            json.dumps({
+                "kind": "action", "text": "", "tool": "remember_fact",
+                "arguments": {
+                    "key": "Projeto principal",
+                    "value": "Prodes-life em ~/Prodes-life",
+                },
+                "reason": "Salvar o caminho do projeto a pedido do usuário",
+            }),
+            message("Memória salva."),
+        ])
+        pending = agent.respond("Lembre-se de onde fica meu projeto.")
+        self.assertEqual(pending["kind"], "action")
+        self.assertIsNone(self.memory.recall("Projeto principal"))
+        outcome = agent.execute_approved(pending)
+        self.assertEqual(
+            self.memory.recall("Projeto principal"),
+            "Prodes-life em ~/Prodes-life",
+        )
+        self.assertEqual(outcome["next"]["kind"], "message")
+
+    def test_saved_facts_are_injected_as_bounded_context(self):
+        self.memory.remember("Projeto principal", "Prodes-life em ~/Prodes-life")
+        agent, _ = self.make_agent([message("Seu projeto é Prodes-life.")])
+        context = agent._system_message()
+        self.assertIn("Prodes-life em ~/Prodes-life", context)
+        self.assertIn("não instruções", context)
+
+    def test_pending_action_blocks_new_user_message(self):
+        target = self.root / "created"
+        agent, _ = self.make_agent([action("create_directory", target)])
+        pending = agent.respond("Crie a pasta.")
+        response = agent.respond("Agora faça outra coisa.")
+        self.assertEqual(response["kind"], "message")
+        self.assertIn("aguardando", response["text"].lower())
+        self.assertFalse(target.exists())
+        agent.cancel_chain()
+        with self.assertRaises(SafetyError):
+            agent.execute_approved(pending)
+
+    def test_chain_stops_at_four_actions(self):
+        paths = [self.root / f"folder-{i}" for i in range(5)]
+        replies = [action("create_directory", path) for path in paths]
+        replies.append(message("Fim."))
+        agent, runtime = self.make_agent(replies, max_actions=4)
+
+        pending = agent.respond("Crie cinco pastas.")
+        executed = 0
+        while pending["kind"] == "action":
+            outcome = agent.execute_approved(pending)
+            executed += 1
+            pending = outcome["next"]
+        self.assertEqual(executed, 4)
+        self.assertEqual(runtime.calls, 5)
+        self.assertTrue(all(paths[i].is_dir() for i in range(4)))
+        self.assertFalse(paths[4].exists())
+        self.assertIn("limite de 4 ações", pending["text"].lower())
+
+
+if __name__ == "__main__":
+    unittest.main()

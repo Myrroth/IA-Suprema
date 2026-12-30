@@ -1,0 +1,583 @@
+from __future__ import annotations
+
+import argparse
+import base64
+import curses
+import queue
+import shutil
+import subprocess
+import sys
+import textwrap
+import threading
+from dataclasses import dataclass
+from typing import Any
+
+from .agent import SupremaAgent
+from .config import DEFAULT_DB, Settings
+from .memory import ConversationMemory
+from .runtime import LocalModelRuntime
+from .tools import ToolExecutor
+from .web.luma_client import LumaTaskClient
+
+
+@dataclass
+class ChatLine:
+    role: str
+    text: str
+
+
+class TerminalLuma:
+    """Single terminal interface for the local Luma agent."""
+
+    def __init__(self) -> None:
+        self.settings = Settings.load()
+        self.runtime = LocalModelRuntime(self.settings)
+        self.memory = ConversationMemory(DEFAULT_DB)
+        self.task_client = LumaTaskClient()
+        self.events: queue.Queue[tuple[str, Any]] = queue.Queue()
+        self.tools = ToolExecutor(self.settings, self.memory)
+        bridge_ready = bool(self.task_client.available and self.task_client.server_ready())
+        self.bridge_ready = bridge_ready
+        self.tools.task_submitter = self.task_client.submit if bridge_ready else None
+        self.tools.task_reader = self.task_client.get_task if bridge_ready else None
+        self.tools.task_waiter = self.task_client.wait_for_task if bridge_ready else None
+        self.tools.task_permission_handler = self._request_agent_permission if bridge_ready else None
+        self.tools.task_merger = self.task_client.merge_task if bridge_ready else None
+        self.agent = SupremaAgent(self.runtime, self.memory, self.tools)
+        bridge_message = (
+            "Cérebro central conectado: ponte de tarefas disponível; agentes serão detectados antes de cada delegação."
+            if bridge_ready else
+            "Cérebro central offline: conversa local disponível; delegação temporariamente indisponível."
+        )
+        self.messages = [
+            ChatLine("system", "Luma pronta. Converse em português; Esc ou Ctrl+C encerram."),
+            ChatLine("system", bridge_message),
+        ]
+        self.input_buffer = ""
+        self.pending_image_data_url: str | None = None
+        self.pending_image_name = ""
+        self._escape_buffer = ""
+        self._paste_active = False
+        self._paste_buffer = ""
+        self._paste_truncated = False
+        self.status = "INICIANDO"
+        self.busy = False
+        self.pending_action: dict[str, Any] | None = None
+        self.pending_permission: tuple[dict[str, Any], threading.Event, dict[str, bool]] | None = None
+        self.scroll_offset = 0
+        self.running = True
+        self.screen: Any = None
+
+    def _request_agent_permission(self, permission: dict[str, Any]) -> bool:
+        event = threading.Event()
+        decision = {"approved": False}
+        self.events.put(("permission", (permission, event, decision)))
+        return event.wait(timeout=540) and bool(decision["approved"])
+
+    @staticmethod
+    def _display_value(value: Any, limit: int = 900) -> str:
+        if isinstance(value, (dict, list)):
+            import json
+            rendered = json.dumps(value, ensure_ascii=False, indent=2)
+        else:
+            rendered = str(value)
+        return rendered[:limit] + ("…" if len(rendered) > limit else "")
+
+    def _start_response(
+        self,
+        prompt: str,
+        *,
+        image_data_url: str | None = None,
+        image_name: str | None = None,
+    ) -> None:
+        if self.busy or self.pending_action or self.pending_permission:
+            return
+        prompt = prompt.strip()
+        if not prompt and not image_data_url:
+            return
+        display_prompt = prompt or "Analise a imagem anexada."
+        if image_name:
+            display_prompt += f"\n[Imagem anexada: {image_name}]"
+        self.messages.append(ChatLine("user", display_prompt))
+        self.busy = True
+        self.status = "LUMA ESTÁ PENSANDO"
+
+        def worker() -> None:
+            try:
+                self.events.put(("response", self.agent.respond(
+                    prompt, image_data_url=image_data_url, image_name=image_name
+                )))
+            except Exception as exc:
+                self.events.put(("error", str(exc)))
+
+        threading.Thread(target=worker, name="luma-response", daemon=True).start()
+
+    @staticmethod
+    def _read_clipboard_image() -> tuple[str, str]:
+        """Read one PNG/JPEG/WebP image from the desktop clipboard."""
+        supported = (
+            ("image/png", "png"),
+            ("image/jpeg", "jpg"),
+            ("image/webp", "webp"),
+        )
+        image_bytes: bytes | None = None
+        selected_mime = ""
+
+        wl_paste = shutil.which("wl-paste")
+        if wl_paste:
+            targets = subprocess.run(
+                [wl_paste, "--list-types"], capture_output=True, timeout=5, check=False
+            )
+            if targets.returncode == 0:
+                offered = set(targets.stdout.decode("utf-8", errors="replace").splitlines())
+                for mime, _extension in supported:
+                    if mime not in offered:
+                        continue
+                    result = subprocess.run(
+                        [wl_paste, "--no-newline", "--type", mime],
+                        capture_output=True, timeout=8, check=False,
+                    )
+                    if result.returncode == 0 and result.stdout:
+                        selected_mime, image_bytes = mime, result.stdout
+                        break
+
+        xclip = shutil.which("xclip")
+        if image_bytes is None and xclip:
+            targets = subprocess.run(
+                [xclip, "-selection", "clipboard", "-t", "TARGETS", "-o"],
+                capture_output=True, timeout=5, check=False,
+            )
+            if targets.returncode == 0:
+                offered = set(targets.stdout.decode("utf-8", errors="replace").splitlines())
+                for mime, _extension in supported:
+                    if mime not in offered:
+                        continue
+                    result = subprocess.run(
+                        [xclip, "-selection", "clipboard", "-t", mime, "-o"],
+                        capture_output=True, timeout=8, check=False,
+                    )
+                    if result.returncode == 0 and result.stdout:
+                        selected_mime, image_bytes = mime, result.stdout
+                        break
+
+        if image_bytes is None or not selected_mime:
+            raise RuntimeError(
+                "Não encontrei uma imagem na área de transferência. Copie uma imagem "
+                "e pressione Ctrl+V; para texto, use Ctrl+Shift+V no Konsole."
+            )
+        if len(image_bytes) > 8 * 1024 * 1024:
+            raise RuntimeError("A imagem copiada ultrapassa o limite de 8 MiB.")
+        extension = dict(supported)[selected_mime]
+        encoded = base64.b64encode(image_bytes).decode("ascii")
+        return f"data:{selected_mime};base64,{encoded}", f"clipboard.{extension}"
+
+    def _attach_clipboard_image(self) -> None:
+        try:
+            data_url, image_name = self._read_clipboard_image()
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            self.status = "IMAGEM NÃO ANEXADA"
+            self.messages.append(ChatLine("system", str(exc)))
+            return
+        self.pending_image_data_url = data_url
+        self.pending_image_name = image_name
+        self.status = "IMAGEM ANEXADA"
+        self.messages.append(ChatLine(
+            "system",
+            f"Imagem anexada ({image_name}). Escreva uma pergunta e pressione Enter.",
+        ))
+
+    def _append_input(self, text: str) -> None:
+        maximum = 12000
+        remaining = maximum - len(self.input_buffer)
+        if remaining > 0:
+            self.input_buffer += text[:remaining]
+
+    def _finish_bracketed_paste(self) -> None:
+        self._append_input(self._paste_buffer)
+        if self._paste_truncated:
+            self.messages.append(ChatLine(
+                "system", "O texto colado foi limitado a 12.000 caracteres."
+            ))
+        self._paste_buffer = ""
+        self._paste_truncated = False
+        self._paste_active = False
+
+    def _consume_paste_chunk(self, chunk: str) -> None:
+        self._paste_buffer += chunk
+        end_marker = "\x1b[201~"
+        marker_index = self._paste_buffer.find(end_marker)
+        if marker_index >= 0:
+            self._paste_buffer = self._paste_buffer[:marker_index]
+            self._finish_bracketed_paste()
+            return
+        maximum = 12000 + len(end_marker)
+        if len(self._paste_buffer) > maximum:
+            self._paste_truncated = True
+            self._paste_buffer = (
+                self._paste_buffer[:12000] + self._paste_buffer[-(len(end_marker) - 1):]
+            )
+
+    def _submit_input(self) -> None:
+        if self.pending_action is not None or self.pending_permission is not None:
+            return
+        prompt = self.input_buffer
+        image_data_url = self.pending_image_data_url
+        image_name = self.pending_image_name or None
+        self.input_buffer = ""
+        self.pending_image_data_url = None
+        self.pending_image_name = ""
+        self.scroll_offset = 0
+        self._start_response(
+            prompt, image_data_url=image_data_url, image_name=image_name
+        )
+
+    def _finish_pending_escape(self) -> None:
+        """Exit when Escape was pressed alone rather than starting a terminal sequence."""
+        if self._escape_buffer:
+            self._escape_buffer = ""
+            self.running = False
+
+    def _handle_key(self, key: Any) -> None:
+        """Handle regular keys, Kitty CSI-u Shift+Enter and bracketed paste."""
+        # get_wch normally returns a string, but accept the raw ASCII code too.
+        if key == 27:
+            key = "\x1b"
+        paste_start = "\x1b[200~"
+        shift_enter_sequences = (
+            "\x1b[13;2u", "\x1b[27;2;13~", "\x1b[13;2~",
+        )
+
+        if key == "\x03":
+            self.running = False
+            return
+        if key == curses.KEY_RESIZE:
+            return
+        if key == curses.KEY_PPAGE:
+            width = self.screen.getmaxyx()[1] if self.screen is not None else 80
+            self.scroll_offset = min(len(self._wrapped_messages(width)), self.scroll_offset + 8)
+            return
+        if key == curses.KEY_NPAGE:
+            self.scroll_offset = max(0, self.scroll_offset - 8)
+            return
+
+        if self._paste_active:
+            if isinstance(key, str):
+                self._consume_paste_chunk(key)
+            return
+
+        if isinstance(key, str) and key.startswith(paste_start):
+            self._paste_active = True
+            self._consume_paste_chunk(key[len(paste_start):])
+            return
+        if isinstance(key, str) and key in shift_enter_sequences:
+            if not self.pending_action and not self.pending_permission:
+                self._append_input("\n")
+            return
+
+        if isinstance(key, str):
+            if self._escape_buffer:
+                self._escape_buffer += key
+                if self._escape_buffer == paste_start:
+                    self._paste_active = True
+                    self._paste_buffer = ""
+                    self._paste_truncated = False
+                    self._escape_buffer = ""
+                elif self._escape_buffer in shift_enter_sequences:
+                    if not self.pending_action and not self.pending_permission:
+                        self._append_input("\n")
+                    self._escape_buffer = ""
+                elif any(sequence.startswith(self._escape_buffer) for sequence in (
+                    paste_start, *shift_enter_sequences,
+                )):
+                    return
+                else:
+                    # An Escape followed by a non-supported sequence is still a
+                    # user cancellation; do not silently swallow the key.
+                    self._escape_buffer = ""
+                    self.running = False
+                return
+            if key == "\x1b":
+                self._escape_buffer = key
+                return
+
+        if key in ("\n", "\r", curses.KEY_ENTER):
+            self._submit_input()
+        elif key in ("\x7f", "\b", curses.KEY_BACKSPACE):
+            self.input_buffer = self.input_buffer[:-1]
+        elif key == "\x15":
+            self.input_buffer = ""
+        elif key == "\x16":
+            if not self.pending_action and not self.pending_permission:
+                self._attach_clipboard_image()
+        elif isinstance(key, str) and key.lower() == "y" and (
+            self.pending_action is not None or self.pending_permission is not None
+        ) and not self.input_buffer:
+            self._approve_action()
+        elif isinstance(key, str) and key.lower() == "n" and (
+            self.pending_action is not None or self.pending_permission is not None
+        ) and not self.input_buffer:
+            self._reject_action()
+        elif isinstance(key, str) and key.isprintable():
+            self._append_input(key)
+
+    def _approve_action(self) -> None:
+        if self.pending_permission is not None:
+            _permission, event, decision = self.pending_permission
+            decision["approved"] = True
+            self.pending_permission = None
+            event.set()
+            self.status = "AGENTE AUXILIAR AUTORIZADO UMA VEZ"
+            self.messages.append(ChatLine("system", "Permissão concedida uma única vez."))
+            return
+        action = self.pending_action
+        if action is None or self.busy:
+            return
+        self.pending_action = None
+        self.busy = True
+        self.status = f"EXECUTANDO {action.get('tool', 'FERRAMENTA').upper()}"
+
+        def worker() -> None:
+            try:
+                self.events.put(("action_result", (action.get("tool", ""), self.agent.execute_approved(action))))
+            except Exception as exc:
+                self.events.put(("error", str(exc)))
+
+        threading.Thread(target=worker, name="luma-tool", daemon=True).start()
+
+    def _reject_action(self) -> None:
+        if self.pending_permission is not None:
+            _permission, event, decision = self.pending_permission
+            decision["approved"] = False
+            self.pending_permission = None
+            event.set()
+            self.status = "PERMISSÃO RECUSADA"
+            self.messages.append(ChatLine("system", "Permissão recusada."))
+            return
+        if self.pending_action is not None:
+            self.pending_action = None
+            self.agent.cancel_chain()
+            self.status = "AÇÃO RECUSADA"
+            self.messages.append(ChatLine("system", "Ação recusada; nenhuma alteração foi executada."))
+
+    def _show_action(self, action: dict[str, Any]) -> None:
+        self.pending_action = action
+        self.status = "AGUARDANDO AUTORIZAÇÃO"
+        preview_limit = 16000 if action.get("tool") == "delegate_code_task" else 900
+        preview_label = (
+            "Pacote completo de transferência (revise antes de enviar):"
+            if action.get("tool") == "delegate_code_task" else "Argumentos:"
+        )
+        self.messages.append(ChatLine(
+            "action",
+            f"{action.get('reason', 'A Luma solicitou uma ação.')}\n"
+            f"Ferramenta: {action.get('tool', 'desconhecida')}\n"
+            f"{preview_label} {self._display_value(action.get('arguments', {}), limit=preview_limit)}\n\n"
+            "Pressione Y para permitir ou N para recusar.",
+        ))
+
+    def _handle_event(self, kind: str, payload: Any) -> None:
+        self.scroll_offset = 0
+        if kind == "response":
+            self.busy = False
+            if payload.get("kind") == "action":
+                self._show_action(payload)
+            else:
+                answer = str(payload.get("text", "")).strip() or "Não recebi uma resposta."
+                self.messages.append(ChatLine("assistant", answer))
+                self.status = "PRONTA"
+        elif kind == "action_result":
+            self.busy = False
+            tool_name, outcome = payload
+            result = str(outcome.get("result", "")).strip()
+            if result and tool_name not in {
+                "delegate_code_task", "inspect_self", "list_available_agents",
+                "github_inspect_repository", "github_list_commits", "integrate_delegated_task",
+            }:
+                self.messages.append(ChatLine("tool", result[:6000]))
+            next_step = outcome.get("next") or {"kind": "message", "text": "Etapa concluída."}
+            if next_step.get("kind") == "action":
+                self._show_action(next_step)
+            else:
+                answer = str(next_step.get("text", "")).strip()
+                if answer:
+                    self.messages.append(ChatLine("assistant", answer))
+                self.status = "PRONTA"
+        elif kind == "permission":
+            permission, event, decision = payload
+            self.pending_permission = (permission, event, decision)
+            request = permission.get("payload") or {}
+            details = request.get("request") or request
+            self.status = "AUTORIZAÇÃO DO AGENTE AUXILIAR"
+            self.messages.append(ChatLine(
+                "action",
+                f"Agente: {permission.get('provider', 'agente auxiliar')}\n"
+                f"Permissão: {permission.get('method', 'ação solicitada')}\n"
+                f"Detalhes: {self._display_value(details)}\n\n"
+                "Y permite somente esta solicitação; N recusa.",
+            ))
+        elif kind == "error":
+            self.busy = False
+            self.agent.cancel_chain()
+            self.status = "ERRO"
+            self.messages.append(ChatLine("error", str(payload)))
+
+    @staticmethod
+    def _safe_add(window: Any, y: int, x: int, value: str, attr: int = 0) -> None:
+        try:
+            height, width = window.getmaxyx()
+            if 0 <= y < height and 0 <= x < width:
+                window.addnstr(y, x, value, max(0, width - x - 1), attr)
+        except curses.error:
+            pass
+
+    def _wrapped_messages(self, width: int) -> list[tuple[str, str]]:
+        rendered: list[tuple[str, str]] = []
+        width = max(12, width - 5)
+        for message in self.messages:
+            label = {
+                "user": "VOCÊ", "assistant": "LUMA", "system": "SISTEMA",
+                "action": "AUTORIZAÇÃO", "tool": "RESULTADO", "error": "ERRO",
+            }.get(message.role, message.role.upper())
+            rendered.append((message.role, f" {label} "))
+            for paragraph in message.text.splitlines() or [""]:
+                if not paragraph:
+                    rendered.append((message.role, ""))
+                    continue
+                rendered.extend(
+                    (message.role, line)
+                    for line in textwrap.wrap(
+                        paragraph, width=width, replace_whitespace=False,
+                        drop_whitespace=True, break_long_words=True,
+                    ) or [""]
+                )
+            rendered.append((message.role, ""))
+        return rendered
+
+    def _draw(self) -> None:
+        screen = self.screen
+        screen.erase()
+        height, width = screen.getmaxyx()
+        if height < 12 or width < 48:
+            self._safe_add(screen, 0, 0, "Aumente o terminal para pelo menos 48x12.")
+            screen.refresh()
+            return
+        cyan = curses.color_pair(1) | curses.A_BOLD
+        muted = curses.color_pair(2)
+        green = curses.color_pair(3) | curses.A_BOLD
+        red = curses.color_pair(4) | curses.A_BOLD
+        white = curses.color_pair(5)
+        self._safe_add(screen, 0, 2, "LUMA", cyan)
+        self._safe_add(screen, 0, 9, "AGENTE LOCAL  /  CÉREBRO PRINCIPAL", muted)
+        self._safe_add(screen, 0, max(2, width - len(self.status) - 3), self.status,
+                       green if self.status == "PRONTA" else muted)
+        self._safe_add(screen, 1, 2, "─" * (width - 4), muted)
+        input_lines = (self.input_buffer.split("\n") or [""])[-3:]
+        input_start = height - 1 - len(input_lines)
+        hint_y = input_start - 1
+        separator_y = hint_y - 1
+        body_top, body_bottom = 2, separator_y
+        lines = self._wrapped_messages(width)
+        visible = max(1, body_bottom - body_top)
+        end = max(0, len(lines) - self.scroll_offset)
+        start = max(0, end - visible)
+        y = body_top
+        for role, content in lines[start:end]:
+            attr = {
+                "user": cyan, "assistant": white, "system": muted,
+                "action": red, "tool": muted, "error": red,
+            }.get(role, white)
+            self._safe_add(screen, y, 2, content, attr)
+            y += 1
+            if y >= body_bottom:
+                break
+        screen.hline(separator_y, 2, curses.ACS_HLINE, width - 4)
+        hint = (
+            "[Y] Permitir uma vez    [N] Recusar  •  Esc sair"
+            if self.pending_permission is not None or self.pending_action is not None
+            else "Shift+Enter nova linha  •  Enter enviar  •  Ctrl+V imagem  •  Ctrl+Shift+V texto  •  Esc sair"
+        )
+        if self.pending_image_data_url:
+            hint += "  •  imagem anexada"
+        self._safe_add(screen, hint_y, 2, hint, muted)
+        for offset, line in enumerate(input_lines):
+            prefix = "› " if offset == 0 else "  "
+            self._safe_add(screen, input_start + offset, 2, prefix + line, cyan)
+        bridge_label = "ponte do Cérebro conectada" if getattr(self, "bridge_ready", False) else "ponte do Cérebro offline"
+        self._safe_add(screen, height - 1, 2, f"Luma • modelo local • memória local • {bridge_label}", muted)
+        try:
+            last_line_length = len(input_lines[-1])
+            screen.move(height - 2, min(width - 2, 4 + last_line_length))
+            curses.curs_set(1)
+        except curses.error:
+            pass
+        screen.refresh()
+
+    def _loop(self, screen: Any) -> None:
+        self.screen = screen
+        curses.curs_set(1)
+        curses.start_color()
+        curses.use_default_colors()
+        curses.init_pair(1, curses.COLOR_CYAN, -1)
+        curses.init_pair(2, curses.COLOR_BLUE, -1)
+        curses.init_pair(3, curses.COLOR_GREEN, -1)
+        curses.init_pair(4, curses.COLOR_RED, -1)
+        curses.init_pair(5, curses.COLOR_WHITE, -1)
+        screen.keypad(True)
+        screen.timeout(100)
+        try:
+            # Bracketed paste preserves line breaks; Kitty CSI-u disambiguates Shift+Enter.
+            sys.stdout.write("\x1b[?2004h\x1b[>1u")
+            sys.stdout.flush()
+            try:
+                curses.set_escdelay(25)
+            except (AttributeError, curses.error):
+                pass
+            while self.running:
+                while True:
+                    try:
+                        kind, payload = self.events.get_nowait()
+                    except queue.Empty:
+                        break
+                    self._handle_event(kind, payload)
+                self._draw()
+                try:
+                    key = screen.get_wch()
+                except curses.error:
+                    # get_wch times out after curses has had time to distinguish a
+                    # standalone Escape from the start of a CSI/terminal sequence.
+                    self._finish_pending_escape()
+                    continue
+                self._handle_key(key)
+        finally:
+            sys.stdout.write("\x1b[?2004l\x1b[<u")
+            sys.stdout.flush()
+
+    def run(self) -> None:
+        print("Iniciando o cérebro local da Luma…", flush=True)
+        self.runtime.start()
+        self.status = "PRONTA"
+        try:
+            curses.wrapper(self._loop)
+        finally:
+            if self.pending_permission is not None:
+                _permission, event, decision = self.pending_permission
+                decision["approved"] = False
+                event.set()
+            self.agent.cancel_chain()
+            self.runtime.stop()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Luma — agente local no terminal")
+    parser.add_argument("--version", action="version", version="Luma terminal 0.2.0")
+    parser.parse_args()
+    try:
+        TerminalLuma().run()
+    except KeyboardInterrupt:
+        return
+    except Exception as exc:
+        raise SystemExit(f"Luma não conseguiu iniciar: {exc}") from exc
+
+
+if __name__ == "__main__":
+    main()

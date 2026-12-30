@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#090d18">
+  <title>IA-Suprema · Luma</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <div class="ambient ambient-a"></div>
+  <div class="ambient ambient-b"></div>
+
+  <section id="loginScreen" class="login-screen">
+    <div class="login-card">
+      <div class="brand-mark large"><span class="brand-core"></span><span class="brand-orbit"></span></div>
+      <p class="eyebrow">CENTRAL DE INTELIGÊNCIA LOCAL</p>
+      <h1>IA-<span>SUPREMA</span></h1>
+      <p class="login-copy">Seu espaço privado para conversar com Luma e acompanhar as ferramentas que ela coordena.</p>
+      <form id="loginForm">
+        <label for="passwordInput">Senha do servidor</label>
+        <div class="password-wrap">
+          <input id="passwordInput" type="password" placeholder="Digite a senha exibida no terminal" autocomplete="current-password" required>
+          <span class="lock-icon">⌑</span>
+        </div>
+        <button class="button primary full" type="submit">Entrar na central <span>↗</span></button>
+        <p id="loginError" class="form-error" role="alert"></p>
+      </form>
+      <div class="secure-note"><span class="status-dot"></span> Conexão HTTPS · Acesso somente local</div>
+    </div>
+    <p class="login-footer">IA-SUPREMA <span>·</span> EXECUÇÃO LOCAL, CONTROLE SEU</p>
+  </section>
+
+  <div id="app" class="app-shell hidden">
+    <aside class="sidebar">
+      <a class="brand" href="#">
+        <span class="brand-mark"><span class="brand-core"></span><span class="brand-orbit"></span></span>
+        <span class="brand-name">IA-<b>SUPREMA</b><small>LOCAL INTELLIGENCE</small></span>
+      </a>
+      <div class="workspace-chip">
+        <span class="folder-icon">⌘</span>
+        <span><small>WORKSPACE ATIVO</small><b id="workspaceName">IA-Suprema</b></span>
+        <span class="live-dot"></span>
+      </div>
+      <nav class="side-nav">
+        <p class="nav-label">ESPAÇO DE TRABALHO</p>
+        <a class="nav-item selected" href="#overview"><span class="nav-icon">◈</span> Visão geral</a>
+        <a class="nav-item" href="#agents"><span class="nav-icon">⟡</span> Terminais auxiliares <span id="agentNavCount" class="nav-count">0</span></a>
+        <a class="nav-item" href="#sessions"><span class="nav-icon">▤</span> Sessões</a>
+        <div class="nav-separator"></div>
+        <p class="nav-label">SISTEMA</p>
+        <a class="nav-item" href="#architecture"><span class="nav-icon">⌘</span> Arquitetura</a>
+        <a class="nav-item" href="/luma"><span class="nav-icon">✧</span> Luma · Assistente central</a>
+        <a class="nav-item" href="/brain"><span class="nav-icon">◉</span> Memória e tarefas</a>
+        <a class="nav-item" href="#security"><span class="nav-icon">◇</span> Segurança</a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="server-card">
+          <div class="server-card-head"><span class="status-dot"></span> SERVIDOR ONLINE</div>
+          <p>Executando neste computador</p>
+          <span id="serverAddress" class="mono">https://localhost:8443</span>
+        </div>
+        <button id="logoutButton" class="logout-button"><span>↪</span> Encerrar sessão</button>
+        <div class="version-line">IA-SUPREMA <span>PROTÓTIPO 0.1</span></div>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <div class="breadcrumbs"><span>SUPREMA</span><i>/</i><b>Ferramentas auxiliares da Luma</b></div>
+        <div class="top-actions">
+          <span class="secure-pill"><span class="status-dot"></span> LOCAL + HTTPS</span>
+          <button id="refreshButton" class="icon-button" title="Atualizar estado">⟳</button>
+          <div class="avatar">S</div>
+        </div>
+      </header>
+
+      <section id="overview" class="page-heading">
+        <div>
+          <p class="eyebrow">CENTRO DE COMANDO <span class="eyebrow-line"></span></p>
+          <h1>Seu <span>centro de inteligência.</span></h1>
+          <p class="page-subtitle">Conecte suas ferramentas de IA, abra sessões e trabalhe no mesmo workspace.</p>
+        </div>
+        <div class="heading-time"><span class="pulse-ring"></span><div><b id="clock">--:--</b><small>SERVIDOR ATIVO</small></div></div>
+      </section>
+
+      <section class="stats-grid">
+        <article class="stat-card">
+          <div class="stat-top"><span>CLIs auxiliares detectadas</span><span class="stat-icon cyan">⟡</span></div>
+          <strong id="statInstalled">0<span>/9</span></strong>
+          <small>CLIs disponíveis neste sistema</small>
+        </article>
+        <article class="stat-card">
+          <div class="stat-top"><span>Sessões ativas</span><span class="stat-icon violet">▤</span></div>
+          <strong id="statActive">0<span>/2</span></strong>
+          <small>Limite simultâneo configurado</small>
+        </article>
+        <article class="stat-card">
+          <div class="stat-top"><span>Modelos locais</span><span class="stat-icon blue">◉</span></div>
+          <strong id="statModels">0</strong>
+          <small>Modelos detectados pelo Ollama</small>
+        </article>
+        <article class="stat-card">
+          <div class="stat-top"><span>Workspace</span><span class="stat-icon green">⌂</span></div>
+          <strong class="workspace-stat">LOCAL</strong>
+          <small id="statWorkspace">Repositório autorizado</small>
+        </article>
+      </section>
+
+      <section id="agents" class="section-block">
+        <div class="section-title-row">
+          <div><p class="eyebrow">FERRAMENTAS DA LUMA</p><h2>Terminais auxiliares <span class="title-count" id="agentCount">09</span></h2><p class="section-subtitle">Uso manual e avançado das CLIs. Para pedir pesquisas, respostas ou tarefas, converse primeiro com a Luma.</p></div>
+          <div class="filter-wrap"><span>⌕</span><input id="agentSearch" type="search" placeholder="Buscar agente..."></div>
+        </div>
+        <div id="agentGrid" class="agent-grid">
+          <div class="loading-card">Preparando seus agentes<span class="loading-pulse"></span></div>
+        </div>
+      </section>
+
+      <section id="terminalPanel" class="terminal-panel hidden">
+        <div class="terminal-heading">
+          <div class="terminal-title-group">
+            <span class="terminal-live"></span>
+            <div><b id="terminalAgentName">Sessão do agente</b><small id="terminalWorkspace">Workspace</small></div>
+          </div>
+          <div class="terminal-controls">
+            <span id="terminalState" class="terminal-state">CONECTANDO</span>
+            <button id="stopSessionButton" class="button danger small">Parar sessão</button>
+            <button id="hideTerminalButton" class="icon-button" title="Ocultar terminal">×</button>
+          </div>
+        </div>
+        <div id="terminal" class="terminal-screen"></div>
+        <div class="terminal-foot"><span><kbd>Ctrl</kbd> + <kbd>C</kbd> interrompe a ação atual</span><span>PTY LOCAL <i>·</i> SAÍDA EM TEMPO REAL</span></div>
+      </section>
+
+      <section id="sessions" class="section-block sessions-section">
+        <div class="section-title-row compact">
+          <div><p class="eyebrow">ATIVIDADE</p><h2>Sessões recentes</h2><p class="section-subtitle">Acompanhe e reabra as sessões iniciadas pelo servidor.</p></div>
+        </div>
+        <div id="sessionsList" class="sessions-list"><div class="empty-state">Nenhum terminal auxiliar aberto. Abra a conversa principal da Luma para delegar uma tarefa.</div></div>
+      </section>
+
+      <section id="architecture" class="info-grid">
+        <article class="info-card">
+          <div class="info-symbol">⌘</div><p class="eyebrow">COMO FUNCIONA</p><h3>Luma coordena. Agentes auxiliam.</h3>
+          <p>A Luma é a inteligência principal e decide quando delegar. Esta área abre CLIs oficiais em terminais locais para login, diagnóstico ou uso manual avançado. Cada ferramenta mantém sua própria conta e limites de uso.</p>
+        </article>
+        <article id="security" class="info-card">
+          <div class="info-symbol shield">◇</div><p class="eyebrow">CONTROLE E SEGURANÇA</p><h3>Seu computador, suas regras.</h3>
+          <p>O acesso ao painel exige senha. Os agentes iniciam no workspace autorizado; nenhuma chave de API ou senha de provedor é armazenada pelo servidor.</p>
+        </article>
+      </section>
+      <footer class="main-footer"><span>IA-SUPREMA <b>·</b> UM PROJETO LOCAL E INDEPENDENTE</span><span>FEITO PARA RODAR NO SEU CACHYOS</span></footer>
+    </main>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
