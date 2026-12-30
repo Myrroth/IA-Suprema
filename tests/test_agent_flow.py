@@ -643,6 +643,31 @@ class AgentFlowTests(unittest.TestCase):
         agent.execute_approved.assert_called_once()
         self.assertIn("delegate_code_task", AUTONOMOUS_TOOL_NAMES)
 
+    def test_illuminati_spelling_variants_trigger_historical_source_search(self):
+        agent, runtime = self.make_agent([message("A resposta virá após a pesquisa.")])
+        for question in (
+            "O que você sabe sobre o culto dos Illuminati?",
+            "O que você sabe sobre o culto dos illuminates?",
+            "O que sabe sobre os iluminates?",
+        ):
+            with self.subTest(question=question):
+                agent._pending_action = None
+                action = agent.respond(question)
+                self.assertEqual(action["kind"], "action")
+                self.assertEqual(action["tool"], "web_search")
+                self.assertIn("Adam Weishaupt", action["arguments"]["query"])
+                self.assertIn("1785", action["arguments"]["query"])
+                self.assertIn("teorias conspiratórias", action["arguments"]["query"])
+        self.assertEqual(runtime.calls, 0)
+
+    def test_system_prompt_rejects_absence_of_context_as_evidence_of_nonexistence(self):
+        agent, _runtime = self.make_agent([message("Resposta.")])
+        prompt = agent._system_message()
+        self.assertIn("ausência de informação no seu contexto", prompt)
+        self.assertIn("Nunca diga", prompt)
+        self.assertIn("teorias sem comprovação", prompt)
+        self.assertIn("documentada", prompt)
+
     def test_multi_agent_research_request_routes_to_two_agent_team(self):
         agent, runtime = self.make_agent([message("unused")])
         self.tools.task_submitter = lambda *_args: {}
