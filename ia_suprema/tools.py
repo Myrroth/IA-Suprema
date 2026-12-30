@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.metadata
 import datetime as dt
 import heapq
 import json
@@ -11,6 +12,8 @@ import stat
 import subprocess
 import tempfile
 import time
+import urllib.error
+import urllib.request
 import unicodedata
 import uuid
 from difflib import SequenceMatcher
@@ -50,6 +53,8 @@ TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "analyze_memory", "description": "Consulta somente leitura a RAM física, memória disponível, cache, swap e os 10 processos com maior uso de RAM. Não altera nada e não precisa de pasta aprovada.", "arguments": {}},
     {"name": "get_local_time", "description": "Consulta o relógio e a data locais do computador. Use sempre que o usuário perguntar que horas são, a hora atual ou a data de hoje.", "arguments": {}},
     {"name": "inspect_desktop", "description": "Inspeciona somente a árvore de acessibilidade AT-SPI do desktop: nomes de janelas e controles, funções e estados. Não lê conteúdo de campos de texto/senha e não clica nem digita. Só usar quando o usuário perguntar sobre janelas, controles ou o que está aberto.", "arguments": {}},
+    {"name": "inspect_self", "description": "Inspeciona o estado real da própria Luma: versão, branch e commit locais, módulos presentes, interface ativa, modelo, servidor de inferência, memória, ferramentas habilitadas, limites configurados e conexão com o Cérebro. Somente leitura; não adivinha nem revela credenciais.", "arguments": {}},
+    {"name": "list_available_agents", "description": "Detecta CLIs de agentes realmente instalados e separa os que possuem conector de delegação ACP/Codex disponível daqueles que só podem ser usados manualmente. Mostra modelos Ollama locais e se a ponte com o Cérebro está conectada. Somente leitura.", "arguments": {}},
     {"name": "read_file", "description": "Lê texto aprovado até 256 KiB e retorna SHA-256; pode ler intervalo por linha.", "arguments": {"path": "caminho", "start_line": "linha inicial opcional", "end_line": "linha final opcional"}},
     {"name": "create_directory", "description": "Cria uma pasta dentro de uma pasta aprovada.", "arguments": {"path": "caminho da nova pasta"}},
     {"name": "search_text", "description": "Busca texto em arquivos de uma pasta aprovada, ignorando diretórios de dependências.", "arguments": {"path": "pasta", "query": "texto para procurar"}},
@@ -79,6 +84,7 @@ TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "github_create_pr", "description": "Cria um pull request a partir de branch ia-suprema/* já publicada. Não faz merge. Sempre exige autorização.", "arguments": {"repo": "proprietario/repositorio", "head": "branch ia-suprema/* publicada", "base": "branch de destino", "title": "título do PR", "body": "descrição do PR"}},
     {"name": "delegate_code_task", "description": "Envia uma solicitação, análise ou tarefa de programação a um agente auxiliar em worktree isolado; a Luma acompanha e recebe o resultado. Para alterações de código, inclui diff e verificação. Nunca faz merge automaticamente. Sempre exige autorização.", "arguments": {"prompt": "pedido, contexto e critérios de conclusão", "agent_id": "auto, codex, goose, copilot, kiro ou antigravity"}},
     {"name": "get_delegated_task", "description": "Consulta o estado, resultado, eventos e diff de uma tarefa delegada anteriormente.", "arguments": {"task_id": "identificador retornado ao criar a tarefa"}},
+    {"name": "integrate_delegated_task", "description": "Integra no workspace local uma tarefa delegada concluída e aprovada pela verificação independente. Só pode ser executada depois de uma autorização explícita Y na interface; recusa tarefas não verificadas, workspaces alterados ou branches que não correspondem ao registro do Cérebro.", "arguments": {"task_id": "identificador da tarefa concluída e verificada"}},
 ]
 
 
@@ -104,6 +110,7 @@ class ToolExecutor:
         # Terminal Luma waits for the worker and relays one-time approvals in its TUI.
         self.task_waiter = None
         self.task_permission_handler = None
+        self.task_merger = None
 
     def _roots(self) -> list[Path]:
         roots = []
@@ -133,7 +140,21 @@ class ToolExecutor:
                 capture_output=True, text=True, timeout=5, check=False,
             )
         except (OSError, subprocess.TimeoutExpired):
-            return "; ".join(details)
+    
+        for label, args in (
+            ("branch Git local atual", ("branch", "--show-current")),
+            ("commit Git local atual", ("rev-parse", "--short=12", "HEAD")),
+        ):
+            try:
+                current = subprocess.run(
+                    ["git", "-C", str(project), *args],
+                    capture_output=True, text=True, timeout=4, check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                current = None
+            if current and current.returncode == 0 and current.stdout.strip():
+                details.append(f"{label}: {current.stdout.strip()}")
+        return "; ".join(details)
         remote = result.stdout.strip() if result.returncode == 0 else ""
         match = re.search(
             r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?$",
@@ -260,6 +281,16 @@ class ToolExecutor:
                 raise SafetyError("Identificador de tarefa inválido.")
             if self.task_reader is None:
                 raise SafetyError("O acompanhamento de tarefas está disponível na central web da Luma.")
+        if name == "integrate_delegated_task":
+            if not re.fullmatch(r"[a-f0-9]{12}", arguments["task_id"]):
+                raise SafetyError("Identificador de tarefa inválido.")
+            if self.task_reader is None or self.task_merger is None:
+                raise SafetyError("A integração local depende da ponte autenticada com o Cérebro central.")
+            task = self.task_reader(arguments["task_id"])
+            if not task or task.get("state") != "completed" or task.get("diff_check") != "passed":
+                raise SafetyError("Só é possível integrar uma tarefa concluída e aprovada pela verificação independente.")
+            if not str(task.get("branch", "")).startswith("ia-suprema/"):
+                raise SafetyError("A branch registrada para a tarefa não pertence ao namespace isolado ia-suprema/.")
         if name == "github_push_branch":
             worktree = self.resolve_path(arguments["path"], must_exist=True)
             if not re.fullmatch(r"ia-suprema/[A-Za-z0-9._/-]{1,100}", arguments["branch"]) or ".." in arguments["branch"]:
@@ -628,6 +659,188 @@ class ToolExecutor:
             return inspect_accessible_desktop()
         except RuntimeError as exc:
             raise SafetyError(str(exc)) from exc
+
+
+    def _tool_inspect_self(self) -> str:
+        """Return a factual, read-only snapshot of this Luma installation."""
+        package_dir = Path(__file__).resolve().parent
+        project_root = package_dir.parent
+
+        def git_value(*args: str) -> str:
+            try:
+                result = subprocess.run(
+                    ["git", "-C", str(project_root), *args],
+                    capture_output=True, text=True, timeout=4, check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                return ""
+            return result.stdout.strip() if result.returncode == 0 else ""
+
+        remote = git_value("remote", "get-url", "origin")
+        match = re.search(
+            r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?$", remote, re.IGNORECASE
+        )
+        branch = git_value("branch", "--show-current")
+        commit = git_value("rev-parse", "--short=12", "HEAD")
+        dirty_lines = [line for line in git_value("status", "--porcelain").splitlines() if line.strip()]
+        model_path = Path(self.settings.model_path).expanduser()
+        server_binary = shutil.which(self.settings.server_binary)
+        try:
+            with urllib.request.urlopen(
+                f"http://127.0.0.1:{self.settings.port}/health", timeout=0.8
+            ) as response:
+                model_server = response.status == 200
+        except (OSError, urllib.error.URLError, TimeoutError):
+            model_server = False
+        database = Path(getattr(self.memory, "database", APP_DATA_DIR / "memory.sqlite3"))
+        try:
+            facts_sample = len(self.memory.facts(limit=100)) if self.memory is not None else 0
+        except (OSError, RuntimeError, ValueError):
+            facts_sample = None
+        available_tools = []
+        for item in TOOL_CATALOG:
+            name = item["name"]
+            if name == "inspect_desktop" and not self.settings.desktop_access_enabled:
+                continue
+            if name in {"delegate_code_task", "get_delegated_task"} and self.task_submitter is None:
+                continue
+            if name == "integrate_delegated_task" and self.task_merger is None:
+                continue
+            available_tools.append(name)
+        modules = sorted(
+            path.stem for path in package_dir.glob("*.py")
+            if path.is_file() and not path.name.startswith("__")
+        )
+        subpackages = sorted(
+            path.name for path in package_dir.iterdir()
+            if path.is_dir() and (path / "__init__.py").is_file()
+        )
+        try:
+            version = importlib.metadata.version("ia-suprema")
+        except importlib.metadata.PackageNotFoundError:
+            version = "metadados do pacote indisponíveis"
+        payload = {
+            "identity": "Luma — agente local e cérebro principal da IA-Suprema",
+            "software_version": version,
+            "interface_in_use": "terminal TUI (entrada oficial: luma)",
+            "desktop_chat_ui_enabled": False,
+            "voice_available_in_terminal": False,
+            "source": {
+                "repository": f"{match.group(1)}/{match.group(2)}" if match else None,
+                "local_branch": branch or None,
+                "local_commit": commit or None,
+                "workspace_has_uncommitted_changes": bool(dirty_lines),
+                "uncommitted_file_count": len(dirty_lines),
+                "python_modules_present": modules,
+                "subpackages_present": subpackages,
+            },
+            "inference": {
+                "engine": "llama.cpp / llama-server",
+                "configured_model": str(model_path),
+                "model_file_present": model_path.is_file(),
+                "server_binary_found": bool(server_binary),
+                "server_binary": server_binary,
+                "local_api_healthy": model_server,
+                "execution": "CPU-only; runtime starts llama-server with --n-gpu-layers 0",
+                "configured_memory_limit": self.settings.memory_limit,
+            },
+            "memory": {
+                "backend": "SQLite local",
+                "database_configured": str(database),
+                "database_present": database.is_file(),
+                "saved_facts_sample_count": facts_sample,
+                "sample_limit": 100,
+            },
+            "permissions": {
+                "autonomous_mode": self.settings.autonomous_mode,
+                "full_home_access": self.settings.full_home_access,
+                "desktop_access_enabled": self.settings.desktop_access_enabled,
+            },
+            "agent_bridge": {
+                "connected": self.task_submitter is not None and self.task_reader is not None,
+                "local_task_merge_available": self.task_merger is not None,
+                "requires_terminal_confirmation": True,
+            },
+            "available_tools": available_tools,
+            "not_implemented_or_not_active_here": [
+                "voz interativa na interface de terminal",
+                "controle de mouse/teclado ou captura de tela",
+                "treinamento ou alteração automática dos pesos do modelo",
+            ],
+            "honesty_note": (
+                "Este retrato verifica a instalação local. A presença de código não prova que "
+                "integrações externas funcionem; tarefas e agentes ainda precisam completar "
+                "seus handshakes e verificações reais."
+            ),
+        }
+        return json.dumps(payload, ensure_ascii=False, indent=2)
+
+    def _tool_list_available_agents(self) -> str:
+        """Detect installed command-line workers and distinguish supported connectors."""
+        from .web.agents import AgentManager
+
+        manager = AgentManager()
+        catalog = manager.catalog()
+        connector_commands = {
+            "codex": ("codex", "Codex App Server"),
+            "goose": ("goose", "ACP"),
+            "copilot": ("copilot", "ACP"),
+            "kiro": ("kiro-cli", "ACP"),
+            "antigravity": ("agy", "ACP"),
+        }
+        bridge_connected = self.task_submitter is not None and self.task_reader is not None
+        agents = []
+        for item in catalog:
+            agent_id = str(item.get("id", ""))
+            installed = bool(item.get("installed"))
+            connector = connector_commands.get(agent_id)
+            connector_executable = manager._find_executable(connector[0]) if connector else None
+            has_connector = bool(connector and connector_executable)
+            agents.append({
+                "id": agent_id,
+                "name": item.get("name", agent_id),
+                "installed": installed,
+                "cli_path": item.get("executable"),
+                "usable_for_task_delegation": bool(bridge_connected and installed and has_connector),
+                "delegation_protocol": connector[1] if has_connector else None,
+                "cli_only_or_manual": bool(installed and not has_connector),
+                "models": item.get("models", []) if agent_id == "ollama" else [],
+            })
+        delegatable = [item["id"] for item in agents if item["usable_for_task_delegation"]]
+        ollama_models = next((item["models"] for item in agents if item["id"] == "ollama"), [])
+        return json.dumps({
+            "agent_bridge_connected": bridge_connected,
+            "detected_agents": agents,
+            "delegatable_agents": delegatable,
+            "automatic_routing": {
+                "local_ollama_router_available": bool(ollama_models),
+                "router_models": ollama_models,
+                "fallback_order_without_router": ["goose", "codex", "copilot", "kiro", "antigravity"],
+                "note": (
+                    "O roteador automático só escolhe entre conectores instalados e disponíveis. "
+                    "Claude, Devin e Aider podem aparecer como CLIs instaladas, mas não são "
+                    "conectores de tarefa ACP/Codex neste fluxo."
+                ),
+            },
+        }, ensure_ascii=False, indent=2)
+
+    def _tool_integrate_delegated_task(self, task_id: str) -> str:
+        """Merge a verified task locally; the caller must have approved this tool first."""
+        if self.task_merger is None:
+            raise SafetyError("A integração local não está conectada ao Cérebro.")
+        try:
+            task = self.task_merger(task_id)
+        except Exception as exc:
+            raise SafetyError("A integração local foi recusada pelo Cérebro: " + str(exc)[:700]) from exc
+        if not isinstance(task, dict) or task.get("state") != "merged":
+            raise SafetyError("O Cérebro não confirmou a integração da tarefa.")
+        return json.dumps({
+            "task_id": task.get("id", task_id),
+            "state": task.get("state"),
+            "branch": task.get("branch"),
+            "diff_check": task.get("diff_check"),
+            "message": "A tarefa verificada foi integrada ao workspace local.",
+        }, ensure_ascii=False)
 
     def _tool_analyze_memory(self) -> str:
         """Read physical RAM counters and the largest processes from Linux /proc."""
