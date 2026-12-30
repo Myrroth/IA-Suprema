@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from ia_suprema.tui import TerminalLuma
+from ia_suprema.tui import ChatLine, TerminalLuma
 
 
 class TerminalInterfaceTests(unittest.TestCase):
@@ -13,7 +13,7 @@ class TerminalInterfaceTests(unittest.TestCase):
              patch("ia_suprema.tui.ToolExecutor") as tools_type, \
              patch("ia_suprema.tui.SupremaAgent") as agent_type:
             settings_load.return_value = object()
-            client_type.return_value = Mock()
+            client_type.return_value = Mock(available=True)
             tools = tools_type.return_value
             TerminalLuma()
             assert callable(tools.task_submitter)
