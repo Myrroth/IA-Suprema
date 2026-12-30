@@ -2,7 +2,6 @@ package com.myrroth.luma;
 
 import org.json.JSONException;
 import org.json.JSONObject;
-import java.util.Set;
 
 public final class RemoteCommandValidator {
     private RemoteCommandValidator() {}
@@ -17,7 +16,9 @@ public final class RemoteCommandValidator {
                 break;
             case "global_action":
                 requireKeys(arguments, "action");
-                if (!Set.of("BACK", "HOME", "RECENTS", "NOTIFICATIONS", "QUICK_SETTINGS").contains(arguments.getString("action")))
+                String global = arguments.getString("action");
+                if (!("BACK".equals(global) || "HOME".equals(global) || "RECENTS".equals(global)
+                        || "NOTIFICATIONS".equals(global) || "QUICK_SETTINGS".equals(global)))
                     throw new IllegalArgumentException("Ação global não permitida.");
                 break;
             case "click_text":

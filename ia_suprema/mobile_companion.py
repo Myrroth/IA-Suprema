@@ -16,7 +16,7 @@ from .config import APP_DATA_DIR
 
 DEFAULT_STORE_PATH = APP_DATA_DIR / "mobile_companion.sqlite3"
 _ACTIVE_WINDOW_SECONDS = 90
-_COMMAND_RETRY_SECONDS = 25
+_COMMAND_TTL_SECONDS = 20
 
 _COMMAND_SCHEMAS: dict[str, set[str]] = {
     "launch_app": {"package_name"},
@@ -120,9 +120,10 @@ class MobileCompanionStore:
         token = secrets.token_urlsafe(40)
         now = time.time()
         with self._connect() as db:
+            # Pairing alone is not proof that the app service is running.
             db.execute(
-                "INSERT INTO devices(id, name, token_hash, created_at, last_seen) VALUES (?, ?, ?, ?, ?)",
-                (device_id, name, self._token_hash(token), now, now),
+                "INSERT INTO devices(id, name, token_hash, created_at, last_seen) VALUES (?, ?, ?, ?, 0)",
+                (device_id, name, self._token_hash(token), now),
             )
         return {"device_id": device_id, "device_token": token}
 
@@ -160,7 +161,12 @@ class MobileCompanionStore:
                 "name": str(row["name"]),
                 "created_at": float(row["created_at"]),
                 "last_seen": last_seen,
-                "connected": row["revoked_at"] is None and now - last_seen <= _ACTIVE_WINDOW_SECONDS,
+                "connected": (
+                    row["revoked_at"] is None
+                    and now - last_seen <= _ACTIVE_WINDOW_SECONDS
+                    and isinstance(capabilities, dict)
+                    and capabilities.get("foreground_service_active") is True
+                ),
                 "revoked": row["revoked_at"] is not None,
                 "capabilities": capabilities if isinstance(capabilities, dict) else {},
             })
@@ -213,14 +219,19 @@ class MobileCompanionStore:
         cleaned = validate_mobile_command(action, arguments)
         cutoff = time.time() - max_age_seconds
         with self._connect() as db:
-            row = db.execute(
-                "SELECT id FROM devices WHERE revoked_at IS NULL AND last_seen >= ? "
-                "ORDER BY last_seen DESC LIMIT 1",
+            rows = db.execute(
+                "SELECT id, capabilities FROM devices "
+                "WHERE revoked_at IS NULL AND last_seen >= ? ORDER BY last_seen DESC",
                 (cutoff,),
-            ).fetchone()
-            if row is None:
-                return None
-            return self._enqueue(db, str(row["id"]), action, cleaned)
+            ).fetchall()
+            for row in rows:
+                try:
+                    capabilities = json.loads(row["capabilities"])
+                except (TypeError, ValueError):
+                    capabilities = {}
+                if isinstance(capabilities, dict) and capabilities.get("foreground_service_active") is True:
+                    return self._enqueue(db, str(row["id"]), action, cleaned)
+            return None
 
     def _enqueue(
         self, db: sqlite3.Connection, device_id: str, action: str, arguments: dict[str, str]
@@ -242,10 +253,12 @@ class MobileCompanionStore:
             ).fetchone()
             if device is None:
                 return None
+            # Commands are never replayed automatically: taps and typing are not idempotent.
             db.execute(
-                "UPDATE commands SET state='pending' WHERE device_id=? AND state='delivered' "
-                "AND updated_at < ? AND attempts < 3",
-                (device_id, now - _COMMAND_RETRY_SECONDS),
+                "UPDATE commands SET state='failed', updated_at=?, result=? "
+                "WHERE device_id=? AND state IN ('pending', 'delivered') AND created_at < ?",
+                (now, json.dumps({"ok": False, "error": "Comando expirou; não será executado atrasado."}),
+                 device_id, now - _COMMAND_TTL_SECONDS),
             )
             row = db.execute(
                 "SELECT id, action, arguments FROM commands WHERE device_id=? AND state='pending' "

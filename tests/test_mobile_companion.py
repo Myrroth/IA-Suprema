@@ -25,6 +25,8 @@ class MobileCompanionStoreTests(unittest.TestCase):
         self.assertNotEqual(stored, self.token)
 
     def test_command_is_delivered_only_to_its_paired_device_and_result_returns(self):
+        self.assertIsNone(self.store.enqueue_for_active("global_action", {"action": "BACK"}))
+        self.store.update_heartbeat(self.device_id, {"foreground_service_active": True})
         queued = self.store.enqueue_for_active("global_action", {"action": "BACK"})
         self.assertIsNotNone(queued)
         command = self.store.next_command(self.device_id)
@@ -38,6 +40,23 @@ class MobileCompanionStoreTests(unittest.TestCase):
         result = self.store.wait_for_result(self.device_id, command["id"], timeout=0.1)
         self.assertEqual(result["state"], "completed")
         self.assertEqual(result["message"], "Voltou")
+
+    def test_newly_paired_device_is_not_marked_connected_until_heartbeat(self):
+        self.assertFalse(self.store.device_status()["devices"][0]["connected"])
+        self.store.update_heartbeat(self.device_id, {"foreground_service_active": True})
+        self.assertTrue(self.store.device_status()["devices"][0]["connected"])
+
+    def test_expired_command_is_not_delivered_later(self):
+        import sqlite3
+        self.store.update_heartbeat(self.device_id, {"foreground_service_active": True})
+        queued = self.store.enqueue_for_active("global_action", {"action": "HOME"})
+        with sqlite3.connect(self.store.path) as db:
+            db.execute("UPDATE commands SET created_at=? WHERE id=?",
+                       (0, queued["command_id"]))
+        self.assertIsNone(self.store.next_command(self.device_id))
+        result = self.store.wait_for_result(self.device_id, queued["command_id"], timeout=0.1)
+        self.assertEqual(result["state"], "failed")
+        self.assertIn("expirou", result["error"])
 
     def test_revoked_device_cannot_authenticate_or_receive_commands(self):
         self.assertTrue(self.store.revoke_device(self.device_id))

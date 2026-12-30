@@ -80,8 +80,9 @@ public class MainActivity extends Activity {
             try {
                 String normalized = SecureStore.normalizeBaseUrl(base);
                 String cookie = new LumaApi(normalized, "", "").login(password).cookie;
-                String deviceId = store.getDeviceId();
-                String token = store.hasPairing() ? store.getDeviceToken() : "";
+                boolean sameServer = normalized.equals(store.getBaseUrl());
+                String deviceId = sameServer ? store.getDeviceId() : "";
+                String token = sameServer && store.hasPairing() ? store.getDeviceToken() : "";
                 if (token.isEmpty()) {
                     JSONObject registration = new LumaApi(normalized, cookie, "").registerDevice("Android " + Build.MODEL);
                     deviceId = registration.getString("device_id");
@@ -135,11 +136,19 @@ public class MainActivity extends Activity {
         permissions.addView(accessibility, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         permissions.addView(notifications, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         root.addView(permissions);
+        LinearLayout serviceControls = horizontal();
         Button keepAlive = button("Ativar conexão contínua");
-        root.addView(keepAlive);
+        Button stopService = button("Parar conexão");
+        serviceControls.addView(keepAlive, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        serviceControls.addView(stopService, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        root.addView(serviceControls);
         accessibility.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         notifications.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
         keepAlive.setOnClickListener(v -> requestNotificationPermissionAndStart());
+        stopService.setOnClickListener(v -> {
+            stopService(new Intent(this, MobileAgentService.class));
+            status.setText("Conexão contínua parada.");
+        });
         send.setOnClickListener(v -> sendMessage());
         logout.setOnClickListener(v -> logout());
         loadHistory();
@@ -156,7 +165,13 @@ public class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQUEST_NOTIFICATIONS) startConnectionService();
+        if (requestCode == REQUEST_NOTIFICATIONS) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                startConnectionService();
+            } else if (status != null) {
+                status.setText("Permissão de notificação negada. Habilite-a para manter o serviço visível.");
+            }
+        }
     }
 
     private void startConnectionService() {

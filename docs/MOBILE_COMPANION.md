@@ -1,52 +1,57 @@
 # Luma Android Companion
 
-Aplicativo Android nativo para manter o chat compartilhado com a Luma e executar um conjunto explícito de comandos no aparelho pareado. O cérebro continua no notebook; o Android funciona como cliente de chat e executor local autorizado.
+O companion Android nativo mantém o chat compartilhado com o cérebro Luma do notebook e oferece um executor local de comandos tipados. O telefone continua sem microfone e sem terminal.
 
-## O que existe nesta versão
+## O que esta versão implementa
 
-- Login HTTPS no servidor Luma e registro do aparelho com um token aleatório exclusivo.
-- Token do aparelho armazenado criptografado com chave AES-GCM do Android Keystore; o servidor armazena somente SHA-256 do token.
-- Serviço em primeiro plano do tipo \`remoteMessaging\`, iniciado pelo usuário, com notificação persistente e ação para parar.
-- Fila de comandos com escopo por dispositivo, heartbeat, resultados, revogação e repetição limitada de comandos não confirmados.
-- Serviço de Acessibilidade para abrir apps, executar ações globais, clicar em um texto único, digitar em campo editável focado e ler texto acessível da janela atual.
-- Leitor de notificações separado, habilitado manualmente nas configurações do Android.
-- Chat nativo com o mesmo histórico e a mesma API do notebook. O aplicativo não usa microfone e não oferece um terminal.
+- App Android (Java, min SDK 26, target SDK 35) com chat, histórico e API HTTPS do servidor local.
+- Pareamento autenticado pelo login web existente; token aleatório exclusivo do dispositivo, armazenado criptografado com AES-GCM no Android Keystore. O notebook persiste somente SHA-256 do token.
+- Serviço de primeiro plano remoteMessaging, iniciado pelo usuário, com notificação persistente e botão para parar.
+- Heartbeat, fila de comandos por aparelho, resultados, revogação e expiração; comandos atrasados não são repetidos automaticamente.
+- Acessibilidade Android para iniciar app por pacote, navegação global, clique em um único texto acessível, digitar em campo editável já focado e leitura da árvore acessível da janela atual.
+- Notification Listener separado para ler notificações ativas quando o usuário habilita o acesso nas Configurações do Android.
+- No notebook, ferramentas android_* são integradas ao executor normal e continuam fora da allowlist autônoma: ações precisam ser aprovadas no notebook antes de chegar ao celular.
 
-## Instalar e parear
+## Instalação
 
-1. No notebook, atualize o branch e reinicie o serviço web.
-2. Instale o APK \`app-debug.apk\` gerado pela tarefa Android do GitHub Actions.
-3. Abra o app e informe \`https://cachyos-x8664.local:8443\` (ou o hostname HTTPS que consta no certificado mkcert) e a senha do servidor.
-4. Toque em **Conectar e parear**. O token é emitido uma única vez e guardado no Android Keystore.
-5. Toque em **Ativar conexão contínua** para iniciar o serviço foreground.
-6. Toque em **Ativar Acessibilidade da Luma** e habilite o serviço na tela de Acessibilidade do Android.
-7. Opcionalmente, habilite **Acesso às notificações da Luma** nas configurações do sistema.
+1. No notebook, atualize o branch feat/android-companion-control, instale as alterações e reinicie ia-suprema-web.
+2. Baixe o artefato luma-android-companion-debug na execução bem-sucedida do workflow android-companion no GitHub Actions.
+3. Instale app-debug.apk no Android.
+4. Mantenha notebook e celular na mesma rede Wi-Fi privada.
+5. Abra o app. Informe https://cachyos-x8664.local:8443 (ou o hostname HTTPS presente no certificado do servidor) e a senha atual do serviço web.
+6. Toque em Conectar e parear. O token é guardado no Android Keystore e não é mostrado novamente.
+7. Toque em Ativar conexão contínua. O Android exibirá uma notificação persistente enquanto o companion estiver ativo.
+8. Toque em Acessibilidade e habilite Acessibilidade da Luma na lista de serviços instalados.
+9. Opcionalmente, toque em Notificações e habilite o listener da Luma para leitura de notificações.
 
-Se Android não confiar na autoridade mkcert, instale a raiz pública \`rootCA.pem\` como certificado de CA do usuário. O app aceita certificados de usuário instalados pelo Android, mas mantém a validação de cadeia e do hostname. Nunca copie a chave privada \`rootCA-key.pem\`, não desative TLS e não use HTTP.
+O app usa somente HTTPS, valida a cadeia e o hostname TLS e aceita autoridades certificadoras do sistema ou instaladas pelo usuário. Se o Android não confiar no certificado local mkcert, instale somente a raiz pública rootCA.pem como CA do usuário. Nunca copie rootCA-key.pem, não desative validação TLS e não use HTTP.
 
-## Comandos disponíveis para o cérebro
+## Ferramentas Android expostas ao cérebro
 
-- \`android_device_status\`: informa aparelhos pareados, conexão recente e permissões reportadas.
-- \`android_launch_app\`: abre um app pelo nome de pacote instalado.
-- \`android_global_action\`: BACK, HOME, RECENTS, NOTIFICATIONS ou QUICK_SETTINGS.
-- \`android_click_text\`: toca em um único elemento acessível que corresponda ao texto.
-- \`android_type_text\`: insere texto em um campo editável que já esteja focado.
-- \`android_read_screen\`: lê texto/descrições disponibilizados pela árvore de Acessibilidade.
-- \`android_read_notifications\`: lê notificações ativas quando o Notification Listener está habilitado.
+- android_device_status: estado dos dispositivos pareados e permissões reportadas.
+- android_launch_app: iniciar app instalado pelo package name.
+- android_global_action: BACK, HOME, RECENTS, NOTIFICATIONS ou QUICK_SETTINGS.
+- android_click_text: toca em um único controle acessível com texto exato.
+- android_type_text: digita em um campo editável já focado; não envia o formulário.
+- android_read_screen: lê textos/descrições publicados na árvore de Acessibilidade.
+- android_read_notifications: lê notificações ativas, se autorizado no Android.
 
-As ações que alteram a interface não fazem parte da lista autônoma: a Luma precisa de autorização no notebook antes de enfileirá-las. O executor Android não recebe shell, não lê SMS/contatos, não desbloqueia o aparelho, não contorna autenticação e não consegue interagir com telas protegidas ou aplicativos que ocultem sua árvore de Acessibilidade.
+Ações de navegação, abertura de apps, clique, digitação e leitura privada não são autônomas: a autorização é pedida no notebook. O executor não recebe shell, não acessa SMS nem contatos, não desbloqueia o celular, não contorna autenticação nem interage com telas seguras. Aplicativos podem ocultar sua árvore de Acessibilidade ou recusar ações.
 
-## Limites reais
+## Limitações ainda não implementadas
 
-A conexão contínua depende do serviço foreground estar ativo, do notebook estar acessível e do sistema não encerrar o processo. O Android pode restringir o início de apps em segundo plano, ações em telas bloqueadas e a interação com apps seguros. Elementos não acessíveis não podem ser encontrados por texto; leitura visual de pixels/captura de tela não está nesta primeira compilação. Leitura de notificações exige permissão separada. O usuário pode parar o serviço, desabilitar as permissões ou revogar o dispositivo no notebook.
+- Captura da tela por pixels/MediaProjection: o Android exige consentimento do sistema para cada sessão de captura; não faz parte desta versão.
+- Arquivos do celular: ainda não há seletor Storage Access Framework nem acesso ao armazenamento.
+- Comandos remotos só chegam enquanto o serviço foreground está ativo e o celular alcança o notebook.
+- Sessão do chat web expira conforme a política do servidor; o usuário deve autenticar novamente no app para voltar a conversar após expiração do cookie.
+- Notificações podem conter dados pessoais; a leitura só acontece mediante autorização da Luma e ativação do Notification Listener pelo usuário.
+- Android pode restringir serviço em segundo plano, telas bloqueadas e interação com campos seguros.
 
-## Build
+## Build local
 
 Requer JDK 17, Gradle 8.9 e Android SDK Platform 35:
 
-\`\`\`bash
-cd android
-gradle testDebugUnitTest assembleDebug
-\`\`\`
+    cd android
+    gradle testDebugUnitTest assembleDebug
 
-O APK de debug será criado em \`android/app/build/outputs/apk/debug/app-debug.apk\`. O workflow \`android-companion.yml\` compila e publica o APK como artefato em cada push/PR.
+APK: android/app/build/outputs/apk/debug/app-debug.apk. O workflow android-companion gera o artefato luma-android-companion-debug em PRs e pushes que alteram android/**.
