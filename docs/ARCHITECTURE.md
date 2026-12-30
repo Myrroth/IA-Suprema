@@ -65,8 +65,12 @@ A inspeção usa o leitor opcional AT-SPI para obter nomes, funções e estados 
 os aplicativos exportam. A configuração `desktop_access_enabled` começa desativada e precisa
 ser habilitada pelo usuário. Valores de campos e senhas nunca são lidos. Além da inspeção, a
 ferramenta `control_desktop` pode ativar um botão/menu/link pelo nome exato ou preencher um
-campo editável não sensível, depois de uma aprovação explícita na TUI. Nomes ambíguos, controles
-não suportados e campos seguros são recusados. A ação não lê de volta o texto digitado.
+campo editável não sensível. Ativar controles sempre exige aprovação explícita na TUI.
+Preencher texto também exige aprovação por padrão; a configuração revogável
+`desktop_control_autonomous`, ativada por `/desktop-text-auto on`, permite somente o
+preenchimento de campos não sensíveis sem nova confirmação. `/desktop off` revoga ambas as
+permissões. Nomes ambíguos, árvores truncadas, controles não suportados e campos seguros são
+recusados. A ação não lê de volta o texto digitado.
 
 ## Interfaces futuras
 A próxima etapa visual deve usar os portais XDG oficiais, sem simular controle por X11/XTest.
