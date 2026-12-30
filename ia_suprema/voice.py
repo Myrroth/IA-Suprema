@@ -540,7 +540,8 @@ class VoiceController:
     def _handle_speech_echo(self, phrase: str) -> bool:
         """Ignore speaker echo during playback and its short acoustic tail."""
         speaking = self._speaking.is_set()
-        echo_tail = time.monotonic() - getattr(self, "_last_speech_end", 0.0) < 0.8
+        last_speech_end = getattr(self, "_last_speech_end", 0.0)
+        echo_tail = last_speech_end > 0.0 and time.monotonic() - last_speech_end < 0.8
         if not speaking and not echo_tail:
             return False
         if is_wake_trigger(phrase):
