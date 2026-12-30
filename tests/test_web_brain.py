@@ -66,6 +66,25 @@ class SharedMemoryTests(unittest.TestCase):
             self.assertIn("MEMÓRIA COMPARTILHADA", code_prompt)
             self.assertIn("CONTEUDO DE MEMORIA", code_prompt)
 
+    def test_code_review_task_prompt_is_read_only_and_omits_shared_memory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            service = BrainService(FakeManager(root), database=root / "brain.sqlite3")
+            service.store.remember("historico antigo", "SEGREDO DE CONTEXTO QUE NÃO DEVE IR PARA O REVISOR")
+            review_prompt = service._task_prompt({
+                "worktree": str(root),
+                "prompt": (
+                    "[REVISÃO DE CÓDIGO — SOMENTE LEITURA]\n"
+                    "DIFF: +value = 42\n"
+                    "TESTES: passaram."
+                ),
+            })
+            self.assertIn("DIFF: +value = 42", review_prompt)
+            self.assertIn("SOMENTE LEITURA", review_prompt)
+            self.assertIn("não crie, edite", review_prompt.casefold())
+            self.assertNotIn("MEMÓRIA COMPARTILHADA", review_prompt)
+            self.assertNotIn("SEGREDO DE CONTEXTO", review_prompt)
+
     def test_memory_rejects_empty_or_oversized_values(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = SharedMemoryStore(Path(tmp) / "brain.sqlite3")
