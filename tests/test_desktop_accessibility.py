@@ -280,6 +280,12 @@ class DesktopAccessibilityTests(unittest.TestCase):
 
         self.assertIsNone(window.action_interface.called_index)
 
+    def test_window_inspection_rejects_empty_or_overlong_window_names(self):
+        with self.assertRaisesRegex(RuntimeError, "nome exato"):
+            inspect_accessible_window("", accessibility_module=FakeAtspi)
+        with self.assertRaisesRegex(RuntimeError, "100 caracteres"):
+            inspect_accessible_window("A" * 101, accessibility_module=FakeAtspi)
+
     def test_inspects_one_window_with_safe_actions_and_states(self):
         button = ActionNode("Salvar", "push button")
         button.states = FakeStateSet(("showing", "sensitive"))
