@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 from pathlib import Path
 
-from ia_suprema.agent import AUTONOMOUS_TOOL_NAMES, SupremaAgent, bound_history
+from ia_suprema.agent import (\n    AUTONOMOUS_TOOL_NAMES, PROMPT_HISTORY_BUDGET, SAVED_FACTS_BUDGET,\n    SupremaAgent, bound_history,\n)
 from ia_suprema.memory import ConversationMemory
 from ia_suprema.config import Settings
 from ia_suprema.tools import SafetyError, ToolExecutor
