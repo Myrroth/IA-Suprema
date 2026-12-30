@@ -4,7 +4,10 @@ import unittest
 from unittest.mock import Mock, patch
 from pathlib import Path
 
-from ia_suprema.agent import AUTONOMOUS_TOOL_NAMES, SupremaAgent, bound_history
+from ia_suprema.agent import (
+    AUTONOMOUS_TOOL_NAMES, PROMPT_HISTORY_BUDGET, SAVED_FACTS_BUDGET,
+    SupremaAgent, bound_history,
+)
 from ia_suprema.memory import ConversationMemory
 from ia_suprema.config import Settings
 from ia_suprema.tools import SafetyError, ToolExecutor
@@ -121,7 +124,7 @@ class AgentFlowTests(unittest.TestCase):
     def test_system_prompt_requires_evidence_based_project_investigation(self):
         agent, _runtime = self.make_agent([message("Resposta.")])
         prompt = agent._system_message()
-        self.assertIn('"name":"inspect_project_tree"', prompt)
+        self.assertIn("- inspect_project_tree(", prompt)
         self.assertIn("Não responda com um resumo superficial", prompt)
         self.assertIn("implementado no código", prompt)
         self.assertIn("ausência de evidência", prompt)
@@ -171,13 +174,33 @@ class AgentFlowTests(unittest.TestCase):
             768,
         )
 
+    def test_system_prompt_is_compact_and_preserves_core_safety_rules(self):
+        agent, _runtime = self.make_agent([message("Resposta.")])
+        prompt = agent._system_message()
+        self.assertLess(len(prompt), 8500)
+        for required in (
+            "JSON", "pastas aprovadas", "dados não confiáveis",
+            "Não solicite nem armazene senhas", "Não use coordenadas",
+            "delegate_research_team", "inspect_project_tree",
+        ):
+            self.assertIn(required, prompt)
+        self.assertIn("- list_directory(", prompt)
+        self.assertIn("- web_search(", prompt)
+        self.assertIn("- android_device_status(", prompt)
+
+    def test_prompt_history_budget_is_bounded_for_local_cpu_inference(self):
+        self.assertEqual(PROMPT_HISTORY_BUDGET, 1200)
+        self.assertEqual(SAVED_FACTS_BUDGET, 400)
+
     def test_system_message_hides_desktop_tool_until_permission_is_enabled(self):
         agent, _runtime = self.make_agent([message("Resposta.")])
-        self.assertNotIn('"name":"inspect_desktop"', agent._system_message())
-        self.assertNotIn('"name":"control_desktop"', agent._system_message())
+        self.assertNotIn("- inspect_desktop(", agent._system_message())
+        self.assertNotIn("- inspect_window(", agent._system_message())
+        self.assertNotIn("- control_desktop(", agent._system_message())
         self.tools.settings.desktop_access_enabled = True
-        self.assertIn('"name":"inspect_desktop"', agent._system_message())
-        self.assertIn('"name":"control_desktop"', agent._system_message())
+        self.assertIn("- inspect_desktop(", agent._system_message())
+        self.assertIn("- inspect_window(", agent._system_message())
+        self.assertIn("- control_desktop(", agent._system_message())
         self.assertIn("control_desktop", AUTONOMOUS_TOOL_NAMES)
 
     def test_time_question_uses_local_clock_without_calling_language_model(self):
@@ -692,13 +715,13 @@ class AgentFlowTests(unittest.TestCase):
 
     def test_inspect_window_is_hidden_until_desktop_permission_is_enabled(self):
         agent, _runtime = self.make_agent([message("Resposta.")])
-        self.assertNotIn('"name":"inspect_window"', agent._system_message())
+        self.assertNotIn("- inspect_window(", agent._system_message())
         self.assertNotIn(
             "inspect_window",
             agent._response_format()["schema"]["properties"]["tool"]["enum"],
         )
         self.tools.settings.desktop_access_enabled = True
-        self.assertIn('"name":"inspect_window"', agent._system_message())
+        self.assertIn("- inspect_window(", agent._system_message())
         self.assertIn(
             "inspect_window",
             agent._response_format()["schema"]["properties"]["tool"]["enum"],
