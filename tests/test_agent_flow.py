@@ -693,8 +693,16 @@ class AgentFlowTests(unittest.TestCase):
     def test_inspect_window_is_hidden_until_desktop_permission_is_enabled(self):
         agent, _runtime = self.make_agent([message("Resposta.")])
         self.assertNotIn('"name":"inspect_window"', agent._system_message())
+        self.assertNotIn(
+            "inspect_window",
+            agent._response_format()["schema"]["properties"]["tool"]["enum"],
+        )
         self.tools.settings.desktop_access_enabled = True
         self.assertIn('"name":"inspect_window"', agent._system_message())
+        self.assertIn(
+            "inspect_window",
+            agent._response_format()["schema"]["properties"]["tool"]["enum"],
+        )
         self.assertIn("inspect_window", AUTONOMOUS_TOOL_NAMES)
 
 if __name__ == "__main__":
