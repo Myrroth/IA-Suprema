@@ -105,6 +105,59 @@ class ConversationMemoryTests(unittest.TestCase):
             facts = memory.facts(limit=10, max_characters=25)
             self.assertLessEqual(sum(len(x["key"]) + len(x["value"]) for x in facts), 25)
 
+
+    def test_visible_chat_is_shared_and_clear_archives_it(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            database = Path(temporary) / "memory.sqlite3"
+            first = ConversationMemory(database)
+            first.record_chat_message("user", "Quero estudar Python")
+            first.record_chat_message("assistant", "Vamos começar pelo básico.")
+            second = ConversationMemory(database)
+            self.assertEqual(len(second.chat_history()), 2)
+            archived = second.clear_active()
+            self.assertEqual(len(second.chat_history()), 0)
+            self.assertEqual(first.chat_history(), [])
+            self.assertIsNotNone(archived)
+            self.assertEqual(len(second.archived_chat_history(archived["id"])), 2)
+            self.assertEqual(second.conversations()[0]["id"], archived["id"])
+
+    def test_compact_keeps_summary_for_future_context_and_preserves_facts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
+            memory.record_chat_message("user", "Meu projeto usa Python.")
+            memory.record_chat_message("assistant", "O projeto usa Python 3.11.")
+            memory.add("user", "contexto técnico interno")
+            memory.remember("projeto", "Luma")
+            archived = memory.compact("O projeto Luma usa Python 3.11 e roda localmente.")
+            self.assertEqual(memory.chat_history(), [])
+            self.assertIn("Luma", memory.context_summary())
+            self.assertIn("Luma", memory.context_messages()[0]["content"])
+            self.assertEqual(memory.recall("projeto"), "Luma")
+            self.assertEqual(len(memory.archived_chat_history(archived["id"])), 2)
+            self.assertEqual(memory.recent(), [])
+
+    def test_resume_restores_archived_transcript_without_deleting_archive(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
+            memory.record_chat_message("user", "Como funciona o Git?")
+            memory.record_chat_message("assistant", "Git controla versões.")
+            archived = memory.clear_active()
+            restored = memory.resume_conversation(archived["id"])
+            self.assertEqual(restored["id"], archived["id"])
+            self.assertEqual(len(memory.chat_history()), 2)
+            self.assertEqual(len(memory.archived_chat_history(archived["id"])), 2)
+
+    def test_tool_metrics_report_success_rate_and_latency(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
+            memory.record_tool_metric("inspect_self", 10, True)
+            memory.record_tool_metric("inspect_self", 30, False)
+            summary = memory.tool_metrics_summary()
+            self.assertEqual(summary[0]["calls"], 2)
+            self.assertEqual(summary[0]["failures"], 1)
+            self.assertEqual(summary[0]["success_rate_percent"], 50.0)
+            self.assertEqual(summary[0]["average_ms"], 20.0)
+
     def test_invalid_role_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
