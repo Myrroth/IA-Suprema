@@ -318,7 +318,7 @@ class ToolExecutor:
             for item in prepared:
                 self._guard_self_repository_write(str(item["path"]))
             return
-        if any(not isinstance(value, str) or len(value) > 120000 for value in arguments.values()):
+        if name != "control_desktop_visual" and any(not isinstance(value, str) or len(value) > 120000 for value in arguments.values()):
             raise SafetyError("Argumento inválido ou grande demais.")
         if name in {
             "create_directory", "create_file", "edit_text", "replace_file",
