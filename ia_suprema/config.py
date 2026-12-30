@@ -72,6 +72,8 @@ class Settings:
             result.desktop_access_enabled = False
         if not isinstance(result.desktop_control_autonomous, bool):
             result.desktop_control_autonomous = False
+        if not result.desktop_access_enabled:
+            result.desktop_control_autonomous = False
         if not isinstance(result.agent_delegation_autonomous, bool):
             result.agent_delegation_autonomous = False
         if not isinstance(result.voice_autostart, bool):
@@ -95,7 +97,13 @@ class Settings:
         desktop_access_migrated = "desktop_access_enabled" not in data
         desktop_control_migrated = (
             "desktop_control_autonomous" in data
-            and not isinstance(data.get("desktop_control_autonomous"), bool)
+            and (
+                not isinstance(data.get("desktop_control_autonomous"), bool)
+                or (
+                    data.get("desktop_control_autonomous") is True
+                    and data.get("desktop_access_enabled") is not True
+                )
+            )
         )
         agent_delegation_migrated = (
             "agent_delegation_autonomous" in data
