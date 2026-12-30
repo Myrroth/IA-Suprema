@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from .agents import AgentManager, is_lan_or_local
 from .brain import BrainService
 from ..tools import SafetyError
+from ..mobile_companion import MobileCompanionStore
 
 
 CONFIG_DIR = Path.home() / ".config" / "ia-suprema"
@@ -113,11 +114,28 @@ class LumaActionPayload(BaseModel):
     approved: bool
 
 
-def create_app(manager: AgentManager | None = None) -> FastAPI:
+class MobileRegisterPayload(BaseModel):
+    device_name: str = Field(default="Luma Android", min_length=1, max_length=80)
+
+
+class MobileHeartbeatPayload(BaseModel):
+    status: dict[str, Any] = Field(default_factory=dict)
+
+
+class MobileCommandResultPayload(BaseModel):
+    ok: bool
+    result: dict[str, Any] = Field(default_factory=dict)
+
+
+def create_app(
+    manager: AgentManager | None = None,
+    mobile_store: MobileCompanionStore | None = None,
+) -> FastAPI:
     app = FastAPI(title="IA-Suprema Web", docs_url=None, redoc_url=None)
     app.state.manager = manager or AgentManager()
     app.state.brain = BrainService(app.state.manager)
     app.state.internal_token = ensure_internal_token()
+    app.state.mobile_companion = mobile_store or MobileCompanionStore()
     from .luma import LumaWebService
     app.state.luma = LumaWebService(app.state.manager, app.state.brain)
     app.state.sessions: dict[str, float] = {}
@@ -149,6 +167,16 @@ def create_app(manager: AgentManager | None = None) -> FastAPI:
         supplied = request.headers.get("X-Luma-Internal-Token", "")
         if not loopback or not hmac.compare_digest(supplied, app.state.internal_token):
             raise HTTPException(status_code=403, detail="Ponte interna não autorizada.")
+
+    async def require_mobile_device(request: Request) -> str:
+        authorization = request.headers.get("Authorization", "")
+        scheme, _, token = authorization.partition(" ")
+        if scheme.lower() != "bearer" or not token:
+            raise HTTPException(status_code=401, detail="Dispositivo não autenticado.")
+        device_id = app.state.mobile_companion.authenticate(token)
+        if not device_id:
+            raise HTTPException(status_code=401, detail="Token do dispositivo inválido ou revogado.")
+        return device_id
 
     @app.middleware("http")
     async def local_network_only(request: Request, call_next):
@@ -232,6 +260,50 @@ def create_app(manager: AgentManager | None = None) -> FastAPI:
         # Chat-only surface for a phone on the same trusted LAN. It deliberately
         # exposes no microphone, desktop-control, agent-terminal or approval UI.
         return FileResponse(Path(__file__).parent / "static" / "mobile.html", media_type="text/html")
+
+    @app.post("/api/mobile/register", dependencies=[Depends(require_login)])
+    async def mobile_register(payload: MobileRegisterPayload):
+        try:
+            # The raw token is returned once; only its SHA-256 digest is persisted.
+            return app.state.mobile_companion.register_device(payload.device_name)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/mobile/devices", dependencies=[Depends(require_login)])
+    async def mobile_devices():
+        return app.state.mobile_companion.device_status()
+
+    @app.post("/api/mobile/devices/{device_id}/revoke", dependencies=[Depends(require_login)])
+    async def mobile_revoke(device_id: str):
+        if not app.state.mobile_companion.revoke_device(device_id):
+            raise HTTPException(status_code=404, detail="Dispositivo não encontrado ou já revogado.")
+        return {"ok": True, "revoked": device_id}
+
+    @app.get("/api/mobile/commands/next")
+    async def mobile_next_command(device_id: str = Depends(require_mobile_device)):
+        command = app.state.mobile_companion.next_command(device_id)
+        return {"command": command}
+
+    @app.post("/api/mobile/heartbeat")
+    async def mobile_heartbeat(
+        payload: MobileHeartbeatPayload,
+        device_id: str = Depends(require_mobile_device),
+    ):
+        if not app.state.mobile_companion.update_heartbeat(device_id, payload.status):
+            raise HTTPException(status_code=401, detail="Dispositivo revogado.")
+        return {"ok": True}
+
+    @app.post("/api/mobile/commands/{command_id}/result")
+    async def mobile_command_result(
+        command_id: str,
+        payload: MobileCommandResultPayload,
+        device_id: str = Depends(require_mobile_device),
+    ):
+        if not app.state.mobile_companion.complete_command(
+            device_id, command_id, payload.ok, payload.result
+        ):
+            raise HTTPException(status_code=404, detail="Comando não encontrado, expirado ou dispositivo revogado.")
+        return {"ok": True}
 
     @app.get("/api/internal/luma/status", dependencies=[Depends(require_internal)])
     async def internal_luma_status():

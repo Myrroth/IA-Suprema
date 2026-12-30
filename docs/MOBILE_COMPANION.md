@@ -1,29 +1,57 @@
-# Luma no celular
+# Luma Android Companion
 
-## Primeira integração
+O companion Android nativo mantém o chat compartilhado com o cérebro Luma do notebook e oferece um executor local de comandos tipados. O telefone continua sem microfone e sem terminal.
 
-O endpoint `/mobile` oferece uma interface responsiva de chat para o celular. Ela usa a mesma API, instância de Luma e banco SQLite que a interface do notebook. O histórico compartilhado é carregado de `ConversationMemory.recent_shared`, portanto as mensagens feitas por um dispositivo aparecem no outro.
+## O que esta versão implementa
 
-O celular é deliberadamente um terminal de chat: não solicita microfone, não oferece terminal de agentes, não controla a tela do Android e não aprova ações pendentes. Quando uma mensagem pede uma operação que exige autorização, a página informa que a autorização deve ser feita no notebook.
+- App Android (Java, min SDK 26, target SDK 35) com chat, histórico e API HTTPS do servidor local.
+- Pareamento autenticado pelo login web existente; token aleatório exclusivo do dispositivo, armazenado criptografado com AES-GCM no Android Keystore. O notebook persiste somente SHA-256 do token.
+- Serviço de primeiro plano remoteMessaging, iniciado pelo usuário, com notificação persistente e botão para parar.
+- Heartbeat, fila de comandos por aparelho, resultados, revogação e expiração; comandos atrasados não são repetidos automaticamente.
+- Acessibilidade Android para iniciar app por pacote, navegação global, clique em um único texto acessível, digitar em campo editável já focado e leitura da árvore acessível da janela atual.
+- Notification Listener separado para ler notificações ativas quando o usuário habilita o acesso nas Configurações do Android.
+- No notebook, ferramentas android_* são integradas ao executor normal e continuam fora da allowlist autônoma: ações precisam ser aprovadas no notebook antes de chegar ao celular.
 
-## Conectar
+## Instalação
 
-1. Inicie o serviço web no notebook: `systemctl --user start ia-suprema-web` (ou use `bash scripts/run_web.sh`).
-2. Mantenha celular e notebook na mesma rede Wi-Fi privada.
-3. Abra `https://NOME-DO-HOST.local:8443/mobile` ou `https://IP-PRIVADO-DO-NOTEBOOK:8443/mobile`.
-4. Confirme que o certificado é o certificado local gerado por mkcert. Se o Android não confiar nele, instale somente o certificado da autoridade raiz pública do mkcert no aparelho; nunca copie a chave privada do servidor nem desative a validação TLS.
-5. Entre com a senha inicial do serviço web.
+1. No notebook, atualize o branch feat/android-companion-control, instale as alterações e reinicie ia-suprema-web.
+2. Baixe o artefato luma-android-companion-debug na execução bem-sucedida do workflow android-companion no GitHub Actions.
+3. Instale app-debug.apk no Android.
+4. Mantenha notebook e celular na mesma rede Wi-Fi privada.
+5. Abra o app. Informe https://cachyos-x8664.local:8443 (ou o hostname HTTPS presente no certificado do servidor) e a senha atual do serviço web.
+6. Toque em Conectar e parear. O token é guardado no Android Keystore e não é mostrado novamente.
+7. Toque em Ativar conexão contínua. O Android exibirá uma notificação persistente enquanto o companion estiver ativo.
+8. Toque em Acessibilidade e habilite Acessibilidade da Luma na lista de serviços instalados.
+9. Opcionalmente, toque em Notificações e habilite o listener da Luma para leitura de notificações.
 
-Não configure encaminhamento de portas no roteador. O serviço foi projetado para rede local confiável, não para exposição direta à internet.
+O app usa somente HTTPS, valida a cadeia e o hostname TLS e aceita autoridades certificadoras do sistema ou instaladas pelo usuário. Se o Android não confiar no certificado local mkcert, instale somente a raiz pública rootCA.pem como CA do usuário. Nunca copie rootCA-key.pem, não desative validação TLS e não use HTTP.
 
-## O que está e não está integrado
+## Ferramentas Android expostas ao cérebro
 
-**Disponível nesta etapa:** chat pelo navegador do celular, autenticação por senha existente, histórico SQLite compartilhado e envio de pedidos para o cérebro central que roda no notebook. O notebook continua sendo o host do modelo e das ferramentas.
+- android_device_status: estado dos dispositivos pareados e permissões reportadas.
+- android_launch_app: iniciar app instalado pelo package name.
+- android_global_action: BACK, HOME, RECENTS, NOTIFICATIONS ou QUICK_SETTINGS.
+- android_click_text: toca em um único controle acessível com texto exato.
+- android_type_text: digita em um campo editável já focado; não envia o formulário.
+- android_read_screen: lê textos/descrições publicados na árvore de Acessibilidade.
+- android_read_notifications: lê notificações ativas, se autorizado no Android.
 
-**Ainda não disponível:** aplicativo Android nativo, canal persistente de dispositivo pareado, notificações push, acesso aos arquivos/contatos/SMS do Android, captura de tela do celular, serviço de acessibilidade Android, controle remoto do aparelho e execução de ações do notebook quando o celular está fora da rede local.
+Ações de navegação, abertura de apps, clique, digitação e leitura privada não são autônomas: a autorização é pedida no notebook. O executor não recebe shell, não acessa SMS nem contatos, não desbloqueia o celular, não contorna autenticação nem interage com telas seguras. Aplicativos podem ocultar sua árvore de Acessibilidade ou recusar ações.
 
-A integração de controle Android exige um companion nativo com permissões concedidas explicitamente no próprio aparelho (por exemplo, serviço de acessibilidade para interação, Notification Listener para notificações e MediaProjection para captura de tela). Não é possível conceder essas permissões remotamente pelo notebook nem obter acesso irrestrito a dados protegidos do Android. Essa etapa precisa de instalação e validação física no celular.
+## Limitações ainda não implementadas
 
-## Testes
+- Captura da tela por pixels/MediaProjection: o Android exige consentimento do sistema para cada sessão de captura; não faz parte desta versão.
+- Arquivos do celular: ainda não há seletor Storage Access Framework nem acesso ao armazenamento.
+- Comandos remotos só chegam enquanto o serviço foreground está ativo e o celular alcança o notebook.
+- Sessão do chat web expira conforme a política do servidor; o usuário deve autenticar novamente no app para voltar a conversar após expiração do cookie.
+- Notificações podem conter dados pessoais; a leitura só acontece mediante autorização da Luma e ativação do Notification Listener pelo usuário.
+- Android pode restringir serviço em segundo plano, telas bloqueadas e interação com campos seguros.
 
-A suíte `tests/test_mobile_chat.py` verifica que a página móvel existe, chama somente os endpoints de chat/histórico/login e não inclui captura de microfone, terminal remoto ou botões de aprovação de ações.
+## Build local
+
+Requer JDK 17, Gradle 8.9 e Android SDK Platform 35:
+
+    cd android
+    gradle testDebugUnitTest assembleDebug
+
+APK: android/app/build/outputs/apk/debug/app-debug.apk. O workflow android-companion gera o artefato luma-android-companion-debug em PRs e pushes que alteram android/**.

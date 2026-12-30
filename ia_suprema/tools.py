@@ -23,6 +23,7 @@ from typing import Any
 from .config import APP_DATA_DIR, Settings
 from .memory_diagnostics import analyze_memory_usage
 from .desktop_accessibility import inspect_accessible_desktop
+from .mobile_companion import MobileCompanionStore
 
 
 class SafetyError(ValueError):
@@ -85,6 +86,13 @@ TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "delegate_code_task", "description": "Envia uma solicitação completa a um agente auxiliar por ACP/Codex App Server em worktree isolado. A Luma inclui o contexto recente da conversa e o estado do projeto na prévia de autorização, acompanha a tarefa, recebe resumo/diff/verificação e pode repassar o retorno a outro agente. Sempre exige autorização; nunca faz merge automaticamente.", "arguments": {"prompt": "objetivo, contexto, restrições e critérios de conclusão", "agent_id": "auto, codex, goose, copilot, kiro ou antigravity"}},
     {"name": "get_delegated_task", "description": "Consulta o estado, resultado, eventos e diff de uma tarefa delegada anteriormente.", "arguments": {"task_id": "identificador retornado ao criar a tarefa"}},
     {"name": "integrate_delegated_task", "description": "Integra no workspace local uma tarefa delegada concluída e aprovada pela verificação independente. Só pode ser executada depois de uma autorização explícita Y na interface; recusa tarefas não verificadas, workspaces alterados ou branches que não correspondem ao registro do Cérebro.", "arguments": {"task_id": "identificador da tarefa concluída e verificada"}},
+    {"name": "android_device_status", "description": "Consulta o companion Android pareado, seu último heartbeat e permissões locais. Somente leitura.", "arguments": {}},
+    {"name": "android_launch_app", "description": "Abre no celular um aplicativo instalado pelo nome completo do pacote Android. Exige autorização.", "arguments": {"package_name": "nome do pacote do aplicativo"}},
+    {"name": "android_global_action", "description": "Executa no celular uma ação de navegação: BACK, HOME, RECENTS, NOTIFICATIONS ou QUICK_SETTINGS. Exige autorização.", "arguments": {"action": "uma ação global permitida"}},
+    {"name": "android_click_text", "description": "Toca em um único controle acessível cujo texto corresponda ao informado na tela atual do celular. Exige autorização.", "arguments": {"text": "texto exato/único do controle"}},
+    {"name": "android_type_text", "description": "Digita em um campo editável já focado no celular. Não envia formulários automaticamente. Exige autorização.", "arguments": {"text": "texto a inserir"}},
+    {"name": "android_read_screen", "description": "Lê textos e descrições expostos pela árvore de Acessibilidade da janela ativa do celular. Pode incluir conteúdo privado; exige autorização.", "arguments": {}},
+    {"name": "android_read_notifications", "description": "Lê notificações ativas do celular se o Notification Listener foi habilitado no aparelho. Pode incluir conteúdo privado; exige autorização.", "arguments": {}},
 ]
 
 
@@ -111,6 +119,7 @@ class ToolExecutor:
         self.task_waiter = None
         self.task_permission_handler = None
         self.task_merger = None
+        self.mobile_companion = MobileCompanionStore()
 
     def _roots(self) -> list[Path]:
         roots = []
@@ -260,6 +269,17 @@ class ToolExecutor:
             _reject_sensitive_memory(arguments["key"], arguments["value"])
         if name == "forget_fact" and not 1 <= len(arguments["key"].strip()) <= 80:
             raise SafetyError("Informe o título da memória a remover (até 80 caracteres).")
+        if name == "android_launch_app":
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*){1,8}", arguments["package_name"]):
+                raise SafetyError("Nome de pacote Android inválido.")
+        if name == "android_global_action" and arguments["action"] not in {
+            "BACK", "HOME", "RECENTS", "NOTIFICATIONS", "QUICK_SETTINGS"
+        }:
+            raise SafetyError("Ação global Android não permitida.")
+        if name == "android_click_text" and not 1 <= len(arguments["text"].strip()) <= 100:
+            raise SafetyError("O texto de destino deve ter de 1 a 100 caracteres.")
+        if name == "android_type_text" and not 1 <= len(arguments["text"]) <= 1000:
+            raise SafetyError("O texto para digitação deve ter de 1 a 1.000 caracteres.")
         if name == "open_project" and arguments.get("mode") not in {"editor", "run"}:
             raise SafetyError("Modo deve ser editor ou run.")
         if name == "run_safe_command" and arguments.get("command") not in {
@@ -329,6 +349,45 @@ class ToolExecutor:
         if method is None:
             raise SafetyError("Ferramenta indisponível.")
         return method(**arguments)
+
+    def _queue_android_command(self, action: str, arguments: dict[str, str]) -> str:
+        try:
+            queued = self.mobile_companion.enqueue_for_active(action, arguments)
+        except ValueError as exc:
+            raise SafetyError(str(exc)) from exc
+        if queued is None:
+            raise SafetyError(
+                "Nenhum celular Luma conectado recentemente. Abra o companion e ative a conexão contínua."
+            )
+        result = self.mobile_companion.wait_for_result(
+            queued["device_id"], queued["command_id"], timeout=30.0
+        )
+        return json.dumps({
+            "device_id": queued["device_id"],
+            "command_id": queued["command_id"],
+            **result,
+        }, ensure_ascii=False)
+
+    def _tool_android_device_status(self) -> str:
+        return json.dumps(self.mobile_companion.device_status(), ensure_ascii=False, indent=2)
+
+    def _tool_android_launch_app(self, package_name: str) -> str:
+        return self._queue_android_command("launch_app", {"package_name": package_name})
+
+    def _tool_android_global_action(self, action: str) -> str:
+        return self._queue_android_command("global_action", {"action": action})
+
+    def _tool_android_click_text(self, text: str) -> str:
+        return self._queue_android_command("click_text", {"text": text})
+
+    def _tool_android_type_text(self, text: str) -> str:
+        return self._queue_android_command("type_text", {"text": text})
+
+    def _tool_android_read_screen(self) -> str:
+        return self._queue_android_command("read_screen", {})
+
+    def _tool_android_read_notifications(self) -> str:
+        return self._queue_android_command("read_notifications", {})
 
     def _tool_web_search(self, query: str) -> str:
         from .research import search_web
