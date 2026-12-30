@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from ia_suprema.config import Settings
 from ia_suprema.web.luma import LumaWebService
 
 
@@ -75,6 +76,29 @@ class LumaWebServiceTests(unittest.TestCase):
                     {"role": "user", "content": "Pergunta do usuário."},
                     {"role": "assistant", "content": "Resposta final da Luma."},
                 ])
+
+
+    def test_companion_refreshes_persistent_permissions_from_shared_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            initial = Settings(desktop_access_enabled=False)
+            updated = Settings(
+                desktop_access_enabled=True,
+                desktop_control_autonomous=True,
+                agent_delegation_autonomous=True,
+            )
+            with patch("ia_suprema.web.luma.DEFAULT_DB", Path(tmp) / "memory.sqlite3"), \
+                 patch("ia_suprema.web.luma.Settings.load", side_effect=[initial, updated]), \
+                 patch("ia_suprema.web.luma.LocalModelRuntime"):
+                service = LumaWebService(FakeManager(tmp), FakeBrain())
+                service.agent = type("AgentStub", (), {})()
+                service.agent.tools = type("ToolsStub", (), {})()
+                service._refresh_settings()
+
+            self.assertTrue(service.settings.desktop_access_enabled)
+            self.assertTrue(service.settings.desktop_control_autonomous)
+            self.assertTrue(service.settings.agent_delegation_autonomous)
+            self.assertIs(service.tools.settings, updated)
+            self.assertIs(service.agent.tools.settings, updated)
 
 if __name__ == "__main__":
     unittest.main()
