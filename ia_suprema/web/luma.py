@@ -66,9 +66,16 @@ class LumaWebService:
 
     @staticmethod
     def _public_result(
-        result: dict[str, Any], action_id: str | None = None
+        result: dict[str, Any],
+        action_id: str | None = None,
+        include_arguments: bool = True,
     ) -> dict[str, Any]:
         if result.get("kind") == "action":
+            if not include_arguments:
+                return {
+                    "kind": "action",
+                    "text": "A ação está aguardando autorização no notebook.",
+                }
             return {
                 "kind": "action",
                 "action_id": action_id,
@@ -90,7 +97,7 @@ class LumaWebService:
             else:
                 self._pending_action_id = None
                 self.memory.record_chat_message("assistant", str(result.get("text", "")))
-            return self._public_result(result, self._pending_action_id)
+            return self._public_result(result, self._pending_action_id, include_arguments=False)
 
     def pending_action(self) -> dict[str, Any] | None:
         """Expose pending action without blocking the terminal while inference is running."""
