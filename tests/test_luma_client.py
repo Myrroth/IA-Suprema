@@ -31,6 +31,25 @@ class LumaTaskClientTests(unittest.TestCase):
                 token.write_text("a" * 64, encoding="utf-8")
                 self.assertTrue(client.available)
 
+    def test_merge_task_uses_only_the_authenticated_loopback_endpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token = Path(tmp) / "luma-internal-token"
+            token.write_text("secret-local-token", encoding="utf-8")
+            body = json.dumps({"task": {"id": "0123456789ab", "state": "merged"}}).encode()
+            client = LumaTaskClient()
+            with patch("ia_suprema.web.luma_client.TOKEN_FILE", token), \
+                 patch("ia_suprema.web.luma_client.urllib.request.urlopen",
+                       return_value=_Response(body)) as open_url:
+                result = client.merge_task("0123456789ab")
+            request = open_url.call_args.args[0]
+            self.assertEqual(
+                request.full_url,
+                "https://127.0.0.1:8443/api/internal/luma/tasks/0123456789ab/merge",
+            )
+            self.assertEqual(request.method, "POST")
+            self.assertEqual(request.headers["X-luma-internal-token"], "secret-local-token")
+            self.assertEqual(result["state"], "merged")
+
     def test_submit_uses_only_the_loopback_internal_api_and_token_header(self):
         with tempfile.TemporaryDirectory() as tmp:
             token = Path(tmp) / "luma-internal-token"
