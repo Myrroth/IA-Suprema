@@ -580,7 +580,7 @@ class TerminalLuma:
         lines = self._wrapped_messages(width)
         input_lines = (self.input_buffer.split("\n") or [""])[-3:]
         input_start = height - 1 - len(input_lines)
-        visible = max(1, input_start - 5)
+        visible = max(1, input_start - 4)
         maximum = max(0, len(lines) - visible)
         self.scroll_offset = min(maximum, max(0, self.scroll_offset + amount))
 
