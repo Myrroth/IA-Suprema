@@ -131,38 +131,37 @@ class ToolExecutor:
         return roots
 
     def project_context(self) -> str:
-        """Identify this installed Luma source tree and its GitHub origin without exposing credentials."""
+        """Identify the local source tree and GitHub origin without exposing credentials."""
         project = Path(__file__).resolve().parents[1]
         details = [f"código-fonte local: {project}"]
         try:
-            result = subprocess.run(
+            remote_result = subprocess.run(
                 ["git", "-C", str(project), "remote", "get-url", "origin"],
                 capture_output=True, text=True, timeout=5, check=False,
             )
         except (OSError, subprocess.TimeoutExpired):
-    
-        for label, args in (
-            ("branch Git local atual", ("branch", "--show-current")),
-            ("commit Git local atual", ("rev-parse", "--short=12", "HEAD")),
-        ):
-            try:
-                current = subprocess.run(
-                    ["git", "-C", str(project), *args],
-                    capture_output=True, text=True, timeout=4, check=False,
-                )
-            except (OSError, subprocess.TimeoutExpired):
-                current = None
-            if current and current.returncode == 0 and current.stdout.strip():
-                details.append(f"{label}: {current.stdout.strip()}")
-        return "; ".join(details)
-        remote = result.stdout.strip() if result.returncode == 0 else ""
+            remote_result = None
+        remote = remote_result.stdout.strip() if remote_result and remote_result.returncode == 0 else ""
         match = re.search(
             r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?$",
             remote, re.IGNORECASE,
         )
         if match:
-            owner, name = match.group(1), match.group(2)
-            details.append(f"repositório GitHub padrão: {owner}/{name}")
+            details.append(f"repositório GitHub padrão: {match.group(1)}/{match.group(2)}")
+        for label, args, pattern in (
+            ("branch Git local atual", ("branch", "--show-current"), r"[A-Za-z0-9._/-]{1,120}"),
+            ("commit Git local atual", ("rev-parse", "--short=12", "HEAD"), r"[0-9a-fA-F]{7,40}"),
+        ):
+            try:
+                result = subprocess.run(
+                    ["git", "-C", str(project), *args],
+                    capture_output=True, text=True, timeout=4, check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                result = None
+            value = result.stdout.strip() if result and result.returncode == 0 else ""
+            if value and re.fullmatch(pattern, value):
+                details.append(f"{label}: {value}")
         return "; ".join(details)
 
     def resolve_path(self, raw_path: str, *, must_exist: bool = False) -> Path:
