@@ -324,13 +324,13 @@ class DesktopAccessibilityTests(unittest.TestCase):
             inspect_accessible_window("Editor", accessibility_module=FakeAtspi)
 
     def test_window_inspection_refuses_ambiguous_global_tree(self):
-        child = FakeNode("child", "panel")
-        nested = FakeNode("nested", "panel", children=[child])
-        window = WindowActionNode("Editor", children=[nested])
-        FakeRegistry.desktop = FakeNode(role="desktop", children=[window])
+        window = WindowActionNode("Editor")
+        primary = FakeNode("Editor Browser", "application", children=[window])
+        extra_apps = [FakeNode(f"Aplicativo {index}", "application") for index in range(32)]
+        FakeRegistry.desktop = FakeNode(role="desktop", children=[primary, *extra_apps])
 
         with self.assertRaisesRegex(RuntimeError, "árvore geral está truncada"):
-            inspect_accessible_window("Editor", accessibility_module=FakeAtspi, max_nodes=3)
+            inspect_accessible_window("Editor", accessibility_module=FakeAtspi)
 
     def test_window_inspection_reports_bounded_local_tree(self):
         controls = [FakeNode(f"Botão {index}", "push button") for index in range(8)]
