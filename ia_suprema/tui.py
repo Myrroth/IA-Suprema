@@ -241,7 +241,7 @@ class TerminalLuma:
         """Handle regular keys, Kitty CSI-u Shift+Enter and bracketed paste."""
         # get_wch normally returns a string, but accept the raw ASCII code too.
         if key == 27:
-            key = "\\x1b"
+            key = "\x1b"
         paste_start = "\x1b[200~"
         shift_enter_sequences = (
             "\x1b[13;2u", "\x1b[27;2;13~", "\x1b[13;2~",
