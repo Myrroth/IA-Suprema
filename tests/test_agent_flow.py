@@ -129,7 +129,7 @@ class AgentFlowTests(unittest.TestCase):
         )
         self.assertEqual(response["kind"], "message")
         self.assertEqual(runtime.chat_options[-1]["thinking_budget_tokens"], 768)
-        self.assertEqual(runtime.chat_options[-1]["response_tokens"], 2600)
+        self.assertEqual(runtime.chat_options[-1]["response_tokens"], 1600)
 
     def test_reasoning_budget_for_image_analysis_uses_complex_mode(self):
         self.assertEqual(
