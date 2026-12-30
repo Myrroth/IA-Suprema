@@ -500,8 +500,10 @@ class TerminalLuma:
         if self.pending_action is not None:
             self.pending_action = None
             self.agent.cancel_chain()
-            self.status = "AÇÃO RECUSADA"
-            self.messages.append(ChatLine("system", "Ação recusada; nenhuma alteração foi executada."))
+            self.status = "PRONTA"
+            answer = "Ação recusada; nenhuma alteração foi executada."
+            self.messages.append(ChatLine("assistant", answer))
+            self.memory.record_chat_message("assistant", answer)
 
     def _show_action(self, action: dict[str, Any]) -> None:
         self.pending_action = action
