@@ -51,6 +51,12 @@ class PrepareSftDatasetTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             validate_rows(rows, min_examples=40, min_ratio=0.75)
 
+    def test_possible_password_in_training_text_is_rejected(self):
+        rows = deepcopy(self.rows)
+        rows[0]["messages"][1]["content"] = "Minha senha é segredo-ficticio."
+        with self.assertRaises(SystemExit):
+            validate_rows(rows, min_examples=40, min_ratio=0.75)
+
 
 if __name__ == "__main__":
     unittest.main()
