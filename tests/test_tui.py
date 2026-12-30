@@ -40,6 +40,36 @@ class TerminalInterfaceTests(unittest.TestCase):
         self.assertFalse(app.busy)
         self.assertIn("Pressione Y", app.messages[-1].text)
 
+    def test_escape_exits_after_standalone_key_timeout(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.running = True
+        app._escape_buffer = ""
+
+        app._handle_key("\\x1b")
+        self.assertTrue(app.running)  # wait briefly for a possible terminal sequence
+        self.assertEqual(app._escape_buffer, "\\x1b")
+
+        app._finish_pending_escape()
+        self.assertFalse(app.running)
+        self.assertEqual(app._escape_buffer, "")
+
+    def test_escape_sequence_is_not_treated_as_exit(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.running = True
+        app._escape_buffer = ""
+        app.input_buffer = ""
+        app._paste_active = False
+        app._paste_buffer = ""
+        app._paste_truncated = False
+        app.messages = []
+
+        for char in "\\x1b[200~texto colado\\x1b[201~":
+            app._handle_key(char)
+
+        self.assertTrue(app.running)
+        self.assertEqual(app.input_buffer, "texto colado")
+        self.assertFalse(app._paste_active)
+
     def test_shift_enter_inserts_a_new_line_without_sending(self):
         app = TerminalLuma.__new__(TerminalLuma)
         app.input_buffer = "primeira linha"
