@@ -484,6 +484,7 @@ class TerminalInterfaceTests(unittest.TestCase):
         app.pending_action = None
         app.pending_permission = None
         app.pending_action_source = None
+        app._last_remote_action_id = None
         app.messages = []
         app.status = "PRONTA"
         app.task_client = Mock()
