@@ -568,9 +568,12 @@ class TerminalLuma:
         )
 
     def _finish_pending_escape(self) -> None:
-        """Exit when Escape was pressed alone rather than starting a terminal sequence."""
+        """Exit on a standalone Escape, but never on an incomplete CSI report."""
         if self._escape_buffer:
+            pending = self._escape_buffer
             self._escape_buffer = ""
+            if pending.startswith("\x1b["):
+                return
             self.running = False
 
     def _scroll_history(self, amount: int) -> None:
