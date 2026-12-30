@@ -241,5 +241,27 @@ class RoutingTests(unittest.TestCase):
         asyncio.run(scenario())
 
 
+    def test_permission_without_allow_once_and_reject_once_is_cancelled(self):
+        async def scenario():
+            with tempfile.TemporaryDirectory() as tmp:
+                service = BrainService(FakeManager(tmp), database=Path(tmp) / "brain.sqlite3")
+                service.store.create_task({
+                    "id": "0123456789ab", "state": "running", "agent_id": "goose",
+                    "requested_agent": "goose", "prompt": "teste", "workspace": tmp,
+                    "worktree": tmp, "branch": "branch", "base_sha": "sha",
+                })
+                result = await service._permission(
+                    "0123456789ab", "goose", "session/request_permission",
+                    {"options": [
+                        {"optionId": "always", "name": "Permitir sempre", "kind": "allow_always"},
+                    ]},
+                )
+                self.assertEqual(result, {"outcome": "cancelled"})
+                self.assertEqual(service.store.pending_permissions("0123456789ab"), [])
+                events = service.store.events("0123456789ab")
+                self.assertEqual(events[-1]["kind"], "permission_unavailable")
+        asyncio.run(scenario())
+
+
 if __name__ == "__main__":
     unittest.main()
