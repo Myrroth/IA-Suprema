@@ -140,8 +140,8 @@ class LumaWebService:
                 self.memory.record_chat_message("assistant", answer)
                 return {"kind": "message", "text": answer}
             result = outcome.get("next", {"kind": "message", "text": "Etapa concluída."})
-            # An approval can unlock a chain of read-only actions. Writes and
-            # delegation stay outside the autonomous allowlist and pause again.
+            # An approval can unlock safe actions covered by the shared consent policy.
+            # Writes, button activation and unconsented delegation pause again.
             while (
                 result.get("kind") == "action"
                 and self.settings.autonomous_mode
