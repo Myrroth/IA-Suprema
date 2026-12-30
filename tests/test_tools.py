@@ -63,6 +63,8 @@ class ToolSecurityTests(unittest.TestCase):
         with patch("ia_suprema.web.agents.AgentManager", return_value=fake_manager):
             self.tools.task_submitter = lambda *_args: {}
             self.tools.task_reader = lambda *_args: {}
+            self.tools.task_waiter = lambda *_args, **_kwargs: {}
+            self.tools.task_permission_handler = lambda *_args: False
             report = json.loads(self.tools.execute("list_available_agents", {}))
         agents = {item["id"]: item for item in report["detected_agents"]}
         self.assertTrue(agents["codex"]["usable_for_task_delegation"])
