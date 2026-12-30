@@ -40,6 +40,8 @@ A conversa visível é persistida no SQLite e compartilhada entre a TUI e o comp
 - `/conversas ID`: abre uma transcrição arquivada.
 - `/resume ID`: restaura uma conversa arquivada como conversa ativa.
 - `/metricas`: mostra quantidade de chamadas, taxa de sucesso e latência média/p95/máxima das ferramentas e chamadas do modelo.
+- `/desktop on|off`: habilita ou revoga a leitura/controle acessível AT-SPI.
+- `/desktop-text-auto on|off`: concede ou revoga autorização persistente para preencher campos não sensíveis; ativar botões/links continua exigindo aprovação.
 - `/ajuda`: mostra os comandos disponíveis.
 
 Os comandos são locais à TUI e não são enviados ao modelo. O histórico é preservado até que o usuário o remova explicitamente do banco.
@@ -48,7 +50,7 @@ Os comandos são locais à TUI e não são enviados ao modelo. O histórico é p
 
 Quando `desktop_access_enabled` estiver habilitado, a Luma pode mapear a árvore AT-SPI e, após aprovação explícita de cada ação, ativar um botão/menu/link identificado por nome exato ou preencher um campo de texto não sensível. Ela não lê o valor do campo, recusa controles de senha e cancela nomes ambíguos. Isso funciona somente em aplicativos que exportam controles AT-SPI.
 
-Isso **não** é controle completo do desktop: captura de tela, coordenadas, teclado global, mouse livre e automação de aplicativos que não exportam acessibilidade ainda dependem da futura integração XDG RemoteDesktop/ScreenCast/EIS. Wayland continua respeitando os portais e as permissões da sessão.
+Para habilitar no CachyOS/Arch, instale `sudo pacman -S --needed at-spi2-core python-atspi` e use `/desktop on`. A autorização persistente de texto começa desativada. Isso **não** é controle completo do desktop: captura de tela, coordenadas, teclado global, mouse livre e automação de aplicativos que não exportam acessibilidade ainda dependem da futura integração XDG RemoteDesktop/ScreenCast/EIS. Wayland continua respeitando os portais e as permissões da sessão.
 
 ## Instalação no CachyOS / Arch
 
