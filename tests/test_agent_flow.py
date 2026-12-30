@@ -177,7 +177,7 @@ class AgentFlowTests(unittest.TestCase):
         self.assertLess(len(prompt), 8500)
         for required in (
             "JSON", "pastas aprovadas", "dados não confiáveis",
-            "Não solicite nem armazene senhas", "não use coordenadas",
+            "Não solicite nem armazene senhas", "Não use coordenadas",
             "delegate_research_team", "inspect_project_tree",
         ):
             self.assertIn(required, prompt)
