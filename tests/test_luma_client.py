@@ -162,5 +162,57 @@ class LumaTaskClientTests(unittest.TestCase):
             client.wait_for_task("0123456789ab", timeout=5, poll_interval=0.25)
         resolve.assert_called_once_with("0123456789ab", "abcdef123456", "reject-once")
 
+
+    def test_pending_action_uses_the_authenticated_loopback_bridge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token = Path(tmp) / "luma-internal-token"
+            token.write_text("secret-local-token", encoding="utf-8")
+            action = {
+                "action_id": "a" * 32, "kind": "action",
+                "tool": "open_application", "arguments": {"app": "brave"},
+            }
+            body = json.dumps({"action": action}).encode()
+            client = LumaTaskClient()
+            with patch("ia_suprema.web.luma_client.TOKEN_FILE", token), \
+                 patch("ia_suprema.web.luma_client.urllib.request.urlopen",
+                       return_value=_Response(body)) as open_url:
+                result = client.pending_action()
+            request = open_url.call_args.args[0]
+            self.assertEqual(
+                request.full_url,
+                "https://127.0.0.1:8443/api/internal/luma/pending-action",
+            )
+            self.assertEqual(request.method, "GET")
+            self.assertEqual(request.get_header("X-luma-internal-token"), "secret-local-token")
+            self.assertEqual(result["action_id"], "a" * 32)
+
+    def test_resolve_pending_action_posts_exact_action_id_to_loopback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token = Path(tmp) / "luma-internal-token"
+            token.write_text("secret-local-token", encoding="utf-8")
+            body = json.dumps({"kind": "message", "text": "Ação concluída."}).encode()
+            client = LumaTaskClient()
+            with patch("ia_suprema.web.luma_client.TOKEN_FILE", token), \
+                 patch("ia_suprema.web.luma_client.urllib.request.urlopen",
+                       return_value=_Response(body)) as open_url:
+                result = client.resolve_pending_action(True, "b" * 32)
+            request = open_url.call_args.args[0]
+            self.assertEqual(
+                request.full_url,
+                "https://127.0.0.1:8443/api/internal/luma/action",
+            )
+            self.assertEqual(request.method, "POST")
+            self.assertEqual(json.loads(request.data), {
+                "approved": True, "action_id": "b" * 32,
+            })
+            self.assertEqual(result["kind"], "message")
+
+    def test_resolve_pending_action_rejects_invalid_ids_before_network(self):
+        client = LumaTaskClient()
+        with patch("ia_suprema.web.luma_client.urllib.request.urlopen") as open_url:
+            with self.assertRaises(ValueError):
+                client.resolve_pending_action(True, "short")
+            open_url.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
