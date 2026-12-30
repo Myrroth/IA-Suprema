@@ -24,6 +24,8 @@ class Settings:
     autonomous_mode: bool = True
     full_home_access: bool = True
     desktop_access_enabled: bool = False
+    desktop_control_autonomous: bool = False
+    agent_delegation_autonomous: bool = False
     voice_autostart: bool = True
     voice_autostart_configured: bool = False
     voice_input_device_index: int | None = None
@@ -68,6 +70,12 @@ class Settings:
             result.full_home_access = True
         if not isinstance(result.desktop_access_enabled, bool):
             result.desktop_access_enabled = False
+        if not isinstance(result.desktop_control_autonomous, bool):
+            result.desktop_control_autonomous = False
+        if not result.desktop_access_enabled:
+            result.desktop_control_autonomous = False
+        if not isinstance(result.agent_delegation_autonomous, bool):
+            result.agent_delegation_autonomous = False
         if not isinstance(result.voice_autostart, bool):
             result.voice_autostart = True
         if not isinstance(result.voice_autostart_configured, bool):
@@ -87,9 +95,24 @@ class Settings:
         # Persist safe migrations so every launch uses the same settings.
         autonomy_migrated = "autonomous_mode" not in data or "full_home_access" not in data
         desktop_access_migrated = "desktop_access_enabled" not in data
+        desktop_control_migrated = (
+            "desktop_control_autonomous" in data
+            and (
+                not isinstance(data.get("desktop_control_autonomous"), bool)
+                or (
+                    data.get("desktop_control_autonomous") is True
+                    and data.get("desktop_access_enabled") is not True
+                )
+            )
+        )
+        agent_delegation_migrated = (
+            "agent_delegation_autonomous" in data
+            and not isinstance(data.get("agent_delegation_autonomous"), bool)
+        )
         if (
             result.context_size != data.get("context_size", 2048)
             or voice_migrated or autonomy_migrated or desktop_access_migrated
+            or desktop_control_migrated or agent_delegation_migrated
         ):
             result.save()
         return result

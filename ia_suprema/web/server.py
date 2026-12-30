@@ -112,6 +112,7 @@ class LumaChatPayload(BaseModel):
 
 class LumaActionPayload(BaseModel):
     approved: bool
+    action_id: str | None = Field(default=None, min_length=32, max_length=32)
 
 
 class MobileRegisterPayload(BaseModel):
@@ -313,6 +314,26 @@ def create_app(
             "task_service": True,
         }
 
+    @app.get("/api/internal/luma/pending-action", dependencies=[Depends(require_internal)])
+    async def internal_luma_pending_action():
+        action = await asyncio.to_thread(app.state.luma.pending_action)
+        return {"action": action}
+
+    @app.post("/api/internal/luma/action", dependencies=[Depends(require_internal)])
+    async def internal_luma_action(payload: LumaActionPayload):
+        if not payload.action_id:
+            raise HTTPException(status_code=422, detail="Identificador da ação é obrigatório.")
+        try:
+            return await asyncio.to_thread(
+                app.state.luma.resolve_pending_action,
+                payload.approved,
+                payload.action_id,
+            )
+        except SafetyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=str(exc)[:1200]) from exc
+
     @app.post("/api/internal/luma/tasks", dependencies=[Depends(require_internal)])
     async def internal_luma_submit(payload: BrainTaskPayload):
         try:
@@ -361,7 +382,7 @@ def create_app(
 
     @app.get("/api/luma/history", dependencies=[Depends(require_login)])
     async def luma_history():
-        return {"messages": await asyncio.to_thread(app.state.luma.history, 30)}
+        return {"messages": await asyncio.to_thread(app.state.luma.history, 120)}
 
     @app.post("/api/luma/chat", dependencies=[Depends(require_login)])
     async def luma_chat(payload: LumaChatPayload):
@@ -372,16 +393,11 @@ def create_app(
             raise HTTPException(status_code=503, detail=str(exc)[:1200]) from exc
 
     @app.post("/api/luma/action", dependencies=[Depends(require_login)])
-    async def luma_action(payload: LumaActionPayload):
-        app.state.luma.bind_event_loop(asyncio.get_running_loop())
-        try:
-            if payload.approved:
-                return await asyncio.to_thread(app.state.luma.approve_pending)
-            return await asyncio.to_thread(app.state.luma.reject_pending)
-        except SafetyError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(status_code=503, detail=str(exc)[:1200]) from exc
+    async def luma_action(_payload: LumaActionPayload):
+        raise HTTPException(
+            status_code=403,
+            detail="Ações só podem ser autorizadas ou recusadas na TUI local do notebook.",
+        )
 
     @app.get("/brain")
     async def brain_page():

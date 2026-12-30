@@ -71,6 +71,25 @@ class LumaTaskClient:
         except (OSError, RuntimeError, ValueError):
             return False
 
+    def pending_action(self) -> dict[str, Any] | None:
+        """Read the web companion's pending action over the authenticated loopback bridge."""
+        result = self._request("/api/internal/luma/pending-action", timeout=1)
+        action = result.get("action")
+        return action if isinstance(action, dict) else None
+
+    def resolve_pending_action(self, approved: bool, action_id: str) -> dict[str, Any]:
+        """Approve/reject only the exact action preview previously shown by the terminal."""
+        if not isinstance(approved, bool) or not isinstance(action_id, str) or len(action_id) != 32:
+            raise ValueError("Decisão ou identificador de ação inválido.")
+        result = self._request(
+            "/api/internal/luma/action",
+            payload={"approved": approved, "action_id": action_id},
+            timeout=120,
+        )
+        if result.get("kind") not in {"action", "message"}:
+            raise RuntimeError("O servidor não confirmou a decisão sobre a ação.")
+        return result
+
     def submit(self, prompt: str, agent_id: str = "auto") -> dict[str, Any]:
         return self._request(
             "/api/internal/luma/tasks",

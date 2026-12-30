@@ -1,5 +1,11 @@
+import queue
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
+
+from ia_suprema.config import Settings
+from ia_suprema.memory import ConversationMemory
 
 from ia_suprema.agent import SupremaAgent
 from ia_suprema.tui import ChatLine, TerminalLuma
@@ -337,6 +343,222 @@ class TerminalInterfaceTests(unittest.TestCase):
         self.assertGreater(len(lines), 2)
         self.assertTrue(all(len(line) <= 35 for _role, line in lines))
 
+
+
+    def test_clear_command_archives_visible_chat_and_preserves_facts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
+            memory.record_chat_message("user", "Quero aprender Python.")
+            memory.record_chat_message("assistant", "Vamos começar.")
+            memory.remember("preferência", "respostas diretas")
+            app = TerminalLuma.__new__(TerminalLuma)
+            app.memory = memory
+            app.messages = []
+            app.status = "PRONTA"
+
+            self.assertTrue(app._handle_local_command("/clear"))
+            self.assertEqual(memory.chat_history(), [])
+            self.assertEqual(len(memory.conversations()), 1)
+            self.assertEqual(memory.recall("preferência"), "respostas diretas")
+            self.assertIn("preservada", app.messages[-1].text)
+
+    def test_conversations_command_lists_and_restores_an_archive(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
+            memory.record_chat_message("user", "Como funciona o Git?")
+            memory.record_chat_message("assistant", "Git controla versões.")
+            archived = memory.clear_active()
+            app = TerminalLuma.__new__(TerminalLuma)
+            app.memory = memory
+            app.messages = []
+            app.status = "PRONTA"
+
+            app._handle_local_command("/conversas")
+            self.assertIn(archived["id"], app.messages[-1].text)
+            app._handle_local_command("/resume " + archived["id"])
+            self.assertEqual(len(memory.chat_history()), 2)
+            self.assertIn("restaurada", app.messages[-1].text)
+
+    def test_metric_command_displays_measured_tool_performance(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
+            memory.record_tool_metric("inspect_self", 12.5, True)
+            app = TerminalLuma.__new__(TerminalLuma)
+            app.memory = memory
+            app.messages = []
+            app.status = "PRONTA"
+
+            app._handle_local_command("/metricas")
+            self.assertIn("inspect_self", app.messages[-1].text)
+            self.assertIn("12.5 ms", app.messages[-1].text)
+
+    def test_local_commands_are_not_sent_to_the_model(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
+            app = TerminalLuma.__new__(TerminalLuma)
+            app.memory = memory
+            app.messages = []
+            app.status = "PRONTA"
+            app.busy = False
+            app.pending_action = None
+            app.pending_permission = None
+            app.input_buffer = "/clear"
+            app.pending_image_data_url = None
+            app.pending_image_name = ""
+            app.scroll_offset = 0
+            app.agent = Mock()
+
+            app._submit_input()
+            app.agent.respond.assert_not_called()
+            self.assertEqual(memory.chat_history(), [])
+
+
+    def test_desktop_access_and_persistent_text_consent_are_revocable(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.settings = Settings(
+            desktop_access_enabled=False,
+            desktop_control_autonomous=False,
+            agent_delegation_autonomous=False,
+        )
+        app.settings.save = Mock()
+        app.messages = []
+        app.status = "PRONTA"
+
+        app._handle_local_command("/desktop on")
+        self.assertTrue(app.settings.desktop_access_enabled)
+        app._handle_local_command("/desktop-text-auto on")
+        self.assertTrue(app.settings.desktop_control_autonomous)
+        app._handle_local_command("/desktop-text-auto off")
+        self.assertFalse(app.settings.desktop_control_autonomous)
+        app._handle_local_command("/desktop-text-auto on")
+        app._handle_local_command("/desktop off")
+        self.assertFalse(app.settings.desktop_access_enabled)
+        self.assertFalse(app.settings.desktop_control_autonomous)
+        app._handle_local_command("/agentes-auto on")
+        self.assertTrue(app.settings.agent_delegation_autonomous)
+        app._handle_local_command("/agentes-auto off")
+        self.assertFalse(app.settings.agent_delegation_autonomous)
+        self.assertGreaterEqual(app.settings.save.call_count, 7)
+
+
+    def test_rejected_action_is_saved_as_a_visible_assistant_message(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
+            app = TerminalLuma.__new__(TerminalLuma)
+            app.memory = memory
+            app.messages = []
+            app.status = "AGUARDANDO AUTORIZAÇÃO"
+            app.pending_permission = None
+            app.pending_action = {"tool": "open_application"}
+            app.agent = Mock()
+
+            app._reject_action()
+
+            history = memory.chat_history()
+            self.assertEqual(history[-1], {
+                "role": "assistant",
+                "content": "Ação recusada; nenhuma alteração foi executada.",
+            })
+            app.agent.cancel_chain.assert_called_once()
+
+
+    def test_terminal_live_syncs_messages_written_by_mobile_companion(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
+            app = TerminalLuma.__new__(TerminalLuma)
+            app.memory = memory
+            app.messages = []
+            app._last_chat_history = []
+            memory.record_chat_message("user", "Mensagem enviada pelo celular.")
+
+            app._sync_visible_history()
+
+            self.assertEqual(len(app.messages), 1)
+            self.assertEqual(app.messages[0].role, "user")
+            self.assertEqual(app.messages[0].text, "Mensagem enviada pelo celular.")
+
+    def test_terminal_surfaces_a_remote_action_once_for_approval(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.bridge_ready = True
+        app.busy = False
+        app.pending_action = None
+        app.pending_permission = None
+        app.pending_action_source = None
+        app._last_remote_action_id = None
+        app.messages = []
+        app.status = "PRONTA"
+        app.task_client = Mock()
+        action = {
+            "kind": "action",
+            "action_id": "f" * 32,
+            "tool": "open_application",
+            "arguments": {"app": "brave"},
+            "reason": "Abrir navegador solicitado pelo celular.",
+        }
+        app.task_client.pending_action.return_value = action
+
+        app._poll_remote_action(now=10.0)
+        app._poll_remote_action(now=12.0)
+
+        self.assertEqual(app.pending_action_source, "remote")
+        self.assertEqual(app.pending_action["action_id"], "f" * 32)
+        self.assertEqual(app.task_client.pending_action.call_count, 1)
+        self.assertTrue(any("chat móvel" in item.text for item in app.messages))
+
+    def test_remote_action_approval_uses_loopback_bridge_not_local_agent(self):
+        class InlineThread:
+            def __init__(self, target, **_kwargs):
+                self.target = target
+            def start(self):
+                self.target()
+
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.pending_action = {"action_id": "a" * 32, "tool": "open_application"}
+        app.pending_action_source = "remote"
+        app.pending_permission = None
+        app.busy = False
+        app.status = "AGUARDANDO AUTORIZAÇÃO"
+        app.task_client = Mock()
+        app.task_client.resolve_pending_action.return_value = {
+            "kind": "message", "text": "Navegador aberto."
+        }
+        app.events = queue.Queue()
+        app.agent = Mock()
+
+        with patch("ia_suprema.tui.threading.Thread", InlineThread):
+            app._approve_action()
+
+        kind, result = app.events.get_nowait()
+        self.assertEqual(kind, "remote_action_result")
+        self.assertEqual(result["text"], "Navegador aberto.")
+        app.task_client.resolve_pending_action.assert_called_once_with(True, "a" * 32)
+        app.agent.execute_approved.assert_not_called()
+
+    def test_remote_action_rejection_uses_loopback_bridge(self):
+        class InlineThread:
+            def __init__(self, target, **_kwargs):
+                self.target = target
+            def start(self):
+                self.target()
+
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.pending_action = {"action_id": "b" * 32, "tool": "open_application"}
+        app.pending_action_source = "remote"
+        app.pending_permission = None
+        app.busy = False
+        app.status = "AGUARDANDO AUTORIZAÇÃO"
+        app.task_client = Mock()
+        app.task_client.resolve_pending_action.return_value = {
+            "kind": "message", "text": "Ação recusada."
+        }
+        app.events = queue.Queue()
+
+        with patch("ia_suprema.tui.threading.Thread", InlineThread):
+            app._reject_action()
+
+        kind, result = app.events.get_nowait()
+        self.assertEqual(kind, "remote_action_result")
+        app.task_client.resolve_pending_action.assert_called_once_with(False, "b" * 32)
 
 if __name__ == "__main__":
     unittest.main()

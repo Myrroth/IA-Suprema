@@ -22,6 +22,37 @@ A interface oficial da Luma é um agente interativo de terminal (TUI), com visua
 
 A instalação não cria atalho gráfico nem inicia Tkinter. Esta fase entrega o ponto de entrada e a interface TUI; voz, HUD antigo e outras interfaces não são iniciados por `luma`.
 
+
+
+### Companion Android
+
+O companion Android nativo é opcional. Ele compartilha o chat e o histórico visível com a Luma e pode executar um conjunto fechado de ações de interface depois do pareamento. A instalação, a confiança no certificado HTTPS e as permissões de Acessibilidade/Notificações precisam ser configuradas no próprio aparelho. O chat sincroniza a transcrição em tempo real entre celular e TUI. Se uma solicitação móvel gerar uma ação, a prévia aparece no terminal e só pode ser aprovada/recusada lá, por uma ponte autenticada em loopback; o celular nunca recebe a interface de aprovação. As permissões do Android continuam sob controle do sistema e do usuário.
+
+O companion não oferece shell arbitrário, acesso irrestrito a SMS/contatos, captura oculta, desbloqueio de tela nem bypass de permissões. A implementação de controle precisa ser validada fisicamente no aparelho antes de ser considerada operacional.
+
+### Memória, histórico e comandos da TUI
+
+A conversa visível é persistida no SQLite e compartilhada entre a TUI e o companion conectado ao mesmo serviço. A tela de chat mostra somente mensagens do usuário e respostas finais da Luma; resultados internos de ferramentas permanecem no contexto operacional.
+
+- `/clear`: arquiva a conversa atual e limpa o contexto ativo. Não apaga o arquivo de conversas nem os fatos duradouros.
+- `/resume`: resume o contexto ativo com o modelo local, arquiva a transcrição e mantém um resumo compacto para continuar sem carregar todo o histórico.
+- `/conversas`: lista conversas arquivadas e seus IDs.
+- `/conversas ID`: abre uma transcrição arquivada.
+- `/resume ID`: restaura uma conversa arquivada como conversa ativa.
+- `/metricas`: mostra quantidade de chamadas, taxa de sucesso e latência média/p95/máxima das ferramentas e chamadas do modelo.
+- `/desktop on|off`: habilita ou revoga a leitura/controle acessível AT-SPI.
+- `/desktop-text-auto on|off`: concede ou revoga autorização persistente para preencher campos não sensíveis; ativar botões/links continua exigindo aprovação.
+- `/agentes-auto on|off`: concede ou revoga autorização persistente para iniciar delegações e revisões independentes.
+- `/ajuda`: mostra os comandos disponíveis.
+
+Os comandos são locais à TUI e não são enviados ao modelo. O histórico é preservado até que o usuário o remova explicitamente do banco.
+
+### Controle acessível do notebook
+
+Quando `desktop_access_enabled` estiver habilitado, a Luma pode mapear a árvore AT-SPI e, após aprovação explícita de cada ação, ativar um botão/menu/link identificado por nome exato ou preencher um campo de texto não sensível. Ela não lê o valor do campo, recusa controles de senha e cancela nomes ambíguos. Isso funciona somente em aplicativos que exportam controles AT-SPI.
+
+Para habilitar no CachyOS/Arch, instale `sudo pacman -S --needed at-spi2-core python-atspi` e use `/desktop on`. A autorização persistente de texto começa desativada. Isso **não** é controle completo do desktop: captura de tela, coordenadas, teclado global, mouse livre e automação de aplicativos que não exportam acessibilidade ainda dependem da futura integração XDG RemoteDesktop/ScreenCast/EIS. Wayland continua respeitando os portais e as permissões da sessão.
+
 ## Instalação no CachyOS / Arch
 
 ```bash
@@ -55,4 +86,4 @@ A Luma pode encaminhar tarefas aos conectores detectados: Codex App Server, Goos
 
 Peça, por exemplo, `Consulte o Codex para revisar esta implementação` ou `Peça ao Goose para investigar este erro`. A Luma inclui no pedido o objetivo, até oito mensagens recentes da sessão atual e a identidade Git do projeto (repositório, branch e commit). Padrões comuns de credenciais são mascarados. O pacote completo aparece na prévia; pressione `Y` para enviar ou `N` para cancelar, mesmo quando o modo autônomo está ativo.
 
-O resultado, a branch, a verificação e um trecho do diff retornam à memória da conversa. A Luma pode então pedir uma segunda opinião a outro agente, transmitindo o resultado anterior como contexto. Para alterações, a integração no workspace continua separada e exige nova autorização. O contexto transferido é limitado e não inclui automaticamente todo o histórico ou memórias persistentes.
+O resultado, a branch, a verificação e um trecho do diff retornam à memória da conversa. Para tarefas não triviais de programação, arquitetura ou depuração, a política do agente exige um segundo agente diferente para revisão independente, quando houver outro conector delegável. Tarefas independentes usam worktrees e branches separados. `/agentes-auto on` autoriza persistentemente o início dessas delegações; permissões solicitadas pelos agentes, integração no workspace, publicação e merge continuam exigindo aprovação separada. O contexto transferido é limitado e não inclui automaticamente todo o histórico ou memórias persistentes.

@@ -22,7 +22,7 @@ from typing import Any
 
 from .config import APP_DATA_DIR, Settings
 from .memory_diagnostics import analyze_memory_usage
-from .desktop_accessibility import inspect_accessible_desktop
+from .desktop_accessibility import control_accessible_desktop, inspect_accessible_desktop
 from .mobile_companion import MobileCompanionStore
 
 
@@ -52,8 +52,10 @@ TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "list_directory", "description": "Lista uma pasta aprovada.", "arguments": {"path": "caminho da pasta"}},
     {"name": "analyze_storage", "description": "Analisa somente leitura o espaço ocupado dentro de uma pasta aprovada; mostra uso do volume, maiores pastas de primeiro nível e maiores arquivos. Não apaga nem altera nada.", "arguments": {"path": "pasta aprovada para analisar"}},
     {"name": "analyze_memory", "description": "Consulta somente leitura a RAM física, memória disponível, cache, swap e os 10 processos com maior uso de RAM. Não altera nada e não precisa de pasta aprovada.", "arguments": {}},
+    {"name": "analyze_tool_metrics", "description": "Mostra chamadas, taxa de sucesso e latência média/p95/máxima das ferramentas da Luma. Somente leitura.", "arguments": {}},
     {"name": "get_local_time", "description": "Consulta o relógio e a data locais do computador. Use sempre que o usuário perguntar que horas são, a hora atual ou a data de hoje.", "arguments": {}},
-    {"name": "inspect_desktop", "description": "Inspeciona somente a árvore de acessibilidade AT-SPI do desktop: nomes de janelas e controles, funções e estados. Não lê conteúdo de campos de texto/senha e não clica nem digita. Só usar quando o usuário perguntar sobre janelas, controles ou o que está aberto.", "arguments": {}},
+    {"name": "inspect_desktop", "description": "Inspeciona somente a árvore de acessibilidade AT-SPI do desktop: nomes de janelas e controles, funções e estados. Não lê conteúdo de campos de texto/senha. Só usar quando o usuário perguntar sobre janelas, controles ou o que está aberto.", "arguments": {}},
+    {"name": "control_desktop", "description": "Controla um controle AT-SPI pelo nome exato: ativa um botão/menu/link/opção ou preenche um campo de texto não sensível. Ativar controles exige aprovação; preencher texto só é autônomo com consentimento persistente explícito. Não usa coordenadas, não lê o conteúdo preenchido e nunca manipula senhas.", "arguments": {"window_name": "nome exato da janela", "control_name": "nome exato do controle", "action": "activate ou set_text", "text": "texto obrigatório somente para set_text"}},
     {"name": "inspect_self", "description": "Inspeciona o estado real da própria Luma: versão, branch e commit locais, módulos presentes, interface ativa, modelo, servidor de inferência, memória, ferramentas habilitadas, limites configurados e conexão com o Cérebro. Somente leitura; não adivinha nem revela credenciais.", "arguments": {}},
     {"name": "list_available_agents", "description": "Detecta CLIs instaladas, conectores de delegação ACP/Codex e estado da ponte com o Cérebro. Distingue agentes delegáveis de CLIs manuais; não presume autenticação: login e handshake só são verificados ao iniciar uma tarefa. Mostra modelos Ollama locais. Somente leitura.", "arguments": {}},
     {"name": "read_file", "description": "Lê texto aprovado até 256 KiB e retorna SHA-256; pode ler intervalo por linha.", "arguments": {"path": "caminho", "start_line": "linha inicial opcional", "end_line": "linha final opcional"}},
@@ -235,17 +237,28 @@ class ToolExecutor:
         if name in {"open_terminal", "run_safe_command"}:
             optional.add("path")
             required.discard("path")
+        if name == "control_desktop":
+            optional.add("text")
+            required.discard("text")
         if name == "read_file":
             optional.update({"start_line", "end_line"})
             required.discard("start_line")
             required.discard("end_line")
         if required - set(arguments) or set(arguments) - required - optional:
             raise SafetyError("Argumentos ausentes ou não permitidos.")
-        if name == "inspect_desktop" and not self.settings.desktop_access_enabled:
+        if name in {"inspect_desktop", "control_desktop"} and not self.settings.desktop_access_enabled:
             raise SafetyError(
                 "O acesso visual ao desktop está desativado. Ative 'Acesso visual ao desktop' "
-                "na interface para permitir a leitura dos nomes e estados dos controles."
+                "nas configurações para permitir leitura e ações AT-SPI."
             )
+        if name == "control_desktop":
+            action = arguments.get("action")
+            if action not in {"activate", "set_text"}:
+                raise SafetyError("Ação AT-SPI não permitida.")
+            if action == "set_text" and "text" not in arguments:
+                raise SafetyError("A ação set_text exige o argumento text.")
+            if action == "activate" and "text" in arguments:
+                raise SafetyError("A ação activate não aceita texto.")
         if name == "apply_text_changes":
             if set(arguments) != {"changes"}:
                 raise SafetyError("A ferramenta de alterações múltiplas aceita apenas 'changes'.")
@@ -348,7 +361,20 @@ class ToolExecutor:
         method = getattr(self, f"_tool_{name}", None)
         if method is None:
             raise SafetyError("Ferramenta indisponível.")
-        return method(**arguments)
+        started = time.perf_counter()
+        succeeded = False
+        try:
+            result = method(**arguments)
+            succeeded = True
+            return result
+        finally:
+            if self.memory is not None and hasattr(self.memory, "record_tool_metric"):
+                try:
+                    self.memory.record_tool_metric(
+                        name, (time.perf_counter() - started) * 1000, succeeded
+                    )
+                except Exception:
+                    pass
 
     def _queue_android_command(self, action: str, arguments: dict[str, str]) -> str:
         try:
@@ -716,9 +742,23 @@ class ToolExecutor:
         )
 
     def _tool_inspect_desktop(self) -> str:
-        """Read only accessible window/control names and states; never send input."""
+        """Read accessible window/control names and states without reading field values."""
         try:
             return inspect_accessible_desktop()
+        except RuntimeError as exc:
+            raise SafetyError(str(exc)) from exc
+
+    def _tool_control_desktop(
+        self, window_name: str, control_name: str, action: str, text: str = ""
+    ) -> str:
+        """Perform one exact, approval-gated AT-SPI action on a non-sensitive control."""
+        try:
+            return control_accessible_desktop(
+                window_name=window_name,
+                control_name=control_name,
+                action=action,
+                text=text,
+            )
         except RuntimeError as exc:
             raise SafetyError(str(exc)) from exc
 
@@ -762,7 +802,7 @@ class ToolExecutor:
         available_tools = []
         for item in TOOL_CATALOG:
             name = item["name"]
-            if name == "inspect_desktop" and not self.settings.desktop_access_enabled:
+            if name in {"inspect_desktop", "control_desktop"} and not self.settings.desktop_access_enabled:
                 continue
             if name in {"delegate_code_task", "get_delegated_task"} and self.task_submitter is None:
                 continue
@@ -926,6 +966,22 @@ class ToolExecutor:
             return analyze_memory_usage()
         except RuntimeError as exc:
             raise SafetyError(str(exc)) from exc
+
+    def _tool_analyze_tool_metrics(self) -> str:
+        """Return bounded execution metrics collected locally by ToolExecutor."""
+        if self.memory is None or not hasattr(self.memory, "tool_metrics_summary"):
+            return "A coleta de métricas ainda não está disponível nesta sessão."
+        metrics = self.memory.tool_metrics_summary(300)
+        if not metrics:
+            return "Ainda não há métricas. As próximas chamadas de ferramentas serão medidas."
+        lines = ["MÉTRICAS DE EXECUÇÃO DAS FERRAMENTAS"]
+        for item in metrics:
+            lines.append(
+                f"- {item['tool']}: {item['calls']} chamadas; "
+                f"{item['success_rate_percent']}% sucesso; média {item['average_ms']} ms; "
+                f"p95 {item['p95_ms']} ms; máximo {item['max_ms']} ms."
+            )
+        return "\n".join(lines)
 
     def _tool_list_directory(self, path: str) -> str:
         folder = self.resolve_path(path, must_exist=True)

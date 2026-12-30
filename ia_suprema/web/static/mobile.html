@@ -49,12 +49,18 @@ textarea{resize:none;min-height:48px;max-height:130px;padding:12px;background:#0
 const $=id=>document.getElementById(id);
 const api=async(path,options={})=>{const r=await fetch(path,{credentials:"same-origin",...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.detail||"Falha na conexão");return d};
 let busy=false;
-function add(role,text){const el=document.createElement("div");el.className="msg "+role;el.textContent=text;$("log").append(el);$("log").scrollTop=$("log").scrollHeight}
+let lastHistorySignature="";
+let syncTimer=null;
+function add(role,text,scroll=true){const el=document.createElement("div");el.className="msg "+role;el.textContent=text;$("log").append(el);if(scroll)$("log").scrollTop=$("log").scrollHeight}
+function renderHistory(messages){const signature=JSON.stringify(messages||[]);if(signature===lastHistorySignature)return false;const nearBottom=$("log").scrollHeight-$("log").scrollTop-$("log").clientHeight<90;$("log").replaceChildren();for(const m of messages||[])add(m.role==="user"?"user":"assistant",m.content,false);lastHistorySignature=signature;if(nearBottom)$("log").scrollTop=$("log").scrollHeight;return true;}
+async function refreshHistory(force=false){if(busy&&!force)return;const d=await api("/api/luma/history");const changed=renderHistory(d.messages||[]);if(changed&&!busy&&($("notice").textContent.startsWith("Ação aguardando")||$("notice").textContent.startsWith("Reconectando")))$("notice").textContent="";}
+function startSync(){if(syncTimer!==null)clearInterval(syncTimer);syncTimer=setInterval(()=>{if(document.hidden||busy)return;refreshHistory().catch(()=>{$("notice").textContent="Reconectando à Luma…";});},1500);}
 function connected(){ $("login").style.display="none";$("chat").style.display="flex";$("logout").hidden=false; }
-async function load(){const d=await api("/api/luma/history");$("log").replaceChildren();for(const m of d.messages||[])add(m.role==="user"?"user":"assistant",m.content);connected();}
+async function load(){const d=await api("/api/luma/history");renderHistory(d.messages||[]);connected();startSync();}
 $("loginForm").addEventListener("submit",async e=>{e.preventDefault();$("loginError").textContent="Conectando…";try{await api("/api/login",{method:"POST",body:JSON.stringify({password:$("password").value})});await load();$("password").value="";}catch(err){$("loginError").textContent=err.message;}});
-$("composer").addEventListener("submit",async e=>{e.preventDefault();const message=$("message").value.trim();if(!message||busy)return;busy=true;$("send").disabled=true;$("message").disabled=true;$("message").value="";add("user",message);$("notice").textContent="Luma está processando…";try{const result=await api("/api/luma/chat",{method:"POST",body:JSON.stringify({message})});if(result.kind==="action")add("assistant","Preparei uma ação que precisa de autorização. Para manter este dispositivo somente como chat, revise e autorize essa ação no notebook.");else add("assistant",result.text||"Concluído.");}catch(err){add("assistant","Não consegui concluir: "+err.message);}finally{busy=false;$("send").disabled=false;$("message").disabled=false;$("message").focus();$("notice").textContent="";}});
-$("logout").addEventListener("click",async()=>{try{await api("/api/logout",{method:"POST",body:"{}"});}finally{location.reload();}});
+$("composer").addEventListener("submit",async e=>{e.preventDefault();const message=$("message").value.trim();if(!message||busy)return;busy=true;$("send").disabled=true;$("message").disabled=true;$("message").value="";add("user",message);$("notice").textContent="Luma está processando…";try{const result=await api("/api/luma/chat",{method:"POST",body:JSON.stringify({message})});await refreshHistory(true);$("notice").textContent=result.kind==="action"?"Ação aguardando autorização no notebook.":"Conversa sincronizada.";}catch(err){await refreshHistory(true).catch(()=>{});$("notice").textContent="Não consegui concluir: "+err.message;}finally{busy=false;$("send").disabled=false;$("message").disabled=false;$("message").focus();}});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)refreshHistory().catch(()=>{});});
+$("logout").addEventListener("click",async()=>{if(syncTimer!==null)clearInterval(syncTimer);try{await api("/api/logout",{method:"POST",body:"{}"});}finally{location.reload();}});
 </script>
 </body>
 </html>
