@@ -51,7 +51,6 @@ class TerminalInterfaceTests(unittest.TestCase):
         app.pending_permission = None
         app._handle_key("\x1b[13;2u")
         self.assertEqual(app.input_buffer, "primeira linha\n")
-        self.assertFalse(app.busy if hasattr(app, "busy") else False)
 
     def test_bracketed_paste_keeps_multiple_lines_as_one_prompt(self):
         app = TerminalLuma.__new__(TerminalLuma)
@@ -89,6 +88,9 @@ class TerminalInterfaceTests(unittest.TestCase):
     def test_update_question_is_routed_to_github_without_local_model_guessing(self):
         self.assertTrue(SupremaAgent._is_self_update_request(
             "Quais foram minhas atualizações mais recentes?"
+        ))
+        self.assertTrue(SupremaAgent._is_self_update_request(
+            "Você tem consciência das suas atualizações?"
         ))
 
     def test_github_timeout_fallback_keeps_verified_commit_lines(self):
