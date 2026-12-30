@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from .agents import AgentManager, is_lan_or_local
@@ -226,6 +226,12 @@ def create_app(manager: AgentManager | None = None) -> FastAPI:
     @app.get("/luma")
     async def luma_page():
         raise HTTPException(status_code=404, detail="A interface da Luma funciona somente no terminal. Execute: luma")
+
+    @app.get("/mobile")
+    async def mobile_chat_page():
+        # Chat-only surface for a phone on the same trusted LAN. It deliberately
+        # exposes no microphone, desktop-control, agent-terminal or approval UI.
+        return FileResponse(Path(__file__).parent / "static" / "mobile.html", media_type="text/html")
 
     @app.get("/api/internal/luma/status", dependencies=[Depends(require_internal)])
     async def internal_luma_status():
