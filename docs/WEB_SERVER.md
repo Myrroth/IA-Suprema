@@ -17,7 +17,7 @@ O servidor web oferece uma segunda interface para a mesma Luma do aplicativo des
 
 ## Luma central, pesquisa, GitHub e delegação
 
-A página **Luma** (`/luma`) executa a classe `SupremaAgent` usada pelo aplicativo desktop e compartilha o modelo local, o histórico recente e os fatos SQLite. O modelo é carregado quando a primeira mensagem chega. A segunda interface se conecta a um llama-server saudável já em execução, evitando uma cópia adicional do modelo.
+A interface móvel **Luma Chat** (`/mobile`) executa a classe `SupremaAgent` por meio da mesma instância web e compartilha o modelo local, o histórico recente e os fatos SQLite. A antiga rota `/luma` permanece desativada. O modelo é carregado quando a primeira mensagem chega. A segunda interface se conecta a um llama-server saudável já em execução, evitando uma cópia adicional do modelo.
 
 A Luma pode pesquisar com DuckDuckGo, ler páginas públicas, consultar branches/arquivos/PRs do GitHub via `gh` e delegar programação a agentes ACP/Codex em worktrees. Pesquisa e consultas GitHub são somente leitura; delegar, publicar branches e criar PRs exigem aprovação. Merge no workspace principal permanece manual. Para GitHub, instale `github-cli` e execute `gh auth login`.
 
@@ -55,11 +55,7 @@ bash scripts/run_web.sh
 
 Na primeira execução o terminal imprimirá uma senha aleatória do painel. Guarde-a: a senha em texto puro não é salva nem exibida novamente.
 
-Abra no próprio computador:
-
-~~~text
-https://NOME-DO-HOST.local:8443
-~~~
+Abra no próprio computador o endereço HTTPS informado pelo servidor. Para usar somente o chat no celular, abra `https://NOME-DO-HOST.local:8443/mobile` em um aparelho na mesma rede Wi-Fi privada e entre com a mesma senha. O chat móvel compartilha o histórico SQLite, não oferece voz nem aprovação de ações e não controla o Android. Consulte [docs/MOBILE_COMPANION.md](MOBILE_COMPANION.md) para os limites e instruções.
 
 O script mostra o endereço exato do host. Aceite somente o certificado criado por você com mkcert; não ignore alertas de certificado em endereços que não sejam o host local esperado.
 
