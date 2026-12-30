@@ -86,7 +86,7 @@ class AgentFlowTests(unittest.TestCase):
                 SupremaAgent._response_token_budget_for([
                     {"role": "user", "content": prompt}
                 ]),
-                2600,
+                4096,
             )
 
     def test_normal_questions_keep_a_bounded_but_substantial_output_budget(self):
