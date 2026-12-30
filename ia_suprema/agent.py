@@ -706,13 +706,26 @@ class SupremaAgent:
     def _requested_window_name(cls, text: str) -> str | None:
         """Extract an exact, user-specified window title for a contextual inspection."""
         normalized = cls._normalize_intent(text)
-        intent = any(phrase in normalized for phrase in (
+        explicit_inspection = any(phrase in normalized for phrase in (
             "inspecione a janela", "inspecionar a janela", "analise a janela",
             "analisar a janela", "controles da janela", "controles no aplicativo",
             "inspecione o aplicativo", "inspecionar o aplicativo",
             "o que tem no aplicativo", "o que tem na janela",
         ))
-        if not intent:
+        control_verbs = (
+            "clique", "clicar", "clica", "pressione", "pressionar",
+            "digite", "digitar", "preencha", "preencher", "selecione",
+            "selecionar", "ative", "ativar", "pesquise", "pesquisar",
+            "abra o menu", "abrir menu", "interaja", "interagir",
+            "use o botao", "use o botão", "controle",
+        )
+        names_a_window = re.search(
+            r"\\b(?:janela|aplicativo|programa)\\s+", normalized
+        ) is not None
+        contextual_control = names_a_window and any(
+            verb in normalized for verb in control_verbs
+        )
+        if not (explicit_inspection or contextual_control):
             return None
         match = re.search(
             r"\b(?:janela|aplicativo|programa)\s+(?:(?:do|da|de|chamado|chamada)\s+)?[\"'“”]?([^.!?\n\"'“”]+)",
