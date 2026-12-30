@@ -51,7 +51,7 @@ class EvaluationQualityTests(unittest.TestCase):
         })
         result = assess_case(task, raw, self.executor, self.workspace)
         self.assertFalse(result["passed"])
-        self.assertIn("resultado esperado", result["error"])
+        self.assertIn("resultados esperados", result["error"])
 
     def test_text_expectations_do_not_change_tool_validation(self):
         task = {
