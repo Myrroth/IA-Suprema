@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 import zipfile
+from unittest.mock import patch
 from pathlib import Path
 from scripts.download_voice_model import find_model_dir, is_vosk_model, safe_extract
 from ia_suprema.voice import (parse_voice_utterance, normalize_phrase, strip_asr_wake_prefix, is_wake_trigger, normalize_known_software_terms, normalize_common_asr_mishearing, configure_vosk_recognizer, VoiceController, VOSK_ENDPOINT_START_MAX, VOSK_ENDPOINT_SILENCE, VOSK_ENDPOINT_MAX, LIVE_WHISPER_PROFILE, WHISPER_PROMPT)
@@ -219,7 +220,7 @@ class VoiceEchoSafetyTests(unittest.TestCase):
     def test_tts_echo_cannot_confirm_or_cancel_a_pending_action(self):
         controller = VoiceController()
         controller._speaking.set()
-        with unittest.mock.patch.object(controller, "stop_speaking") as stop:
+        with patch.object(controller, "stop_speaking") as stop:
             self.assertTrue(controller._handle_speech_echo("confirmar ação"))
             self.assertTrue(controller._handle_speech_echo("cancelar ação"))
             stop.assert_not_called()
@@ -228,7 +229,7 @@ class VoiceEchoSafetyTests(unittest.TestCase):
     def test_only_a_wake_word_interrupts_tts_and_emits_wake(self):
         controller = VoiceController()
         controller._speaking.set()
-        with unittest.mock.patch.object(controller, "stop_speaking") as stop:
+        with patch.object(controller, "stop_speaking") as stop:
             self.assertTrue(controller._handle_speech_echo("Luma"))
             stop.assert_called_once()
         self.assertEqual(controller.events.get_nowait(), ("interrupted", ""))
