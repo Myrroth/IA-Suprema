@@ -58,7 +58,7 @@ O controle usa apenas cliques, clique duplo, botão direito, rolagem e uma lista
 - As capturas são feitas sob demanda, redimensionadas mantendo a proporção para caber em 960×540 e processadas pelo modelo multimodal local.
 - O JPEG temporário é removido após a conversão; os bytes em base64 só existem durante a inferência e não são gravados no SQLite.
 - Capturas de tela nunca são incluídas em handoffs de agentes. A Luma deve compartilhar apenas texto mínimo necessário e sem credenciais.
-- A sessão permanece ativa até /tela off ou até o encerramento do processo luma; o portal pode mostrar seus próprios indicadores de compartilhamento.
+- A sessão permanece ativa até /tela off ou até o encerramento do processo luma; o portal pode mostrar seus próprios indicadores de compartilhamento. As autorizações são apenas da sessão atual: ao iniciar a Luma novamente, /tela e /controle-visual começam desligados e exigem novo diálogo do KDE.
 - Se o usuário negar o diálogo, o backend não tenta contornar o portal nem usa captura por coordenadas de ferramentas externas.
 - Não há inferência contínua em 30 FPS. Isso preserva CPU e memória no notebook.
 
