@@ -107,6 +107,53 @@ class TerminalInterfaceTests(unittest.TestCase):
         self.assertEqual(app.input_buffer, "texto colado")
         self.assertFalse(app._paste_active)
 
+    def test_wrapped_messages_keeps_markdown_styles_and_formats_tables(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.messages = [ChatLine(
+            "assistant",
+            "# Relatório\nUma frase com **negrito** e *itálico*.\n"
+            "- Item importante\n> Observação\n"
+            + chr(96) * 3 + "python\nprint('luma')\n" + chr(96) * 3 + "\n"
+            "| Parte | Estado |\n| --- | --- |\n| Voz | Ativa |\n"
+            "Consulte a [documentação](https://example.com/docs).",
+        )]
+
+        lines = app._wrapped_messages(64)
+        runs = [run for _role, line in lines for run in line]
+        output = "".join(value for value, _tags in runs)
+        tags = [tag for _value, run_tags in runs for tag in run_tags]
+
+        self.assertIn("Relatório", output)
+        self.assertIn("negrito", output)
+        self.assertIn("itálico", output)
+        self.assertIn("• Item importante", output)
+        self.assertIn("Observação", output)
+        self.assertIn("print('luma')", output)
+        self.assertIn("│ Parte", output)
+        self.assertIn("│ Voz", output)
+        self.assertIn("documentação <https://example.com/docs>", output)
+        self.assertNotIn("# Relatório", output)
+        self.assertNotIn("**", output)
+        self.assertIn("md_heading", tags)
+        self.assertIn("md_bold", tags)
+        self.assertIn("md_italic", tags)
+        self.assertIn("md_list", tags)
+        self.assertIn("md_quote", tags)
+        self.assertIn("md_code", tags)
+        self.assertIn("md_rule", tags)
+        self.assertIn("md_link", tags)
+
+    def test_wrapped_markdown_respects_terminal_content_width(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.messages = [ChatLine(
+            "assistant",
+            "Esta é uma resposta longa com várias palavras que precisa quebrar "
+            "corretamente sem ultrapassar a largura disponível no terminal.",
+        )]
+        lines = app._wrapped_messages(52)
+        for _role, runs in lines:
+            self.assertLessEqual(sum(len(value) for value, _tags in runs), 47)
+
     def test_mouse_wheel_scrolls_history_without_closing_the_tui(self):
         app = TerminalLuma.__new__(TerminalLuma)
         app.running = True
