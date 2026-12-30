@@ -320,8 +320,8 @@ class VoiceController:
             self._asr_process = None
             if self._speech_stream is not None:
                 try:
-                    self._speech__quiet_native_audio_call(stream.stop_stream)
-                    self._speech__quiet_native_audio_call(stream.close)
+                    _quiet_native_audio_call(self._speech_stream.stop_stream)
+                    _quiet_native_audio_call(self._speech_stream.close)
                 except Exception:
                     pass
                 self._speech_stream = None
@@ -346,8 +346,8 @@ class VoiceController:
             stream = self._speech_stream
             if stream is not None:
                 try:
-                    stream.stop_stream()
-                    stream.close()
+                    _quiet_native_audio_call(stream.stop_stream)
+                    _quiet_native_audio_call(stream.close)
                 except Exception:
                     pass
                 self._speech_stream = None
@@ -376,8 +376,8 @@ class VoiceController:
                 self._speech_process.terminate()
             if self._speech_stream is not None:
                 try:
-                    self._speech_stream.stop_stream()
-                    self._speech_stream.close()
+                    _quiet_native_audio_call(self._speech_stream.stop_stream)
+                    _quiet_native_audio_call(self._speech_stream.close)
                 except Exception:
                     pass
                 self._speech_stream = None
@@ -425,7 +425,7 @@ class VoiceController:
             )
             with self._speech_lock:
                 if stop_event.is_set() or self._stop.is_set():
-                    stream.close()
+                    _quiet_native_audio_call(stream.close)
                     stream = None
                     return
                 self._speech_stream = stream
@@ -447,8 +447,8 @@ class VoiceController:
         finally:
             if stream is not None:
                 try:
-                    stream.stop_stream()
-                    stream.close()
+                    _quiet_native_audio_call(stream.stop_stream)
+                    _quiet_native_audio_call(stream.close)
                 except Exception:
                     pass
             if audio is not None:
@@ -668,7 +668,7 @@ class VoiceController:
             waiting = False
             waiting_until = 0.0
             utterance_frames: list[bytes] = []
-            audio = pyaudio.PyAudio()
+            audio = _quiet_native_audio_call(pyaudio.PyAudio)
             stream = None
             try:
                 stream_options = {
@@ -686,7 +686,7 @@ class VoiceController:
                     if self.input_device_index is None:
                         raise
                     stream_options.pop("input_device_index", None)
-                    stream = audio.open(**stream_options)
+                    stream = _quiet_native_audio_call(audio.open,**stream_options)
                     self._emit(
                         "microphone_fallback",
                         f"O microfone escolhido não abriu ({exc}). "
@@ -809,11 +809,11 @@ class VoiceController:
             finally:
                 if stream is not None:
                     try:
-                        stream.stop_stream()
-                        stream.close()
+                        _quiet_native_audio_call(stream.stop_stream)
+                        _quiet_native_audio_call(stream.close)
                     except OSError:
                         pass
-                audio.terminate()
+                _quiet_native_audio_call(audio.terminate)
         except Exception as exc:
             self._emit("error", str(exc))
         finally:
