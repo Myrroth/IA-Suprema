@@ -406,7 +406,9 @@ class ToolExecutor:
             "message": (
                 "O agente concluiu. A Luma recebeu o resultado e deve revisá-lo antes de responder."
                 if task.get("state") == "completed"
-                else "A tarefa foi enviada, mas ainda não terminou. Informe o identificador ao usuário e não alegue conclusão."
+                else "O agente informou uma falha."
+                if task.get("state") == "failed"
+                else "A tarefa continua em andamento; informe isso ao usuário e não alegue conclusão."
             ),
         }, ensure_ascii=False)
 
