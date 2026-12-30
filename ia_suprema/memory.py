@@ -54,11 +54,12 @@ class ConversationMemory:
             )
 
     def recent(self, limit: int = 10) -> list[dict[str, str]]:
+        """Return shared conversation history across every Luma surface/device."""
         limit = min(20, max(1, int(limit)))
         with self._connect() as connection:
             rows = connection.execute(
-                "SELECT role, content FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT ?",
-                (self.session_id, limit),
+                "SELECT role, content FROM messages ORDER BY id DESC LIMIT ?",
+                (limit,),
             ).fetchall()
         return [{"role": role, "content": content} for role, content in reversed(rows)]
 
@@ -138,7 +139,6 @@ class ConversationMemory:
         return result
 
     def clear(self) -> None:
+        """Clear the shared conversation for all Luma surfaces, preserving durable facts."""
         with self._connect() as connection:
-            connection.execute(
-                "DELETE FROM messages WHERE session_id = ?", (self.session_id,)
-            )
+            connection.execute("DELETE FROM messages")
