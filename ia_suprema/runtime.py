@@ -111,7 +111,7 @@ class LocalModelRuntime:
         response_format: dict[str, Any] | None = None,
         *,
         thinking_budget_tokens: int = 0,
-        response_tokens: int = 1600,
+        response_tokens: int = 2200,
     ) -> str:
         """Generate a response with a bounded, per-request reasoning budget."""
         if isinstance(thinking_budget_tokens, bool) or not isinstance(thinking_budget_tokens, int):
