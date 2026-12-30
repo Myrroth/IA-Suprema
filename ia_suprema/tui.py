@@ -579,7 +579,7 @@ class TerminalLuma:
             return
         if self.pending_action is not None:
             action = self.pending_action
-            source = self.pending_action_source or "local"
+            source = getattr(self, "pending_action_source", None) or "local"
             self.pending_action = None
             self.pending_action_source = None
             if source == "remote":
