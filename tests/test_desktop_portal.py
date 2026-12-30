@@ -7,7 +7,7 @@ class DesktopPortalHelpersTests(unittest.TestCase):
     def test_scaled_dimensions_preserves_ratio_and_caps_resolution(self):
         self.assertEqual(scaled_dimensions((1920, 1080)), (960, 540))
         self.assertEqual(scaled_dimensions((1280, 800)), (864, 540))
-        self.assertEqual(scaled_dimensions((800, 600)), (800, 600))
+        self.assertEqual(scaled_dimensions((800, 600)), (720, 540))
 
     def test_scaled_dimensions_rejects_invalid_size(self):
         with self.assertRaises(ValueError):
