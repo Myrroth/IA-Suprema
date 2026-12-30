@@ -893,5 +893,20 @@ class ToolSecurityTests(unittest.TestCase):
         self.assertTrue(report["agents"][1]["wait_timed_out"])
         self.assertIn("não terminou", report["agents"][1]["warning"].lower())
 
+    def test_inspect_window_requires_desktop_opt_in_and_returns_window_metadata(self):
+        tools = ToolExecutor(Settings(approved_roots=[], desktop_access_enabled=False))
+        with self.assertRaisesRegex(SafetyError, "acesso visual ao desktop está desativado"):
+            tools.execute("inspect_window", {"window_name": "Brave"})
+
+        tools.settings.desktop_access_enabled = True
+        with patch(
+            "ia_suprema.tools.inspect_accessible_window",
+            return_value="JANELA: Brave",
+        ) as inspect:
+            result = tools.execute("inspect_window", {"window_name": "Brave"})
+
+        self.assertEqual(result, "JANELA: Brave")
+        inspect.assert_called_once_with(window_name="Brave")
+
 if __name__ == "__main__":
     unittest.main()
