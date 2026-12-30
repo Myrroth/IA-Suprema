@@ -34,7 +34,7 @@ ALLOWED_TOOLS = {
 SECRET_PATTERNS = [
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----", re.I),
     re.compile(r"\b(?:api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret)\s*[:=]\s*\S+", re.I),
-    re.compile(r"\b(?:senha|password|passphrase)\b.{0,32}(?:é|e|=|:)\s*['"`]?\S+", re.I),
+    re.compile(r"""\b(?:senha|password|passphrase)\b.{0,32}(?:é|e|=|:)\s*['"`]?\S+""", re.I),
     re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{16,}", re.I),
     re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I),
 ]
