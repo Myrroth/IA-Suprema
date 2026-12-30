@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import json
 import ssl
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 
 TOKEN_FILE = Path.home() / ".config" / "ia-suprema" / "luma-internal-token"
@@ -76,9 +77,80 @@ class LumaTaskClient:
             payload={"prompt": prompt, "agent_id": agent_id},
         )
 
-    def get_task(self, task_id: str) -> dict[str, Any] | None:
+    def get_task(self, task_id: str, *, timeout: int = 8) -> dict[str, Any] | None:
         if not task_id or len(task_id) != 12:
             raise ValueError("Identificador de tarefa inválido.")
-        result = self._request("/api/internal/luma/tasks/" + urllib.parse.quote(task_id, safe=""))
+        result = self._request(
+            "/api/internal/luma/tasks/" + urllib.parse.quote(task_id, safe=""),
+            timeout=max(2, min(15, int(timeout))),
+        )
         task = result.get("task")
         return task if isinstance(task, dict) else None
+
+    def resolve_permission(
+        self, task_id: str, permission_id: str, option_id: str
+    ) -> None:
+        if not task_id or len(task_id) != 12 or not permission_id or len(permission_id) != 12:
+            raise ValueError("Identificador de tarefa ou permissão inválido.")
+        if not option_id or len(option_id) > 160:
+            raise ValueError("Opção de autorização inválida.")
+        path = (
+            "/api/internal/luma/tasks/" + urllib.parse.quote(task_id, safe="")
+            + "/permissions/" + urllib.parse.quote(permission_id, safe="")
+        )
+        result = self._request(path, payload={"option_id": option_id}, timeout=8)
+        if not result.get("ok"):
+            raise RuntimeError("O Cérebro não confirmou a decisão de autorização.")
+
+    def wait_for_task(
+        self,
+        task_id: str,
+        *,
+        permission_handler: Callable[[dict[str, Any]], bool] | None = None,
+        timeout: int = 1860,
+        poll_interval: float = 2.0,
+    ) -> dict[str, Any]:
+        """Wait for a delegated task and relay every external permission to Luma's UI.
+
+        Missing UI approval handlers fail closed: only a reject-once option is selected.
+        """
+        if not task_id or len(task_id) != 12:
+            raise ValueError("Identificador de tarefa inválido.")
+        deadline = time.monotonic() + max(1, min(1860, int(timeout)))
+        handled_permissions: set[str] = set()
+
+        while True:
+            task = self.get_task(task_id)
+            if task is None:
+                raise RuntimeError(f"A tarefa delegada {task_id} não foi encontrada no Cérebro.")
+
+            for permission in task.get("pending_permissions", []):
+                permission_id = str(permission.get("id", ""))
+                if not permission_id or permission_id in handled_permissions:
+                    continue
+                handled_permissions.add(permission_id)
+
+                payload = permission.get("payload") or {}
+                options = payload.get("options") or []
+                allow = next((item for item in options if item.get("kind") == "allow_once"), None)
+                reject = next((item for item in options if item.get("kind") == "reject_once"), None)
+
+                approved = False
+                if allow is not None and permission_handler is not None:
+                    try:
+                        approved = bool(permission_handler(permission))
+                    except Exception:
+                        approved = False
+
+                selected = allow if approved else reject
+                if selected is None:
+                    # Never improvise an approval when the protocol offers no safe option.
+                    continue
+                self.resolve_permission(task_id, permission_id, str(selected.get("optionId", "")))
+
+            state = str(task.get("state", ""))
+            if state in {"completed", "failed", "merged"}:
+                return task
+            if time.monotonic() >= deadline:
+                return {**task, "wait_timed_out": True}
+            time.sleep(max(0.25, min(10.0, float(poll_interval))))
