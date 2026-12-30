@@ -71,6 +71,8 @@ class TerminalInterfaceTests(unittest.TestCase):
     def test_ctrl_v_attaches_clipboard_image_for_next_message(self):
         app = TerminalLuma.__new__(TerminalLuma)
         app.input_buffer = "O que aparece nesta imagem?"
+        app._paste_active = False
+        app._escape_buffer = ""
         app.pending_action = None
         app.pending_permission = None
         app.messages = []
