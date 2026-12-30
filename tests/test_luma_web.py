@@ -39,9 +39,10 @@ class LumaWebServiceTests(unittest.TestCase):
             with patch("ia_suprema.web.luma.DEFAULT_DB", db), \
                  patch("ia_suprema.web.luma.LocalModelRuntime"):
                 service = LumaWebService(FakeManager(tmp), FakeBrain())
-                service.memory.add("user", "mensagem do desktop")
+                service.memory.record_chat_message("user", "mensagem do desktop")
                 other = type(service.memory)(db)
-                other.add("assistant", "resposta em outra interface")
+                other.record_chat_message("assistant", "resposta em outra interface")
+                service.memory.add("user", "[RESULTADO DA FERRAMENTA: privado]")
                 self.assertEqual(
                     [item["content"] for item in service.history()],
                     ["mensagem do desktop", "resposta em outra interface"],
@@ -57,6 +58,23 @@ class LumaWebServiceTests(unittest.TestCase):
                 task = service.tools.task_reader("0123456789ab")
                 self.assertEqual(task["state"], "completed")
 
+
+
+    def test_web_chat_persists_only_user_and_final_luma_messages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "memory.sqlite3"
+            with patch("ia_suprema.web.luma.DEFAULT_DB", db), \
+                 patch("ia_suprema.web.luma.LocalModelRuntime"), \
+                 patch("ia_suprema.web.luma.SupremaAgent") as agent_cls:
+                agent_cls.return_value.respond.return_value = {
+                    "kind": "message", "text": "Resposta final da Luma."
+                }
+                service = LumaWebService(FakeManager(tmp), FakeBrain())
+                service.respond("Pergunta do usuário.")
+                self.assertEqual(service.history(), [
+                    {"role": "user", "content": "Pergunta do usuário."},
+                    {"role": "assistant", "content": "Resposta final da Luma."},
+                ])
 
 if __name__ == "__main__":
     unittest.main()
