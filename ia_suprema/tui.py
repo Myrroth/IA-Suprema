@@ -45,9 +45,9 @@ class TerminalLuma:
         self.tools.task_merger = self.task_client.merge_task if bridge_ready else None
         self.agent = SupremaAgent(self.runtime, self.memory, self.tools)
         bridge_message = (
-            "Cérebro central conectado: delegação e integração local disponíveis."
+            "Cérebro central conectado: ponte de tarefas disponível; agentes serão detectados antes de cada delegação."
             if bridge_ready else
-            "Cérebro central offline: conversa local disponível; delegação e integração indisponíveis."
+            "Cérebro central offline: conversa local disponível; delegação temporariamente indisponível."
         )
         self.messages = [
             ChatLine("system", "Luma pronta. Converse em português; Esc ou Ctrl+C encerram."),
@@ -362,11 +362,16 @@ class TerminalLuma:
     def _show_action(self, action: dict[str, Any]) -> None:
         self.pending_action = action
         self.status = "AGUARDANDO AUTORIZAÇÃO"
+        preview_limit = 8000 if action.get("tool") == "delegate_code_task" else 900
+        preview_label = (
+            "Pacote completo de transferência (revise antes de enviar):"
+            if action.get("tool") == "delegate_code_task" else "Argumentos:"
+        )
         self.messages.append(ChatLine(
             "action",
             f"{action.get('reason', 'A Luma solicitou uma ação.')}\n"
             f"Ferramenta: {action.get('tool', 'desconhecida')}\n"
-            f"Argumentos: {self._display_value(action.get('arguments', {}))}\n\n"
+            f"{preview_label} {self._display_value(action.get('arguments', {}), limit=preview_limit)}\n\n"
             "Pressione Y para permitir ou N para recusar.",
         ))
 
@@ -497,7 +502,7 @@ class TerminalLuma:
         for offset, line in enumerate(input_lines):
             prefix = "› " if offset == 0 else "  "
             self._safe_add(screen, input_start + offset, 2, prefix + line, cyan)
-        bridge_label = "delegação online" if getattr(self, "bridge_ready", False) else "delegação offline"
+        bridge_label = "ponte do Cérebro conectada" if getattr(self, "bridge_ready", False) else "ponte do Cérebro offline"
         self._safe_add(screen, height - 1, 2, f"Luma • modelo local • memória local • {bridge_label}", muted)
         try:
             last_line_length = len(input_lines[-1])
