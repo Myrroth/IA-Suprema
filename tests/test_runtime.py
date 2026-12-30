@@ -7,7 +7,7 @@ from ia_suprema.runtime import LocalModelRuntime
 
 
 class RuntimeReasoningTests(unittest.TestCase):
-    def _run_chat(self, supported: bool, budget: int):
+    def _run_chat(self, supported: bool, budget: int, response_tokens: int = 1600):
         runtime = LocalModelRuntime(Settings())
         runtime.reasoning_supported = supported
         response = Mock()
@@ -21,6 +21,7 @@ class RuntimeReasoningTests(unittest.TestCase):
             result = runtime.chat(
                 [{"role": "user", "content": "Analise este problema."}],
                 thinking_budget_tokens=budget,
+                response_tokens=response_tokens,
             )
         request = urlopen.call_args.args[0]
         payload = json.loads(request.data.decode("utf-8"))
@@ -31,21 +32,21 @@ class RuntimeReasoningTests(unittest.TestCase):
         self.assertEqual(result, "{\"kind\":\"message\",\"text\":\"ok\"}")
         self.assertEqual(payload["thinking_budget_tokens"], 768)
         self.assertNotIn("chat_template_kwargs", payload)
-        self.assertEqual(payload["max_tokens"], 1280)
+        self.assertEqual(payload["max_tokens"], 2368)
         self.assertEqual(payload["temperature"], 0.6)
         self.assertEqual(payload["top_k"], 20)
 
     def test_simple_request_can_disable_thinking_without_extra_tokens(self):
         _result, payload = self._run_chat(supported=True, budget=0)
         self.assertEqual(payload["thinking_budget_tokens"], 0)
-        self.assertEqual(payload["max_tokens"], 512)
+        self.assertEqual(payload["max_tokens"], 1600)
         self.assertEqual(payload["temperature"], 0.25)
 
     def test_older_llama_cpp_uses_compatible_template_toggle(self):
         _result, payload = self._run_chat(supported=False, budget=256)
         self.assertEqual(payload["chat_template_kwargs"], {"enable_thinking": True})
         self.assertNotIn("thinking_budget_tokens", payload)
-        self.assertEqual(payload["max_tokens"], 768)
+        self.assertEqual(payload["max_tokens"], 1856)
 
     def test_reasoning_budget_rejects_invalid_values(self):
         runtime = LocalModelRuntime(Settings())
@@ -55,6 +56,10 @@ class RuntimeReasoningTests(unittest.TestCase):
             runtime.chat([], thinking_budget_tokens=2049)
         with self.assertRaises(ValueError):
             runtime.chat([], thinking_budget_tokens=True)
+        with self.assertRaises(ValueError):
+            runtime.chat([], response_tokens=100)
+        with self.assertRaises(ValueError):
+            runtime.chat([], response_tokens=4000)
 
     def test_reasoning_support_requires_both_runtime_controls(self):
         with patch(

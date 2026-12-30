@@ -111,6 +111,7 @@ class LocalModelRuntime:
         response_format: dict[str, Any] | None = None,
         *,
         thinking_budget_tokens: int = 0,
+        response_tokens: int = 1600,
     ) -> str:
         """Generate a response with a bounded, per-request reasoning budget."""
         if isinstance(thinking_budget_tokens, bool) or not isinstance(thinking_budget_tokens, int):
@@ -118,9 +119,15 @@ class LocalModelRuntime:
         if not 0 <= thinking_budget_tokens <= 2048:
             raise ValueError("thinking_budget_tokens precisa ficar entre 0 e 2048.")
 
-        # Keep simple exchanges cheap. Complex prompts can spend a bounded
-        # reasoning budget, with extra room reserved for the final JSON answer.
-        max_tokens = max(512, thinking_budget_tokens + 512)
+        if isinstance(response_tokens, bool) or not isinstance(response_tokens, int):
+            raise ValueError("response_tokens precisa ser um inteiro.")
+        if not 256 <= response_tokens <= 3072:
+            raise ValueError("response_tokens precisa ficar entre 256 e 3072.")
+
+        # Reasoning and the visible answer both consume the generation budget.
+        # Reserve a substantial answer space even for ordinary questions; long
+        # requests receive a larger, still bounded output allowance.
+        max_tokens = min(4096, thinking_budget_tokens + response_tokens)
         payload = {
             "model": "local",
             "messages": messages,
