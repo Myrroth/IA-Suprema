@@ -203,5 +203,17 @@ class DesktopAccessibilityTests(unittest.TestCase):
         self.assertFalse(first.action_interface.called)
         self.assertFalse(second.action_interface.called)
 
+
+    def test_can_clear_a_non_sensitive_text_field(self):
+        entry = ActionNode("Pesquisar", "entry")
+        window = FakeNode("Brave", "frame", children=[entry])
+        FakeRegistry.desktop = FakeNode(role="desktop", children=[window])
+
+        control_accessible_desktop(
+            "Brave", "Pesquisar", "set_text", "",
+            accessibility_module=FakeAtspi,
+        )
+        self.assertEqual(entry.editable_interface.value, "")
+
 if __name__ == "__main__":
     unittest.main()
