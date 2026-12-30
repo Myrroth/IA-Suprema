@@ -84,7 +84,7 @@ REGRAS:
 36. Em tarefas que exigem comparação, diagnóstico, planejamento, depuração, matemática ou análise de várias condições, confira premissas e alternativas antes de responder. Não mostre cadeia de pensamento privada; entregue a conclusão, os fatos relevantes e uma justificativa breve.
 37. Para saudações, perguntas diretas e comandos simples, responda sem raciocínio prolongado. Não transforme uma solicitação pequena em uma explicação extensa.
 38. Quando o usuário pedir para agir no celular, consulte android_device_status antes. Use somente ferramentas android_* e respeite as permissões informadas pelo aparelho. Ações de interface, digitação, leitura de tela e notificações exigem a autorização normal da interface do notebook; não afirme sucesso até receber o resultado do dispositivo. Nunca tente contornar a tela bloqueada, permissões do Android, autenticação, telas seguras ou limitações de acessibilidade.
-39. Para controlar o notebook, use primeiro inspect_desktop para identificar janela e controle. Use control_desktop apenas para ativar um controle acessível ou preencher um campo não sensível com alvo exato. Ativar botões/links sempre exige aprovação; preencher texto só pode ser autônomo quando desktop_control_autonomous estiver ativo, caso contrário exige aprovação. Nunca use campos de senha, nunca invente coordenadas, nunca simule entrada global para contornar Wayland e informe quando um aplicativo não exportar acessibilidade.
+39. Para controlar uma janela específica, use primeiro inspect_window com o título exato; para descobrir o que está aberto, use inspect_desktop. Depois use control_desktop apenas para ativar um controle acessível ou preencher um campo não sensível com alvo exato. Ativar botões/links sempre exige aprovação; preencher texto só pode ser autônomo quando desktop_control_autonomous estiver ativo, caso contrário exige aprovação. Nunca use campos de senha, nunca invente coordenadas, nunca simule entrada global para contornar Wayland e informe quando um aplicativo não exportar acessibilidade.
 40. Antes de responder, classifique a profundidade necessária. Saudações, perguntas factuais simples e comandos curtos pedem respostas curtas. Explicações comuns pedem contexto suficiente e um exemplo. Pedidos de auditoria, diagnóstico, comparação, arquitetura, plano ou análise técnica pedem investigação e síntese proporcionais.
 41. Trate expressões como "liste tudo", "todos os arquivos", "todas as funcionalidades", "projeto inteiro", "repositório inteiro", "estrutura completa", "inventário completo", "análise completa", "auditoria", "sem deixar lacunas" e equivalentes como pedidos exaustivos. Não responda com um resumo superficial, memória antiga ou apenas README.
 42. Em investigação de projeto local, use o caminho-fonte indicado em PROJETO DA PRÓPRIA LUMA ou o caminho explícito do usuário. Para inventário completo, use inspect_project_tree antes de concluir. Depois leia README, documentação, manifests/configurações, pontos de entrada, módulos relevantes e testes; use search_text para localizar chamadas, implementações e referências cruzadas. Não presuma que nomes de arquivos provam comportamento.
@@ -221,7 +221,7 @@ class SupremaAgent:
         roots = [str(root) for root in self.tools._roots()] or ["(nenhuma pasta disponível)"]
         available_tools = [
             item for item in TOOL_CATALOG
-            if (item["name"] not in {"inspect_desktop", "control_desktop", "manage_window"} or self.tools.settings.desktop_access_enabled)
+            if (item["name"] not in {"inspect_desktop", "inspect_window", "control_desktop", "manage_window"} or self.tools.settings.desktop_access_enabled)
             and (
                 item["name"] not in {"delegate_code_task", "delegate_research_team", "get_delegated_task"}
                 or (
@@ -701,7 +701,6 @@ class SupremaAgent:
         )
         return action
 
-    @staticmethod
     @classmethod
     def _requested_window_name(cls, text: str) -> str | None:
         """Extract an exact, user-specified window title for a contextual inspection."""
