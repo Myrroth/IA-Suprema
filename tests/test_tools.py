@@ -579,5 +579,35 @@ class ToolSecurityTests(unittest.TestCase):
             outside.cleanup()
 
 
+    def test_delegate_code_task_waits_and_returns_agent_result_to_luma(self):
+        task = {
+            "id": "0123456789ab", "state": "queued", "agent_id": "goose",
+            "branch": "ia-suprema/task-0123456789ab",
+        }
+        completed = {
+            "id": "0123456789ab", "state": "completed", "agent_id": "goose",
+            "branch": "ia-suprema/task-0123456789ab",
+            "result": "Implementação concluída.", "diff_check": "passed",
+            "diff": "diff --git a/file b/file",
+        }
+        self.tools.task_submitter = lambda prompt, agent_id: {"task": task}
+        seen = {}
+        def wait(task_id, *, permission_handler=None):
+            seen["task_id"] = task_id
+            seen["permission_handler"] = permission_handler
+            return completed
+        handler = lambda permission: True
+        self.tools.task_waiter = wait
+        self.tools.task_permission_handler = handler
+
+        result = self.tools._tool_delegate_code_task("Revise e corrija o projeto", "goose")
+        payload = __import__("json").loads(result)
+
+        self.assertEqual(seen["task_id"], "0123456789ab")
+        self.assertIs(seen["permission_handler"], handler)
+        self.assertEqual(payload["state"], "completed")
+        self.assertEqual(payload["result"], "Implementação concluída.")
+        self.assertEqual(payload["diff_check"], "passed")
+
 if __name__ == "__main__":
     unittest.main()
