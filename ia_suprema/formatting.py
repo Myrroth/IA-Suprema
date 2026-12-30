@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import textwrap
 
 
 _INLINE_MARKERS = (
@@ -99,16 +100,98 @@ def _inline_segments(text: str, *, streaming: bool = False,
     return parts
 
 
-def markdown_segments(text: str, *, streaming: bool = False) -> list[tuple[str, tuple[str, ...]]]:
+
+def _table_cells(line: str) -> list[str]:
+    value = line.strip()
+    if value.startswith("|"):
+        value = value[1:]
+    if value.endswith("|"):
+        value = value[:-1]
+    return [cell.strip() for cell in value.split("|")]
+
+
+def _is_table_delimiter(line: str) -> bool:
+    cells = _table_cells(line)
+    return bool(cells) and all(
+        re.fullmatch(r":?-{3,}:?", cell.replace(" ", "")) is not None
+        for cell in cells
+    )
+
+
+def _render_table(rows: list[list[str]], width: int) -> list[tuple[str, tuple[str, ...]]]:
+    if not rows:
+        return []
+    columns = max(len(row) for row in rows)
+    rows = [row + [""] * (columns - len(row)) for row in rows]
+    available = max(columns * 3, width - (3 * columns + 1))
+    widths = [max(3, min(40, max(len(row[col]) for row in rows))) for col in range(columns)]
+    while sum(widths) > available:
+        candidates = [i for i, size in enumerate(widths) if size > 3]
+        if not candidates:
+            break
+        widest = max(candidates, key=lambda i: widths[i])
+        widths[widest] -= 1
+
+    output: list[tuple[str, tuple[str, ...]]] = []
+
+    def emit(row: list[str], heading: bool = False) -> None:
+        wrapped = [
+            textwrap.wrap(cell, width=widths[i], break_long_words=True, break_on_hyphens=False)
+            or [""]
+            for i, cell in enumerate(row)
+        ]
+        for line_no in range(max(map(len, wrapped))):
+            cells = [
+                (wrapped[i][line_no] if line_no < len(wrapped[i]) else "").ljust(widths[i])
+                for i in range(columns)
+            ]
+            _append(output, "│ " + " │ ".join(cells) + " │",
+                    ("md_heading",) if heading else ())
+            _append(output, "\n", ())
+
+    emit(rows[0], heading=True)
+    _append(output, "├" + "┼".join("─" * (size + 2) for size in widths) + "┤", ("md_rule",))
+    _append(output, "\n", ())
+    for row in rows[1:]:
+        emit(row)
+    return output
+
+
+def markdown_segments(text: str, *, streaming: bool = False, width: int = 100) -> list[tuple[str, tuple[str, ...]]]:
     """Return visible text chunks paired with Tk Text style tags."""
     result: list[tuple[str, tuple[str, ...]]] = []
     in_code_block = False
 
-    for raw_line in text.splitlines(keepends=True):
+    raw_lines = text.splitlines(keepends=True)
+    line_index = 0
+    while line_index < len(raw_lines):
+        raw_line = raw_lines[line_index]
         has_newline = raw_line.endswith("\n")
         line = raw_line[:-1] if has_newline else raw_line
         if line.endswith("\r"):
             line = line[:-1]
+
+        if (
+            not in_code_block
+            and "|" in line
+            and line_index + 1 < len(raw_lines)
+            and "|" in raw_lines[line_index + 1]
+            and _is_table_delimiter(raw_lines[line_index + 1].rstrip("\r\n"))
+        ):
+            header_cells = _table_cells(line)
+            delimiter_cells = _table_cells(raw_lines[line_index + 1])
+            if len(header_cells) == len(delimiter_cells):
+                table_rows = [header_cells]
+                line_index += 2
+                while line_index < len(raw_lines):
+                    candidate = raw_lines[line_index].rstrip("\r\n")
+                    if "|" not in candidate or candidate.lstrip().startswith(chr(96) * 3):
+                        break
+                    table_rows.append(_table_cells(candidate))
+                    line_index += 1
+                for value, tags in _render_table(table_rows, max(12, width)):
+                    _append(result, value, tags)
+                continue
 
         if re.match(r"^\s{0,3}" + chr(96) * 3, line):
             in_code_block = not in_code_block
@@ -151,6 +234,7 @@ def markdown_segments(text: str, *, streaming: bool = False) -> list[tuple[str, 
             _append(result, value, block_tags + inline_tags)
         if has_newline:
             _append(result, "\n", block_tags)
+        line_index += 1
 
     return result
 
