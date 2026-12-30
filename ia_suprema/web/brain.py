@@ -520,6 +520,14 @@ class BrainService:
                      {"optionId":"decline","name":"Recusar","kind":"reject_once"}]
         else:
             options=[{"optionId":"decline","name":"Recusar","kind":"reject_once"}]
+        if method == "session/request_permission" and not {
+            "allow_once", "reject_once"
+        }.issubset({item.get("kind") for item in options}):
+            self.store.event(task_id, "permission_unavailable", {
+                "provider": provider, "method": method,
+                "message": "O agente não ofereceu opções seguras de permitir uma vez e recusar.",
+            })
+            return {"outcome": "cancelled"}
         future=asyncio.get_running_loop().create_future()
         self.pending[pid]=(task_id,future,{"provider":provider,"method":method,"options":options})
         payload={"request":params,"options":options}
