@@ -169,9 +169,11 @@ def inspect_accessible_window(
     max_depth: int = MAX_ACCESSIBLE_DEPTH,
 ) -> str:
     """Inspect one exact AT-SPI window, exposing only bounded, privacy-safe metadata."""
-    window_name = _clean_label(window_name, 100)
-    if not window_name:
-        raise RuntimeError("Informe o nome exato da janela para inspecionar.")
+    if not isinstance(window_name, str):
+        raise RuntimeError("O nome da janela deve ser um texto.")
+    window_name = _clean_label(window_name, 101)
+    if not window_name or len(window_name) > 100:
+        raise RuntimeError("Informe o nome exato da janela com até 100 caracteres.")
 
     if accessibility_module is None:
         try:
