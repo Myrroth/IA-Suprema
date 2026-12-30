@@ -643,8 +643,8 @@ class AgentFlowTests(unittest.TestCase):
         agent.execute_approved.assert_called_once()
         self.assertIn("delegate_code_task", AUTONOMOUS_TOOL_NAMES)
 
-    def test_illuminati_spelling_variants_trigger_historical_source_search(self):
-        agent, runtime = self.make_agent([message("A resposta virá após a pesquisa.")])
+    def test_illuminati_history_requests_are_delegated_to_two_research_agents(self):
+        agent, runtime = self.make_agent([message("A síntese virá após a pesquisa.")])
         for question in (
             "O que você sabe sobre o culto dos Illuminati?",
             "O que você sabe sobre o culto dos illuminates?",
@@ -654,12 +654,17 @@ class AgentFlowTests(unittest.TestCase):
                 agent._pending_action = None
                 action = agent.respond(question)
                 self.assertEqual(action["kind"], "action")
-                self.assertEqual(action["tool"], "web_search")
-                self.assertLessEqual(len(action["arguments"]["query"]), 400)
-                self.assertIn("Adam Weishaupt", action["arguments"]["query"])
-                self.assertIn("1785", action["arguments"]["query"])
-                self.assertIn("teorias conspiratórias", action["arguments"]["query"])
+                self.assertEqual(action["tool"], "delegate_research_team")
+                self.assertEqual(action["arguments"]["agent_ids"], "auto")
+                prompt = action["arguments"]["prompt"]
+                self.assertIn("Adam Weishaupt", prompt)
+                self.assertIn("1776", prompt)
+                self.assertIn("1784", prompt)
+                self.assertIn("fontes primárias", prompt)
+                self.assertIn("teorias conspiratórias modernas", prompt)
+                self.assertIn("Pergunta original do usuário", prompt)
         self.assertEqual(runtime.calls, 0)
+
 
     def test_system_prompt_rejects_absence_of_context_as_evidence_of_nonexistence(self):
         agent, _runtime = self.make_agent([message("Resposta.")])
