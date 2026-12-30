@@ -636,7 +636,9 @@ class TerminalLuma:
             _permission, event, decision = self.pending_permission
             decision["approved"] = True
             self.pending_permission = None
+            self._set_voice_confirmation(False)
             event.set()
+            self._speak("Permissão concedida.")
             self.status = "AGENTE AUXILIAR AUTORIZADO UMA VEZ"
             self.messages.append(ChatLine("system", "Permissão concedida uma única vez."))
             return
@@ -646,6 +648,7 @@ class TerminalLuma:
         source = getattr(self, "pending_action_source", None) or "local"
         self.pending_action = None
         self.pending_action_source = None
+        self._set_voice_confirmation(False)
         self.busy = True
         self.status = f"EXECUTANDO {action.get('tool', 'FERRAMENTA').upper()}"
 
@@ -673,7 +676,9 @@ class TerminalLuma:
             _permission, event, decision = self.pending_permission
             decision["approved"] = False
             self.pending_permission = None
+            self._set_voice_confirmation(False)
             event.set()
+            self._speak("Permissão recusada.")
             self.status = "PERMISSÃO RECUSADA"
             self.messages.append(ChatLine("system", "Permissão recusada."))
             return
@@ -682,6 +687,7 @@ class TerminalLuma:
             source = getattr(self, "pending_action_source", None) or "local"
             self.pending_action = None
             self.pending_action_source = None
+            self._set_voice_confirmation(False)
             if source == "remote":
                 self.busy = True
                 self.status = "RECUSANDO AÇÃO REMOTA"
@@ -700,10 +706,13 @@ class TerminalLuma:
             answer = "Ação recusada; nenhuma alteração foi executada."
             self.messages.append(ChatLine("assistant", answer))
             self._record_visible_message("assistant", answer)
+            self._speak(answer)
 
     def _show_action(self, action: dict[str, Any], source: str = "local") -> None:
         self.pending_action = action
         self.pending_action_source = source
+        self._set_voice_confirmation(True)
+        self._speak("Preciso da sua autorização. Diga confirmar ação ou cancelar ação.")
         self.status = "AGUARDANDO AUTORIZAÇÃO"
         preview_limit = 16000 if action.get("tool") == "delegate_code_task" else 900
         preview_label = (
@@ -728,6 +737,7 @@ class TerminalLuma:
                 answer = str(payload.get("text", "")).strip() or "Não recebi uma resposta."
                 self.messages.append(ChatLine("assistant", answer))
                 self._record_visible_message("assistant", answer)
+                self._speak(answer)
                 self.status = "PRONTA"
         elif kind == "action_result":
             self.busy = False
@@ -741,6 +751,7 @@ class TerminalLuma:
                 if answer:
                     self.messages.append(ChatLine("assistant", answer))
                     self._record_visible_message("assistant", answer)
+                    self._speak(answer)
                 self.status = "PRONTA"
         elif kind == "local_resume":
             self.busy = False
@@ -762,18 +773,23 @@ class TerminalLuma:
                 self._last_remote_action_id = payload.get("action_id")
             else:
                 self._sync_visible_history()
+                self._speak(str(payload.get("text", "")))
+                self._set_voice_confirmation(False)
                 self.status = "PRONTA"
         elif kind == "remote_action_error":
             self.busy = False
             action, error = payload
             self.pending_action = None
             self.pending_action_source = None
+            self._set_voice_confirmation(False)
             self._last_remote_action_id = None
             self.messages.append(ChatLine("error", str(error)))
             self.status = "PONTE REMOTA INDISPONÍVEL"
         elif kind == "permission":
             permission, event, decision = payload
             self.pending_permission = (permission, event, decision)
+            self._set_voice_confirmation(True)
+            self._speak("O agente auxiliar solicitou uma permissão. Diga confirmar ação ou cancelar ação.")
             request = permission.get("payload") or {}
             details = request.get("request") or request
             self.status = "AUTORIZAÇÃO DO AGENTE AUXILIAR"
@@ -910,6 +926,7 @@ class TerminalLuma:
                         pass
                     self._last_history_sync = now
                 self._poll_remote_action(now)
+                self._poll_voice_events()
                 while True:
                     try:
                         kind, payload = self.events.get_nowait()
@@ -934,6 +951,8 @@ class TerminalLuma:
         self.runtime.start()
         self.status = "PRONTA"
         try:
+            if self.settings.voice_autostart:
+                self._start_voice()
             curses.wrapper(self._loop)
         finally:
             if self.pending_permission is not None:
@@ -941,6 +960,8 @@ class TerminalLuma:
                 decision["approved"] = False
                 event.set()
             self.agent.cancel_chain()
+            if self.voice_controller is not None:
+                self.voice_controller.stop()
             self.runtime.stop()
 
 
