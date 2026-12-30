@@ -171,6 +171,28 @@ class TerminalInterfaceTests(unittest.TestCase):
             "Como funciona o Copilot?"
         ))
 
+    def test_explicit_agent_request_creates_a_pending_approval_action(self):
+        agent = SupremaAgent.__new__(SupremaAgent)
+        agent.tools = Mock()
+        agent.memory = Mock()
+        agent._action_count = 0
+        agent.max_actions_per_task = 8
+        agent._pending_action = None
+        agent._prepare_agent_handoff = Mock(side_effect=lambda action: action)
+
+        action = agent._request_agent_delegation(
+            "Consulte o Codex para revisar esta implementação.",
+            "codex",
+        )
+
+        self.assertEqual(action["kind"], "action")
+        self.assertEqual(action["tool"], "delegate_code_task")
+        self.assertEqual(action["arguments"]["agent_id"], "codex")
+        self.assertIs(agent._pending_action, action)
+        self.assertEqual(agent._action_count, 1)
+        self.assertEqual(agent.tools.validate.call_count, 2)
+        self.assertTrue(agent._prepare_agent_handoff.called)
+
     def test_agent_handoff_contains_recent_conversation_and_project_state(self):
         agent = SupremaAgent.__new__(SupremaAgent)
         agent.memory = Mock()
