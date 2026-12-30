@@ -245,14 +245,25 @@ class TerminalLuma:
 
     def _poll_remote_action(self, now: float | None = None) -> None:
         """Surface mobile-originated actions in the terminal; phone never approves them."""
+        now = time.monotonic() if now is None else now
+        if not self.bridge_ready:
+            last_probe = getattr(self, "_last_bridge_probe", 0.0)
+            if now - last_probe >= 5.0:
+                self._last_bridge_probe = now
+                try:
+                    self.bridge_ready = bool(
+                        self.task_client.available and self.task_client.server_ready()
+                    )
+                except Exception:
+                    self.bridge_ready = False
+            if not self.bridge_ready:
+                return
         if (
-            not self.bridge_ready
-            or self.busy
+            self.busy
             or self.pending_action is not None
             or self.pending_permission is not None
         ):
             return
-        now = time.monotonic() if now is None else now
         last_poll = getattr(self, "_last_remote_poll", 0.0)
         if now - last_poll < 1.0:
             return
