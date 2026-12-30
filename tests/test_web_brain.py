@@ -37,6 +37,35 @@ class SharedMemoryTests(unittest.TestCase):
             self.assertTrue(second.forget("PROJETO ATUAL"))
             self.assertEqual(second.facts(), [])
 
+    def test_research_task_prompt_omits_shared_memory_but_code_tasks_keep_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            service = BrainService(
+                FakeManager(root), database=root / "brain.sqlite3"
+            )
+            service.store.remember("historico antigo", "CONTEUDO DE MEMORIA QUE NAO DEVE IR PARA PESQUISA")
+            research_task = {
+                "worktree": str(root),
+                "prompt": (
+                    "[EQUIPE DE PESQUISA — SOMENTE LEITURA]\n"
+                    "PAPEL: pesquisador principal\n"
+                    "INVESTIGAÇÃO ORIGINAL:\nInvestigue os Illuminati da Baviera."
+                ),
+            }
+
+            research_prompt = service._task_prompt(research_task)
+            self.assertIn("Investigue os Illuminati da Baviera", research_prompt)
+            self.assertIn("URLs completas", research_prompt)
+            self.assertNotIn("MEMÓRIA COMPARTILHADA", research_prompt)
+            self.assertNotIn("CONTEUDO DE MEMORIA", research_prompt)
+            self.assertLess(len(research_prompt), 3000)
+
+            code_prompt = service._task_prompt({
+                "worktree": str(root), "prompt": "Implemente uma correção."
+            })
+            self.assertIn("MEMÓRIA COMPARTILHADA", code_prompt)
+            self.assertIn("CONTEUDO DE MEMORIA", code_prompt)
+
     def test_memory_rejects_empty_or_oversized_values(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = SharedMemoryStore(Path(tmp) / "brain.sqlite3")
