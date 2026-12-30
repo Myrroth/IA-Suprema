@@ -77,7 +77,7 @@ TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "github_read_file", "description": "Lê um arquivo do repositório remoto GitHub sem alterar nada.", "arguments": {"repo": "proprietario/repositorio", "path": "caminho do arquivo", "ref": "branch, tag ou SHA; vazio usa branch padrão"}},
     {"name": "github_push_branch", "description": "Publica as alterações de uma tarefa Luma concluída e verificada: cria commit no worktree isolado e envia apenas a branch ia-suprema/* para origin. Sempre exige autorização.", "arguments": {"path": "caminho exato do worktree da tarefa", "branch": "branch ia-suprema/* da tarefa", "repo": "proprietario/repositorio", "task_id": "identificador da tarefa concluída e verificada"}},
     {"name": "github_create_pr", "description": "Cria um pull request a partir de branch ia-suprema/* já publicada. Não faz merge. Sempre exige autorização.", "arguments": {"repo": "proprietario/repositorio", "head": "branch ia-suprema/* publicada", "base": "branch de destino", "title": "título do PR", "body": "descrição do PR"}},
-    {"name": "delegate_code_task", "description": "Entrega uma tarefa de programação a um agente auxiliar em um worktree e branch isolados. Use para desenvolver, testar e propor melhorias; nunca faz merge automaticamente. Sempre exige autorização.", "arguments": {"prompt": "instruções e critérios de conclusão", "agent_id": "auto, codex, goose, copilot, kiro ou antigravity"}},
+    {"name": "delegate_code_task", "description": "Envia uma solicitação, análise ou tarefa de programação a um agente auxiliar em worktree isolado; a Luma acompanha e recebe o resultado. Para alterações de código, inclui diff e verificação. Nunca faz merge automaticamente. Sempre exige autorização.", "arguments": {"prompt": "pedido, contexto e critérios de conclusão", "agent_id": "auto, codex, goose, copilot, kiro ou antigravity"}},
     {"name": "get_delegated_task", "description": "Consulta o estado, resultado, eventos e diff de uma tarefa delegada anteriormente.", "arguments": {"task_id": "identificador retornado ao criar a tarefa"}},
 ]
 
@@ -102,6 +102,9 @@ class ToolExecutor:
         # normal local tool boundary when no orchestration backend is attached.
         self.task_submitter = None
         self.task_reader = None
+        # Desktop Luma can wait for the worker and relay one-time approvals in its own UI.
+        self.task_waiter = None
+        self.task_permission_handler = None
 
     def _roots(self) -> list[Path]:
         roots = []
@@ -375,14 +378,38 @@ class ToolExecutor:
         task = result.get("task", result) if isinstance(result, dict) else result
         if not isinstance(task, dict):
             return str(task)[:3000]
+
+        task_id = str(task.get("id", ""))
+        if self.task_waiter is not None and task_id:
+            try:
+                task = self.task_waiter(
+                    task_id, permission_handler=self.task_permission_handler
+                )
+            except Exception as exc:
+                raise SafetyError(
+                    f"A tarefa {task_id} foi enviada, mas a Luma não conseguiu acompanhar o retorno: "
+                    + str(exc)[:500]
+                ) from exc
+
         return json.dumps({
-            "task_id": task.get("id"),
+            "task_id": task.get("id") or task_id,
             "state": task.get("state"),
             "agent_id": task.get("agent_id"),
             "branch": task.get("branch"),
             "worktree": task.get("worktree"),
             "workspace": task.get("workspace"),
-            "message": "Tarefa criada em worktree isolado. Revise a verificação e o diff antes de pedir publicação ou integração.",
+            "result": str(task.get("result", ""))[:12000],
+            "error": str(task.get("error", ""))[:2000],
+            "diff_check": str(task.get("diff_check", ""))[:4000],
+            "diff": str(task.get("diff", ""))[:10000],
+            "wait_timed_out": bool(task.get("wait_timed_out", False)),
+            "message": (
+                "O agente concluiu. A Luma recebeu o resultado e deve revisá-lo antes de responder."
+                if task.get("state") == "completed"
+                else "O agente informou uma falha."
+                if task.get("state") == "failed"
+                else "A tarefa continua em andamento; informe isso ao usuário e não alegue conclusão."
+            ),
         }, ensure_ascii=False)
 
     def _tool_get_delegated_task(self, task_id: str) -> str:

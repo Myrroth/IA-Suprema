@@ -82,5 +82,66 @@ class LumaTaskClientTests(unittest.TestCase):
                 open_url.assert_not_called()
 
 
+    def test_wait_for_task_returns_only_after_worker_completion(self):
+        client = LumaTaskClient()
+        queued = {"id": "0123456789ab", "state": "running", "pending_permissions": []}
+        completed = {
+            "id": "0123456789ab", "state": "completed",
+            "result": "resultado do agente", "diff_check": "passed",
+            "pending_permissions": [],
+        }
+        with patch.object(client, "get_task", side_effect=[queued, completed]), \
+             patch("ia_suprema.web.luma_client.time.sleep") as sleep:
+            result = client.wait_for_task("0123456789ab", timeout=5, poll_interval=0.25)
+        self.assertEqual(result["state"], "completed")
+        self.assertEqual(result["result"], "resultado do agente")
+        sleep.assert_called_once()
+
+    def test_wait_for_task_relays_approval_once_and_then_receives_result(self):
+        client = LumaTaskClient()
+        permission = {
+            "id": "abcdef123456",
+            "provider": "goose",
+            "payload": {"options": [
+                {"optionId": "allow-once", "kind": "allow_once"},
+                {"optionId": "reject-once", "kind": "reject_once"},
+            ]},
+        }
+        waiting = {
+            "id": "0123456789ab", "state": "running",
+            "pending_permissions": [permission],
+        }
+        completed = {
+            "id": "0123456789ab", "state": "completed",
+            "result": "agente concluiu", "pending_permissions": [],
+        }
+        handler = lambda item: item["provider"] == "goose"
+        with patch.object(client, "get_task", side_effect=[waiting, completed]), \
+             patch.object(client, "resolve_permission") as resolve, \
+             patch("ia_suprema.web.luma_client.time.sleep"):
+            result = client.wait_for_task(
+                "0123456789ab", permission_handler=handler,
+                timeout=5, poll_interval=0.25,
+            )
+        self.assertEqual(result["state"], "completed")
+        resolve.assert_called_once_with("0123456789ab", "abcdef123456", "allow-once")
+
+    def test_wait_for_task_rejects_pending_permissions_without_ui_handler(self):
+        client = LumaTaskClient()
+        permission = {
+            "id": "abcdef123456",
+            "payload": {"options": [
+                {"optionId": "allow-once", "kind": "allow_once"},
+                {"optionId": "reject-once", "kind": "reject_once"},
+            ]},
+        }
+        with patch.object(client, "get_task", side_effect=[
+            {"id": "0123456789ab", "state": "running", "pending_permissions": [permission]},
+            {"id": "0123456789ab", "state": "completed", "pending_permissions": []},
+        ]), patch.object(client, "resolve_permission") as resolve, \
+             patch("ia_suprema.web.luma_client.time.sleep"):
+            client.wait_for_task("0123456789ab", timeout=5, poll_interval=0.25)
+        resolve.assert_called_once_with("0123456789ab", "abcdef123456", "reject-once")
+
 if __name__ == "__main__":
     unittest.main()

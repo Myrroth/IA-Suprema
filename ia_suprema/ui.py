@@ -50,6 +50,7 @@ class LumaApp:
         self.tools = self._create_tool_executor()
         self.agent: SupremaAgent | None = None
         self.pending: dict | None = None
+        self.agent_permission_waiting: dict | None = None
         self.image_path: Path | None = None
         self.busy = False
         self._model_lock = threading.RLock()
@@ -999,6 +1000,8 @@ class LumaApp:
         # the client fails closed with a clear message if its token/server is absent.
         tools.task_submitter = self.task_client.submit
         tools.task_reader = self.task_client.get_task
+        tools.task_waiter = self.task_client.wait_for_task
+        tools.task_permission_handler = self._request_agent_permission
         return tools
 
     def add_workspace(self) -> None:
@@ -1504,10 +1507,10 @@ class LumaApp:
                     self._cancel_assistant_stream()
                     self._status("INTERROMPIDA • MICROFONE ATIVO", ACCENT)
                 elif event == "confirm":
-                    if self.pending:
+                    if self.pending or self.agent_permission_waiting:
                         self.approve_action()
                 elif event == "cancel":
-                    if self.pending:
+                    if self.pending or self.agent_permission_waiting:
                         self.reject_action()
                 elif event == "error":
                     self.voice_button.configure(text="Ativar voz", fg=ACCENT)
@@ -1665,6 +1668,7 @@ class LumaApp:
                 "run_safe_command": "Executar diagnóstico permitido",
                 "remember_fact": "Salvar memória",
                 "forget_fact": "Remover memória",
+                "delegate_code_task": "Enviar tarefa a um agente auxiliar e receber a resposta pela Luma",
             }
             detail_labels = {
                 "path": "Local",
@@ -1676,6 +1680,8 @@ class LumaApp:
                 "start_line": "Linha inicial",
                 "end_line": "Linha final",
                 "key": "Memória",
+                "agent_id": "Agente auxiliar",
+                "prompt": "Tarefa que será enviada",
             }
             preview_lines = [
                 result.get("reason", "A Luma precisa da sua autorização."),
@@ -1690,7 +1696,10 @@ class LumaApp:
                     continue
                 label = detail_labels.get(key)
                 if label:
-                    preview_lines.append(f"{label}: {value}")
+                    shown = str(value)
+                    if key == "prompt" and len(shown) > 3500:
+                        shown = shown[:3500] + "\n... prévia reduzida."
+                    preview_lines.append(f"{label}: {shown}")
             if tool in {"edit_text", "replace_file"}:
                 preview_lines.append(
                     "O conteúdo só será alterado após sua autorização; um backup será criado."
@@ -1726,7 +1735,94 @@ class LumaApp:
             self._append_assistant_response(answer)
             self._status("LOCAL • PRONTA", ACCENT)
 
+    def _request_agent_permission(self, permission: dict) -> bool:
+        """Ask the user inside Luma before an auxiliary CLI receives a one-time approval."""
+        event = threading.Event()
+        decision = {"approved": False}
+
+        def present() -> None:
+            try:
+                if not self.root.winfo_exists():
+                    event.set()
+                    return
+                payload = permission.get("payload") or {}
+                request = payload.get("request") or {}
+                details = request.get("toolCall") or request.get("item") or request
+                lines = [
+                    f"Agente auxiliar: {permission.get('provider', 'agente')}",
+                    f"Tipo de solicitação: {permission.get('method', 'autorização')}",
+                ]
+                for key, label in (
+                    ("title", "Ação"), ("command", "Comando"),
+                    ("cwd", "Pasta de trabalho"), ("path", "Arquivo"),
+                    ("filePath", "Arquivo"), ("reason", "Motivo"),
+                    ("description", "Descrição"),
+                ):
+                    value = details.get(key) if isinstance(details, dict) else None
+                    if isinstance(value, (str, int, float)) and str(value).strip():
+                        lines.append(f"{label}: {str(value)[:1800]}")
+                lines.extend([
+                    "",
+                    "O agente está aguardando. Autorizar libera somente esta solicitação.",
+                    "Recusar envia a decisão de negação ao agente.",
+                ])
+                self.agent_permission_waiting = {
+                    "event": event,
+                    "decision": decision,
+                }
+                self._append("action", "\n".join(lines))
+                self._show_hud(
+                    answer="Um agente auxiliar precisa de autorização. Revise a solicitação e decida aqui.",
+                    status="AUTORIZAÇÃO DO AGENTE",
+                )
+                self.action_bar.pack(fill="x", before=self.composer, padx=22, pady=(0, 8))
+                self.approve.configure(text="PERMITIR UMA VEZ", state="normal")
+                self.reject.configure(text="RECUSAR", state="normal")
+                self.send_button.configure(state="disabled")
+                self._status("AGUARDANDO AUTORIZAÇÃO DO AGENTE")
+                self.voice.set_confirmation_pending(True)
+                self.voice.speak("O agente precisa de autorização. Diga confirmar ação ou cancelar ação.")
+            except Exception:
+                decision["approved"] = False
+                event.set()
+
+        try:
+            self.root.after(0, present)
+        except tk.TclError:
+            return False
+        if not event.wait(timeout=540):
+            try:
+                self.root.after(0, lambda: self._finish_agent_permission(False))
+            except tk.TclError:
+                pass
+            return False
+        return bool(decision["approved"])
+
+    def _finish_agent_permission(self, approved: bool) -> None:
+        waiting = self.agent_permission_waiting
+        if waiting is None:
+            return
+        self.agent_permission_waiting = None
+        waiting["decision"]["approved"] = bool(approved)
+        waiting["event"].set()
+        self.voice.set_confirmation_pending(False)
+        self.action_bar.pack_forget()
+        self.approve.configure(text="CONFIRMAR", state="normal")
+        self.reject.configure(text="CANCELAR", state="normal")
+        self.send_button.configure(state="disabled" if self.busy else "normal")
+        if self.busy:
+            self._status("AGENTE TRABALHANDO")
+            self._show_hud(
+                answer="Autorização enviada. A Luma continuará acompanhando a tarefa.",
+                status="AGENTE TRABALHANDO",
+            )
+        else:
+            self._status("LOCAL • PRONTA", ACCENT)
+
     def approve_action(self) -> None:
+        if self.agent_permission_waiting is not None:
+            self._finish_agent_permission(True)
+            return
         if not self.pending or self.busy or not self.agent:
             return
         action, self.pending = self.pending, None
@@ -1734,7 +1830,15 @@ class LumaApp:
         self.action_bar.pack_forget()
         self.busy = True
         self.approve.configure(state="disabled")
-        self._status("EXECUTANDO AÇÃO AUTORIZADA")
+        if action.get("tool") == "delegate_code_task":
+            self._status("AGENTE TRABALHANDO")
+            self._show_hud(
+                answer="Vou encaminhar a tarefa ao agente e trazer a resposta nesta conversa.",
+                status="AGENTE TRABALHANDO",
+            )
+            self.voice.speak("Vou encaminhar a tarefa e trago o resultado aqui.")
+        else:
+            self._status("EXECUTANDO AÇÃO AUTORIZADA")
         threading.Thread(target=self._execute_worker, args=(action,), daemon=True).start()
 
     def _execute_worker(self, action: dict) -> None:
@@ -1743,6 +1847,7 @@ class LumaApp:
                 "result": "Agente indisponível.",
                 "next": {"kind": "message", "text": "Agente indisponível."},
             }
+            outcome["tool"] = action.get("tool", "")
             self.root.after(0, lambda: self._finish_action(outcome))
         except Exception as exc:
             message = str(exc)
@@ -1752,7 +1857,8 @@ class LumaApp:
         self.busy = False
         self.approve.configure(state="normal")
         result = outcome.get("result", "Ação processada.")
-        self._append("result", result)
+        if outcome.get("tool") != "delegate_code_task":
+            self._append("result", result)
         next_step = outcome.get("next", {"kind": "message", "text": ""})
         if next_step.get("kind") == "action":
             self._show_pending_action(next_step)
@@ -1788,6 +1894,9 @@ class LumaApp:
         self._schedule_model_idle_unload()
 
     def reject_action(self) -> None:
+        if self.agent_permission_waiting is not None:
+            self._finish_agent_permission(False)
+            return
         if self.pending:
             self.pending = None
             self.voice.set_confirmation_pending(False)
@@ -1829,6 +1938,8 @@ class LumaApp:
         self._hud_fade_timer = None
         self._hud_pulse_timer = None
         self._idle_unload_timer = None
+        if self.agent_permission_waiting is not None:
+            self._finish_agent_permission(False)
         self.voice.stop()
         self.runtime.stop()
         if self.hud is not None:

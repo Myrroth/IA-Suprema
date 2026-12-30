@@ -253,6 +253,19 @@ def create_app(manager: AgentManager | None = None) -> FastAPI:
         task["result"] = task["result"][:10000]
         return {"task": task}
 
+    @app.post(
+        "/api/internal/luma/tasks/{task_id}/permissions/{permission_id}",
+        dependencies=[Depends(require_internal)],
+    )
+    async def internal_luma_resolve_permission(
+        task_id: str, permission_id: str, payload: BrainPermissionPayload
+    ):
+        try:
+            app.state.brain.resolve_permission(task_id, permission_id, payload.option_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"ok": True}
+
     @app.get("/api/luma/status", dependencies=[Depends(require_login)])
     async def luma_status():
         return await asyncio.to_thread(app.state.luma.status)
