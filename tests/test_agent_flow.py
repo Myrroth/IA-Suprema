@@ -79,6 +79,63 @@ class AgentFlowTests(unittest.TestCase):
         execute.assert_called_once_with("inspect_desktop", {})
         self.assertEqual(runtime.calls, 1)
 
+    def test_visual_screen_request_uses_local_image_input_only_after_opt_in(self):
+        self.tools.settings.screen_capture_enabled = True
+        agent, runtime = self.make_agent([message("A tela mostra o terminal.")])
+        image = "data:image/jpeg;base64,VEVTVA=="
+        screen = {"image_width": 960, "image_height": 540, "logical_width": 1920, "logical_height": 1080}
+        with patch.object(self.tools, "capture_desktop_image", return_value=(image, screen)) as capture:
+            response = agent.respond("Olhe minha tela e descreva o que está acontecendo.")
+        self.assertEqual(response["kind"], "message")
+        self.assertIn("terminal", response["text"])
+        capture.assert_called_once_with()
+        user_messages = [
+            item for item in runtime.message_batches[-1] if item["role"] == "user"
+        ]
+        image_items = [
+            part for item in user_messages if isinstance(item.get("content"), list)
+            for part in item["content"] if part.get("type") == "image_url"
+        ]
+        self.assertEqual(image_items[0]["image_url"]["url"], image)
+        self.assertNotIn(image.split(",", 1)[1], json.dumps([
+            item["content"] for item in self.memory.recent(20)
+        ], ensure_ascii=False))
+
+    def test_visual_control_tool_is_hidden_until_both_portal_permissions_are_enabled(self):
+        agent, _runtime = self.make_agent([message("Resposta.")])
+        self.assertNotIn("control_desktop_visual(", agent._system_message())
+        self.tools.settings.screen_capture_enabled = True
+        self.assertNotIn("control_desktop_visual(", agent._system_message())
+        self.tools.settings.desktop_visual_control_enabled = True
+        self.assertIn("control_desktop_visual(", agent._system_message())
+        self.assertNotIn("control_desktop_visual", AUTONOMOUS_TOOL_NAMES)
+
+    def test_approved_visual_action_is_followed_by_a_fresh_screenshot_verification(self):
+        agent, runtime = self.make_agent([message("A nova tela confirma que a ação foi concluída.")])
+        self.tools.settings.screen_capture_enabled = True
+        self.tools.settings.desktop_visual_control_enabled = True
+        pending = {
+            "kind": "action", "text": "", "tool": "control_desktop_visual",
+            "arguments": {"action": "click", "x": 200, "y": 120, "key": "", "scroll_y": 0},
+            "reason": "Clicar no botão solicitado.",
+        }
+        agent._pending_action = pending
+        image = "data:image/jpeg;base64,U0NSRUVOU0hPVA=="
+        with patch.object(self.tools, "execute", return_value="clique enviado") as execute, \
+             patch.object(self.tools, "capture_desktop_image", return_value=(
+                 image, {"image_width": 960, "image_height": 540, "logical_width": 960, "logical_height": 540}
+             )) as capture:
+            outcome = agent.execute_approved(pending)
+        execute.assert_called_once_with("control_desktop_visual", pending["arguments"])
+        capture.assert_called_once_with()
+        self.assertEqual(outcome["next"]["kind"], "message")
+        self.assertIn("concluída", outcome["next"]["text"])
+        self.assertTrue(any(
+            part.get("type") == "image_url" and part["image_url"]["url"] == image
+            for item in runtime.message_batches[-1] if isinstance(item.get("content"), list)
+            for part in item["content"]
+        ))
+
     def test_explicit_requests_for_longer_explanations_get_larger_output_budget(self):
         for prompt in (
             "Faça um texto maior sobre como funciona uma IA.",
