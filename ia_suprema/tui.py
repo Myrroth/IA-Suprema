@@ -4,6 +4,7 @@ import argparse
 import base64
 import curses
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -572,9 +573,58 @@ class TerminalLuma:
             self._escape_buffer = ""
             self.running = False
 
+    def _scroll_history(self, amount: int) -> None:
+        """Scroll the transcript while keeping the viewport inside its valid range."""
+        width = self.screen.getmaxyx()[1] if self.screen is not None else 80
+        height = self.screen.getmaxyx()[0] if self.screen is not None else 24
+        lines = self._wrapped_messages(width)
+        input_lines = (self.input_buffer.split("\n") or [""])[-3:]
+        input_start = height - 1 - len(input_lines)
+        visible = max(1, input_start - 5)
+        maximum = max(0, len(lines) - visible)
+        self.scroll_offset = min(maximum, max(0, self.scroll_offset + amount))
+
+    def _handle_sgr_mouse_sequence(self, sequence: str) -> bool:
+        """Consume xterm SGR mouse reports; wheel-up/down scroll the chat."""
+        match = re.fullmatch(r"\x1b\[<(\d+);(\d+);(\d+)([Mm])", sequence)
+        if match is None:
+            return False
+        button = int(match.group(1))
+        if button & 64:
+            self._scroll_history(3 if (button & 1) == 0 else -3)
+        return True
+
+    def _handle_mouse_event(self) -> None:
+        """Handle ncurses mouse wheel events without treating them as Escape."""
+        try:
+            event = curses.getmouse()
+        except (curses.error, AttributeError):
+            return
+        if len(event) < 5:
+            return
+        state = event[4]
+        wheel_up = (
+            getattr(curses, "BUTTON4_PRESSED", 0)
+            | getattr(curses, "BUTTON4_CLICKED", 0)
+        )
+        wheel_down = (
+            getattr(curses, "BUTTON5_PRESSED", 0)
+            | getattr(curses, "BUTTON5_CLICKED", 0)
+        )
+        if wheel_up and state & wheel_up:
+            self._scroll_history(3)
+        elif wheel_down and state & wheel_down:
+            self._scroll_history(-3)
+
     def _handle_key(self, key: Any) -> None:
         """Handle regular keys, Kitty CSI-u Shift+Enter and bracketed paste."""
         # get_wch normally returns a string, but accept the raw ASCII code too.
+        if isinstance(key, str) and key.startswith("\x1b[<"):
+            if self._handle_sgr_mouse_sequence(key):
+                return
+            if re.fullmatch(r"\x1b\[<[0-9;]*", key):
+                self._escape_buffer = key
+            return
         if key == 27:
             key = "\x1b"
         paste_start = "\x1b[200~"
@@ -587,12 +637,14 @@ class TerminalLuma:
             return
         if key == curses.KEY_RESIZE:
             return
+        if key == getattr(curses, "KEY_MOUSE", object()):
+            self._handle_mouse_event()
+            return
         if key == curses.KEY_PPAGE:
-            width = self.screen.getmaxyx()[1] if self.screen is not None else 80
-            self.scroll_offset = min(len(self._wrapped_messages(width)), self.scroll_offset + 8)
+            self._scroll_history(8)
             return
         if key == curses.KEY_NPAGE:
-            self.scroll_offset = max(0, self.scroll_offset - 8)
+            self._scroll_history(-8)
             return
 
         if self._paste_active:
@@ -612,6 +664,15 @@ class TerminalLuma:
         if isinstance(key, str):
             if self._escape_buffer:
                 self._escape_buffer += key
+                if self._escape_buffer.startswith("\x1b[<"):
+                    if self._handle_sgr_mouse_sequence(self._escape_buffer):
+                        self._escape_buffer = ""
+                    elif re.fullmatch(r"\x1b\[<[0-9;]*", self._escape_buffer):
+                        return
+                    else:
+                        # Ignore malformed mouse reports instead of exiting the TUI.
+                        self._escape_buffer = ""
+                    return
                 if self._escape_buffer == paste_start:
                     self._paste_active = True
                     self._paste_buffer = ""
@@ -931,6 +992,17 @@ class TerminalLuma:
         curses.init_pair(4, curses.COLOR_RED, -1)
         curses.init_pair(5, curses.COLOR_WHITE, -1)
         screen.keypad(True)
+        wheel_mask = (
+            getattr(curses, "BUTTON4_PRESSED", 0)
+            | getattr(curses, "BUTTON5_PRESSED", 0)
+            | getattr(curses, "BUTTON4_CLICKED", 0)
+            | getattr(curses, "BUTTON5_CLICKED", 0)
+        )
+        if wheel_mask:
+            try:
+                curses.mousemask(wheel_mask)
+            except curses.error:
+                pass
         screen.timeout(100)
         try:
             # Bracketed paste preserves line breaks; Kitty CSI-u disambiguates Shift+Enter.
