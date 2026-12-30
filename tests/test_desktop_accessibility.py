@@ -1,6 +1,8 @@
 import unittest
 
-from ia_suprema.desktop_accessibility import control_accessible_desktop, inspect_accessible_desktop
+from ia_suprema.desktop_accessibility import (
+    control_accessible_desktop, control_accessible_window, inspect_accessible_desktop,
+)
 
 
 class FakeStateSet:
@@ -89,6 +91,30 @@ class ActionNode(FakeNode):
 
     def queryEditableText(self):
         return self.editable_interface
+
+
+
+class FakeWindowActionInterface:
+    def __init__(self, names):
+        self.names = list(names)
+        self.nActions = len(self.names)
+        self.called_index = None
+
+    def getName(self, index):
+        return self.names[index]
+
+    def doAction(self, index):
+        self.called_index = index
+        return True
+
+
+class WindowActionNode(FakeNode):
+    def __init__(self, name, role="frame", actions=("close",), children=None):
+        super().__init__(name, role, children=children)
+        self.action_interface = FakeWindowActionInterface(actions)
+
+    def queryAction(self):
+        return self.action_interface
 
 
 class DesktopAccessibilityTests(unittest.TestCase):
@@ -214,6 +240,45 @@ class DesktopAccessibilityTests(unittest.TestCase):
             accessibility_module=FakeAtspi,
         )
         self.assertEqual(entry.editable_interface.value, "")
+
+
+    def test_manages_window_using_exact_atspi_action(self):
+        window = WindowActionNode("Brave", actions=("close", "minimize", "maximize", "restore"))
+        FakeRegistry.desktop = FakeNode(role="desktop", children=[window])
+
+        result = control_accessible_window("Brave", "minimize", accessibility_module=FakeAtspi)
+
+        self.assertIn("minimizada", result)
+        self.assertEqual(window.action_interface.called_index, 1)
+
+    def test_window_close_does_not_terminate_the_application_process(self):
+        window = WindowActionNode("Editor", actions=("close",))
+        FakeRegistry.desktop = FakeNode(role="desktop", children=[window])
+
+        result = control_accessible_window("Editor", "close", accessibility_module=FakeAtspi)
+
+        self.assertIn("fecha somente a janela", result)
+        self.assertIn("não encerra processos", result)
+
+    def test_window_management_refuses_duplicate_window_names(self):
+        first = WindowActionNode("Editor", actions=("close",))
+        second = WindowActionNode("Editor", actions=("close",))
+        FakeRegistry.desktop = FakeNode(role="desktop", children=[first, second])
+
+        with self.assertRaisesRegex(RuntimeError, "ambiguidade"):
+            control_accessible_window("Editor", "close", accessibility_module=FakeAtspi)
+
+        self.assertIsNone(first.action_interface.called_index)
+        self.assertIsNone(second.action_interface.called_index)
+
+    def test_window_management_fails_closed_if_action_is_not_exported(self):
+        window = WindowActionNode("Editor", actions=("close",))
+        FakeRegistry.desktop = FakeNode(role="desktop", children=[window])
+
+        with self.assertRaisesRegex(RuntimeError, "não expõe uma ação AT-SPI única"):
+            control_accessible_window("Editor", "maximize", accessibility_module=FakeAtspi)
+
+        self.assertIsNone(window.action_interface.called_index)
 
 if __name__ == "__main__":
     unittest.main()

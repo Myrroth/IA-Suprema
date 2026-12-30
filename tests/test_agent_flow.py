@@ -539,6 +539,19 @@ class AgentFlowTests(unittest.TestCase):
         self.assertEqual(completed["kind"], "message")
         patcher.assert_called_once()
 
+
+    def test_window_management_always_requires_explicit_approval(self):
+        agent, _runtime = self.make_agent([message("unused")])
+        self.tools.settings.autonomous_mode = True
+        self.tools.settings.desktop_access_enabled = True
+        action = {
+            "kind": "action",
+            "tool": "manage_window",
+            "arguments": {"window_name": "Brave", "action": "close"},
+            "reason": "Fechar a janela do Brave",
+        }
+        self.assertFalse(agent.is_autonomous_action(action))
+
     def test_desktop_button_activation_always_waits_for_confirmation(self):
         agent, _runtime = self.make_agent([message("unused")])
         action = {

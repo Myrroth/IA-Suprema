@@ -775,5 +775,25 @@ class ToolSecurityTests(unittest.TestCase):
                 "text": "não permitido",
             })
 
+
+    def test_manage_window_requires_opt_in_and_valid_action(self):
+        tools = ToolExecutor(Settings(full_home_access=False, desktop_access_enabled=False))
+        arguments = {"window_name": "Brave", "action": "close"}
+        with self.assertRaisesRegex(SafetyError, "acesso visual ao desktop está desativado"):
+            tools.execute("manage_window", arguments)
+
+        tools.settings.desktop_access_enabled = True
+        with self.assertRaisesRegex(SafetyError, "Ação de janela não permitida"):
+            tools.validate("manage_window", {"window_name": "Brave", "action": "kill"})
+
+        with patch.object(
+            tools_module, "control_accessible_window",
+            return_value="Janela 'Brave' fechada pela ação AT-SPI.",
+        ) as manage:
+            result = tools.execute("manage_window", arguments)
+
+        self.assertIn("fechada", result)
+        manage.assert_called_once_with(window_name="Brave", action="close")
+
 if __name__ == "__main__":
     unittest.main()
