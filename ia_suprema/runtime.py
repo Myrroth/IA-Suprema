@@ -32,13 +32,19 @@ class LocalModelRuntime:
             fcntl.flock(startup_lock.fileno(), fcntl.LOCK_EX)
             if self.process and self.process.poll() is None and self.ready():
                 return
+            # Reuse an already healthy model without requiring the launcher
+            # binary to be installed in this process environment.
+            if self.attach_existing and self.ready():
+                self._attached_to_external = True
+                binary = shutil.which(self.settings.server_binary)
+                self.reasoning_supported = (
+                    self._supports_bounded_reasoning(binary) if binary else False
+                )
+                return
             binary = shutil.which(self.settings.server_binary)
             if not binary:
                 raise RuntimeError("llama-server não encontrado. Execute bash scripts/install_arch.sh.")
             self.reasoning_supported = self._supports_bounded_reasoning(binary)
-            if self.attach_existing and self.ready():
-                self._attached_to_external = True
-                return
             self._attached_to_external = False
             model = Path(self.settings.model_path).expanduser()
             if not model.is_file():
@@ -84,7 +90,9 @@ class LocalModelRuntime:
                 [binary, "--help"], capture_output=True, text=True,
                 timeout=8, check=False,
             )
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, subprocess.SubprocessError, TypeError):
+            # Test doubles and restricted containers may not support the
+            # subprocess context-manager protocol; keep reasoning disabled.
             return False
         help_text = (result.stdout or "") + "\n" + (result.stderr or "")
         return "--reasoning" in help_text and "--reasoning-budget" in help_text
