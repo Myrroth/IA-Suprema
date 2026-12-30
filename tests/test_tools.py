@@ -1,8 +1,9 @@
 import hashlib
+import json
 import stat
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from pathlib import Path
 from ia_suprema.config import Settings
 from ia_suprema.memory import ConversationMemory
@@ -38,6 +39,50 @@ class ToolSecurityTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+
+    def test_inspect_self_reports_real_installation_state_without_credentials(self):
+        memory = ConversationMemory(self.root / "memory.sqlite3")
+        tools = ToolExecutor(Settings(full_home_access=False), memory)
+        result = json.loads(tools.execute("inspect_self", {}))
+        self.assertEqual(result["identity"], "Luma — agente local e cérebro principal da IA-Suprema")
+        self.assertEqual(result["interface_in_use"], "terminal TUI (entrada oficial: luma)")
+        self.assertIn("inspect_self", result["available_tools"])
+        self.assertIn("list_available_agents", result["available_tools"])
+        self.assertNotIn("luma-internal-token", json.dumps(result, ensure_ascii=False))
+
+    def test_agent_inventory_distinguishes_detected_clis_from_delegation_connectors(self):
+        fake_manager = Mock()
+        fake_manager.catalog.return_value = [
+            {"id": "codex", "name": "Codex", "installed": True, "executable": "/usr/bin/codex"},
+            {"id": "claude", "name": "Claude Code", "installed": True, "executable": "/usr/bin/claude"},
+        ]
+        fake_manager._find_executable.side_effect = lambda name: (
+            "/usr/bin/" + name if name == "codex" else None
+        )
+        with patch("ia_suprema.web.agents.AgentManager", return_value=fake_manager):
+            self.tools.task_submitter = lambda *_args: {}
+            self.tools.task_reader = lambda *_args: {}
+            report = json.loads(self.tools.execute("list_available_agents", {}))
+        agents = {item["id"]: item for item in report["detected_agents"]}
+        self.assertTrue(agents["codex"]["usable_for_task_delegation"])
+        self.assertTrue(agents["claude"]["installed"])
+        self.assertFalse(agents["claude"]["usable_for_task_delegation"])
+
+    def test_integrate_delegated_task_requires_completed_verified_task(self):
+        task_id = "0123456789ab"
+        self.tools.task_reader = lambda _requested: {
+            "id": task_id, "state": "completed", "diff_check": "passed",
+            "branch": "ia-suprema/task-" + task_id,
+        }
+        self.tools.task_merger = lambda _requested: {"id": task_id, "state": "merged"}
+        self.tools.validate("integrate_delegated_task", {"task_id": task_id})
+        self.tools.task_reader = lambda _requested: {
+            "id": task_id, "state": "completed", "diff_check": "failed",
+            "branch": "ia-suprema/task-" + task_id,
+        }
+        with self.assertRaisesRegex(SafetyError, "verificação independente"):
+            self.tools.validate("integrate_delegated_task", {"task_id": task_id})
 
     def test_path_inside_root(self):
         self.assertEqual(self.tools.resolve_path("note.txt"), self.root / "note.txt")
