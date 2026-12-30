@@ -181,6 +181,73 @@ class TaskPublicationMergeTests(unittest.TestCase):
 
 
 class TaskVerificationTests(unittest.TestCase):
+    def _git_review_task(self, temporary, task_id="aaaaaaaaaaaa"):
+        root = Path(temporary) / "repository"
+        root.mkdir()
+        subprocess.run(["git", "-C", str(root), "init"], capture_output=True, check=True)
+        subprocess.run(["git", "-C", str(root), "config", "user.name", "Luma tests"], check=True)
+        subprocess.run(["git", "-C", str(root), "config", "user.email", "luma-tests@localhost"], check=True)
+        (root / "README.md").write_text("base\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(root), "commit", "-m", "base"], capture_output=True, check=True)
+        base = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        worktree = root / ".suprema-worktrees" / task_id
+        worktree.parent.mkdir(parents=True)
+        branch = "ia-suprema/task-" + task_id
+        subprocess.run([
+            "git", "-C", str(root), "worktree", "add", "-b", branch, str(worktree), base,
+        ], capture_output=True, check=True)
+        return root, worktree, base, branch
+
+    def _review_task(self, temporary, *, reviewer_changes=False):
+        root, worktree, base, branch = self._git_review_task(temporary)
+        service = BrainService(FakeManager(root), database=Path(temporary) / "brain.sqlite3")
+        task = {
+            "id": "aaaaaaaaaaaa", "state": "queued", "agent_id": "goose",
+            "requested_agent": "goose",
+            "prompt": "[REVISÃO DE CÓDIGO — SOMENTE LEITURA]\nRevise somente o diff.",
+            "workspace": str(root), "worktree": str(worktree),
+            "branch": branch, "base_sha": base,
+        }
+        service.store.create_task(task)
+
+        class Reviewer:
+            async def run(self, prompt):
+                self_prompt = prompt
+                if reviewer_changes:
+                    (worktree / "reviewer-change.txt").write_text(
+                        "revisor modificou o código\n", encoding="utf-8"
+                    )
+                return "APROVADO: revisão concluída."
+
+        service._commands = lambda: {"goose": ("fake-goose",)}
+        with patch("ia_suprema.web.brain.AgentProtocol", return_value=Reviewer()):
+            asyncio.run(service._run_task(task["id"]))
+        return service, task["id"]
+
+    def test_read_only_review_task_is_marked_review_only_and_cannot_merge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            service, task_id = self._review_task(tmp)
+            task = service.store.task(task_id)
+            self.assertEqual(task["state"], "completed")
+            self.assertEqual(task["diff_check"], "review-only")
+            self.assertEqual(task["diff"], "")
+            with self.assertRaisesRegex(ValueError, "verificação automática falhou"):
+                service.merge_task(task_id)
+
+    def test_review_task_that_modifies_files_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            service, task_id = self._review_task(tmp, reviewer_changes=True)
+            task = service.store.task(task_id)
+            self.assertEqual(task["state"], "completed")
+            self.assertIn("revisor modificou arquivos", task["diff_check"])
+            self.assertIn("reviewer-change.txt", task["diff"])
+            with self.assertRaisesRegex(ValueError, "verificação automática falhou"):
+                service.merge_task(task_id)
+
     def _worktree(self, root):
         worktree = Path(root) / "worktree"
         (worktree / "ia_suprema").mkdir(parents=True)
