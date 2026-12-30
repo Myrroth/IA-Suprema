@@ -11,7 +11,7 @@ if ! command -v systemd-run >/dev/null 2>&1; then
   exit 1
 fi
 
-exec systemd-run --user --scope --collect \
+exec systemd-run --user --scope \
   -p MemoryAccounting=yes \
   -p MemoryHigh=3584M \
   -p MemoryMax=4G \
