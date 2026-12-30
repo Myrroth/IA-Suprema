@@ -310,3 +310,110 @@ def control_accessible_desktop(
     except Exception as exc:
         raise RuntimeError("Não foi possível preencher o campo pela interface AT-SPI.") from exc
     return f"Campo '{control_name}' preenchido na janela '{window_name}'. O conteúdo não foi relido."
+
+
+def control_accessible_window(
+    window_name: str,
+    action: str,
+    accessibility_module: Any | None = None,
+) -> str:
+    """Run one exact window-manager action exposed by a unique AT-SPI window."""
+    window_name = _clean_label(window_name, 100)
+    allowed_actions = {
+        "minimize": {"minimize", "iconify"},
+        "maximize": {"maximize"},
+        "restore": {"restore", "unminimize", "unmaximize"},
+        "close": {"close"},
+    }
+    if not window_name:
+        raise RuntimeError("Informe o nome exato da janela.")
+    if action not in allowed_actions:
+        raise RuntimeError("Ação de janela não permitida. Use minimize, maximize, restore ou close.")
+
+    if accessibility_module is None:
+        try:
+            import pyatspi as accessibility_module
+        except ImportError as exc:
+            raise RuntimeError(
+                "O leitor AT-SPI não está instalado. No CachyOS/Arch, execute "
+                "'sudo pacman -S --needed at-spi2-core python-atspi'."
+            ) from exc
+    try:
+        desktop = accessibility_module.Registry.getDesktop(0)
+    except Exception as exc:
+        raise RuntimeError("Não consegui acessar a árvore de acessibilidade AT-SPI.") from exc
+
+    matches = []
+    stack = [(desktop, 0)]
+    visited = 0
+    truncated = False
+    while stack and visited < 250:
+        item, depth = stack.pop()
+        visited += 1
+        role = _role_name(item).casefold()
+        try:
+            name = _clean_label(item.getName(), 100)
+        except Exception:
+            name = ""
+        if name and name.casefold() == window_name.casefold() and ("frame" in role or "window" in role):
+            matches.append(item)
+        if depth >= 8:
+            try:
+                truncated = truncated or int(item.getChildCount()) > 0
+            except Exception:
+                pass
+            continue
+        try:
+            count = max(0, int(item.getChildCount()))
+        except Exception:
+            continue
+        if count > 32:
+            truncated = True
+        for index in range(min(count, 32) - 1, -1, -1):
+            try:
+                stack.append((item.getChildAtIndex(index), depth + 1))
+            except Exception:
+                continue
+    if stack or truncated:
+        raise RuntimeError("A árvore AT-SPI é grande demais para garantir uma janela única; nenhuma ação foi executada.")
+    if not matches:
+        raise RuntimeError(
+            f"Não encontrei uma janela acessível chamada '{window_name}'. "
+            "Use inspect_desktop para conferir os nomes exportados."
+        )
+    if len(matches) != 1:
+        raise RuntimeError(
+            f"Há {len(matches)} janelas chamadas '{window_name}'. A ação foi cancelada por ambiguidade."
+        )
+
+    window = matches[0]
+    try:
+        interface = window.queryAction()
+        candidates = []
+        for index in range(int(interface.nActions)):
+            action_name = str(interface.getName(index)).strip().casefold().replace("_", " ")
+            if action_name in allowed_actions[action]:
+                candidates.append(index)
+        if len(candidates) != 1:
+            raise RuntimeError(
+                f"A janela '{window_name}' não expõe uma ação AT-SPI única para '{action}'. "
+                "Nenhuma ação foi executada."
+            )
+        if not interface.doAction(candidates[0]):
+            raise RuntimeError(f"A janela '{window_name}' recusou a ação '{action}'.")
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        raise RuntimeError(f"Não foi possível executar '{action}' na janela '{window_name}'.") from exc
+
+    labels = {
+        "minimize": "minimizada",
+        "maximize": "maximizada",
+        "restore": "restaurada",
+        "close": "fechada",
+    }
+    suffix = (
+        " Isso fecha somente a janela; não encerra processos nem força o fechamento de outros aplicativos."
+        if action == "close" else ""
+    )
+    return f"Janela '{window_name}' {labels[action]} pela ação AT-SPI.{suffix}"
