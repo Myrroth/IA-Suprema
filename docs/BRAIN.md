@@ -40,9 +40,11 @@ Antes de usar GitHub, instale `github-cli` e autentique sua própria conta com `
 
 ### Agentes auxiliares e programação
 
-A ferramenta `delegate_code_task` envia uma tarefa para o `BrainService`, que escolhe um CLI compatível (Codex App Server ou ACP: Goose, Copilot, Kiro e Antigravity) e cria uma branch/worktree própria. A delegação exige autorização.
+A ferramenta `delegate_code_task` envia uma solicitação ou tarefa para o `BrainService`, que escolhe um CLI compatível (Codex App Server ou ACP: Goose, Copilot, Kiro e Antigravity) e cria uma branch/worktree própria. O envio exige autorização explícita na Luma.
 
-A Luma pode consultar o andamento por `get_delegated_task`. O agente auxiliar não responde ao usuário por conta própria: Luma recebe o resultado, revisa-o e produz a resposta final.
+Na interface desktop, a ponte autenticada acompanha a tarefa até o estado final, devolve a resposta, o erro, o diff e o resultado da verificação à própria conversa da Luma. Pedidos de permissão do CLI são encaminhados ao HUD e só recebem aprovação pontual depois de uma decisão explícita do usuário, por botão ou voz. Se não houver opção segura de autorização, a solicitação é recusada. A Luma então revisa o resultado e formula a resposta final; não é necessário abrir o terminal do agente.
+
+As sessões PTY interativas continuam independentes e não recebem mensagens automaticamente: o fluxo de delegação acima é o caminho para enviar uma tarefa e receber seu resultado pela conversa da Luma.
 
 ## Autoaperfeiçoamento supervisionado
 
