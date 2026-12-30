@@ -26,7 +26,7 @@ A instalação não cria atalho gráfico nem inicia Tkinter. Esta fase entrega o
 
 ### Companion Android
 
-O companion Android nativo é opcional. Ele compartilha o chat e o histórico visível com a Luma e pode executar um conjunto fechado de ações de interface depois do pareamento. A instalação, a confiança no certificado HTTPS e as permissões de Acessibilidade/Notificações precisam ser configuradas no próprio aparelho. As permissões do Android continuam sob controle do sistema e do usuário.
+O companion Android nativo é opcional. Ele compartilha o chat e o histórico visível com a Luma e pode executar um conjunto fechado de ações de interface depois do pareamento. A instalação, a confiança no certificado HTTPS e as permissões de Acessibilidade/Notificações precisam ser configuradas no próprio aparelho. O chat sincroniza a transcrição em tempo real entre celular e TUI. Se uma solicitação móvel gerar uma ação, a prévia aparece no terminal e só pode ser aprovada/recusada lá, por uma ponte autenticada em loopback; o celular nunca recebe a interface de aprovação. As permissões do Android continuam sob controle do sistema e do usuário.
 
 O companion não oferece shell arbitrário, acesso irrestrito a SMS/contatos, captura oculta, desbloqueio de tela nem bypass de permissões. A implementação de controle precisa ser validada fisicamente no aparelho antes de ser considerada operacional.
 
