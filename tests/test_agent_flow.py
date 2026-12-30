@@ -124,7 +124,7 @@ class AgentFlowTests(unittest.TestCase):
     def test_system_prompt_requires_evidence_based_project_investigation(self):
         agent, _runtime = self.make_agent([message("Resposta.")])
         prompt = agent._system_message()
-        self.assertIn('"name":"inspect_project_tree"', prompt)
+        self.assertIn("- inspect_project_tree(", prompt)
         self.assertIn("Não responda com um resumo superficial", prompt)
         self.assertIn("implementado no código", prompt)
         self.assertIn("ausência de evidência", prompt)
