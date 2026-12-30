@@ -175,8 +175,8 @@ def control_accessible_desktop(
     if action not in {"activate", "set_text"}:
         raise RuntimeError("Ação de desktop não permitida. Use activate ou set_text.")
     if action == "set_text":
-        if not isinstance(text, str) or not text or len(text) > 4000 or "\x00" in text:
-            raise RuntimeError("O texto precisa ter de 1 a 4.000 caracteres e não pode conter NUL.")
+        if not isinstance(text, str) or len(text) > 4000 or "\x00" in text:
+            raise RuntimeError("O texto pode ter até 4.000 caracteres e não pode conter NUL.")
     elif text:
         raise RuntimeError("A ação activate não aceita o argumento text.")
 
@@ -198,19 +198,6 @@ def control_accessible_desktop(
             return _clean_label(item.getName(), 100)
         except Exception:
             return ""
-
-    def children(item: Any) -> list[Any]:
-        try:
-            count = min(32, max(0, int(item.getChildCount())))
-        except Exception:
-            return []
-        found = []
-        for index in range(count):
-            try:
-                found.append(item.getChildAtIndex(index))
-            except Exception:
-                continue
-        return found
 
     truncated = False
 
