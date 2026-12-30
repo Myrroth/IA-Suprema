@@ -16,6 +16,7 @@ from typing import Any
 
 from .agent import SupremaAgent
 from .config import DEFAULT_DB, Settings
+from .formatting import markdown_segments
 from .memory import ConversationMemory
 from .runtime import LocalModelRuntime
 from .tools import ToolExecutor
@@ -902,27 +903,61 @@ class TerminalLuma:
         except curses.error:
             pass
 
-    def _wrapped_messages(self, width: int) -> list[tuple[str, str]]:
-        rendered: list[tuple[str, str]] = []
-        width = max(12, width - 5)
+    def _wrapped_messages(
+        self, width: int,
+    ) -> list[tuple[str, list[tuple[str, tuple[str, ...]]]]]:
+        """Convert transcript Markdown into styled, width-bounded terminal lines."""
+        rendered: list[tuple[str, list[tuple[str, tuple[str, ...]]]]] = []
+        content_width = max(12, width - 5)
+
         for message in self.messages:
             label = {
                 "user": "VOCÊ", "assistant": "LUMA", "system": "SISTEMA",
                 "action": "AUTORIZAÇÃO", "tool": "RESULTADO", "error": "ERRO",
             }.get(message.role, message.role.upper())
-            rendered.append((message.role, f" {label} "))
-            for paragraph in message.text.splitlines() or [""]:
-                if not paragraph:
-                    rendered.append((message.role, ""))
-                    continue
-                rendered.extend(
-                    (message.role, line)
-                    for line in textwrap.wrap(
-                        paragraph, width=width, replace_whitespace=False,
-                        drop_whitespace=True, break_long_words=True,
-                    ) or [""]
-                )
-            rendered.append((message.role, ""))
+            rendered.append((message.role, [(f" {label} ", ())]))
+
+            line: list[tuple[str, tuple[str, ...]]] = []
+            line_width = 0
+
+            def flush_line() -> None:
+                nonlocal line, line_width
+                rendered.append((message.role, line))
+                line = []
+                line_width = 0
+
+            segments = markdown_segments(
+                message.text, streaming=False, width=content_width,
+            )
+            for value, tags in segments:
+                tokens = re.findall(r"\n|[^\S\n]+|[^\s]+", value)
+                for token in tokens:
+                    if token == "\n":
+                        flush_line()
+                        continue
+                    if token.isspace():
+                        if line_width == 0:
+                            continue
+                        if line_width + len(token) <= content_width:
+                            line.append((token, tags))
+                            line_width += len(token)
+                        else:
+                            flush_line()
+                        continue
+
+                    remaining = token
+                    while remaining:
+                        if line_width and line_width + len(remaining) > content_width:
+                            flush_line()
+                        available = content_width - line_width
+                        chunk, remaining = remaining[:available], remaining[available:]
+                        line.append((chunk, tags))
+                        line_width += len(chunk)
+                        if remaining:
+                            flush_line()
+            if line or not rendered or rendered[-1][0] != message.role:
+                flush_line()
+            rendered.append((message.role, [("", ())]))
         return rendered
 
     def _draw(self) -> None:
@@ -953,12 +988,28 @@ class TerminalLuma:
         end = max(0, len(lines) - self.scroll_offset)
         start = max(0, end - visible)
         y = body_top
-        for role, content in lines[start:end]:
-            attr = {
+        for role, runs in lines[start:end]:
+            role_attr = {
                 "user": cyan, "assistant": white, "system": muted,
                 "action": red, "tool": muted, "error": red,
             }.get(role, white)
-            self._safe_add(screen, y, 2, content, attr)
+            x = 2
+            for content, tags in runs:
+                attr = role_attr
+                if "md_heading" in tags or "md_bold" in tags:
+                    attr |= curses.A_BOLD
+                if "md_italic" in tags:
+                    attr |= getattr(curses, "A_ITALIC", curses.A_UNDERLINE)
+                if "md_code" in tags:
+                    attr = curses.color_pair(2) | curses.A_BOLD
+                if "md_quote" in tags:
+                    attr = curses.color_pair(1) | curses.A_DIM
+                if "md_list" in tags:
+                    attr = curses.color_pair(1) | curses.A_BOLD
+                if "md_rule" in tags:
+                    attr = muted
+                self._safe_add(screen, y, x, content, attr)
+                x += len(content)
             y += 1
             if y >= body_bottom:
                 break
