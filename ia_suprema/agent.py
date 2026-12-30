@@ -13,7 +13,7 @@ from .tools import TOOL_CATALOG, SafetyError, ToolExecutor
 PROMPT_HISTORY_BUDGET = 8500
 SAVED_FACTS_BUDGET = 1500
 AUTONOMOUS_TOOL_NAMES = frozenset({
-    "list_directory", "inspect_project_tree", "analyze_storage", "analyze_memory", "analyze_tool_metrics", "inspect_desktop", "control_desktop", "read_file",
+    "list_directory", "inspect_project_tree", "analyze_storage", "analyze_memory", "analyze_tool_metrics", "inspect_desktop", "inspect_window", "control_desktop", "read_file",
     "create_directory", "search_text", "create_file", "edit_text",
     "apply_text_changes", "remember_fact", "replace_file", "rename_path",
     "move_path", "open_path", "open_application", "open_terminal",
@@ -196,7 +196,7 @@ class SupremaAgent:
     def _response_format(self) -> dict[str, Any]:
         allowed = [
             item["name"] for item in TOOL_CATALOG
-            if (item["name"] not in {"inspect_desktop", "control_desktop", "manage_window"} or self.tools.settings.desktop_access_enabled)
+            if (item["name"] not in {"inspect_desktop", "inspect_window", "control_desktop", "manage_window"} or self.tools.settings.desktop_access_enabled)
             and (
                 item["name"] not in {"delegate_code_task", "delegate_research_team", "get_delegated_task"}
                 or (
@@ -241,6 +241,7 @@ class SupremaAgent:
             + "\nMODO AUTÔNOMO: " + ("ATIVO — execute ferramentas permitidas sem pedir aprovação por etapa." if self.tools.settings.autonomous_mode else "DESATIVADO — aguarde aprovação para cada ferramenta.")
             + "\nACESSO À PASTA PESSOAL: " + ("ATIVO." if self.tools.settings.full_home_access else "DESATIVADO; use somente pastas explicitamente autorizadas.")
             + "\nACESSO VISUAL AO DESKTOP: " + ("ATIVO para metadados AT-SPI e ações em controles nomeados; valores de campos não são coletados." if self.tools.settings.desktop_access_enabled else "DESATIVADO; não inspecione janelas nem controles.")
+            + "\nINSPEÇÃO CONTEXTUAL: quando o usuário citar uma janela/aplicativo específico, use inspect_window com o nome exato antes de escolher um controle. Consulte funções, estados e operações seguras que o AT-SPI expuser. control_desktop sempre procura o nome exato novamente no momento da ação e cancela se o alvo for ambíguo ou não existir; não use coordenadas, não leia conteúdo de campos e nunca alegue que um controle foi manipulado sem retorno da ferramenta."
             + "\nAUTORIZAÇÃO PERSISTENTE PARA PREENCHER CAMPOS NÃO SENSÍVEIS: " + ("ATIVA; pode preencher campos identificados sem nova confirmação, mas ativar botões/links continua exigindo aprovação." if self.tools.settings.desktop_control_autonomous and self.tools.settings.autonomous_mode and self.tools.settings.desktop_access_enabled else "DESATIVADA; toda ação de controle exige aprovação.")
             + "\nAUTORIZAÇÃO PERSISTENTE PARA DELEGAÇÃO: " + ("ATIVA; pode delegar tarefas e solicitar revisão independente sem nova confirmação inicial. Permissões do agente e integração/publicação continuam protegidas." if self.tools.settings.agent_delegation_autonomous and self.tools.settings.autonomous_mode else "DESATIVADA; cada delegação exige aprovação inicial na TUI.")
             + "\nEQUIPE DE PESQUISA: quando o usuário pedir uma investigação com mais de um agente, use delegate_research_team com agent_ids=auto. A ferramenta confirma dois conectores realmente delegáveis, envia as duas frentes antes de aguardar e retorna resultados independentes. Depois, compare evidências, fontes, datas, concordâncias, divergências e lacunas; escreva uma única síntese em português. Se não houver dois agentes disponíveis, explique isso e não simule uma equipe. Essa ferramenta é para pesquisa somente leitura; nunca integre resultados nem alegue autenticação/handshake antes de confirmado."
@@ -701,6 +702,59 @@ class SupremaAgent:
         return action
 
     @staticmethod
+    @classmethod
+    def _requested_window_name(cls, text: str) -> str | None:
+        """Extract an exact, user-specified window title for a contextual inspection."""
+        normalized = cls._normalize_intent(text)
+        intent = any(phrase in normalized for phrase in (
+            "inspecione a janela", "inspecionar a janela", "analise a janela",
+            "analisar a janela", "controles da janela", "controles no aplicativo",
+            "inspecione o aplicativo", "inspecionar o aplicativo",
+            "o que tem no aplicativo", "o que tem na janela",
+        ))
+        if not intent:
+            return None
+        match = re.search(
+            r"\b(?:janela|aplicativo|programa)\s+(?:(?:do|da|de|chamado|chamada)\s+)?[\"'“”]?([^.!?\n\"'“”]+)",
+            text,
+            re.IGNORECASE,
+        )
+        if not match:
+            return None
+        name = " ".join(match.group(1).strip().rstrip(" ,;:").split())
+        if len(name) > 100 or not name:
+            return None
+        return name
+
+    def _request_window_inspection(self, window_name: str) -> dict[str, Any]:
+        action = {
+            "kind": "action",
+            "text": "",
+            "tool": "inspect_window",
+            "arguments": {"window_name": window_name},
+            "reason": (
+                f"Inspecionar somente metadados AT-SPI da janela '{window_name}': "
+                "controles, funções, estados e ações seguras disponíveis, sem ler valores ou conteúdo privado."
+            ),
+        }
+        try:
+            self.tools.validate(action["tool"], action["arguments"])
+        except SafetyError as exc:
+            answer = str(exc)
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
+        if self._action_count >= self.max_actions_per_task:
+            answer = "A tarefa atingiu o limite de ações. Peça para continuar."
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
+        self._action_count += 1
+        self._pending_action = action
+        self.memory.add(
+            "assistant",
+            f"Ação solicitada: inspeção contextual AT-SPI da janela '{window_name}'.",
+        )
+        return action
+
     def _is_desktop_inspection_request(text: str) -> bool:
         normalized = unicodedata.normalize("NFKD", text.casefold())
         normalized = "".join(
@@ -1140,6 +1194,8 @@ Pronto: uma lista simples, sem precisar definir preços."""
                 "inspect_self",
                 "Verificar a identidade, os módulos, as ferramentas e o estado operacional real da Luma.",
             )
+        elif not image_data_url and self._requested_window_name(text):
+            result = self._request_window_inspection(self._requested_window_name(text) or "")
         elif not image_data_url and self._is_desktop_inspection_request(text):
             result = self._request_desktop_inspection()
         elif not image_data_url and self._is_basic_shopping_list_request(text):
