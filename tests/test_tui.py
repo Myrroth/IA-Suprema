@@ -63,6 +63,16 @@ class TerminalInterfaceTests(unittest.TestCase):
         self.assertFalse(app.running)
         self.assertEqual(app._escape_buffer, "")
 
+    def test_incomplete_csi_sequence_timeout_does_not_exit(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.running = True
+        app._escape_buffer = "\x1b["
+
+        app._finish_pending_escape()
+
+        self.assertTrue(app.running)
+        self.assertEqual(app._escape_buffer, "")
+
     def test_escape_followed_by_non_sequence_cancels(self):
         app = TerminalLuma.__new__(TerminalLuma)
         app.running = True
