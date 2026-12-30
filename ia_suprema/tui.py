@@ -9,6 +9,7 @@ import subprocess
 import sys
 import textwrap
 import threading
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -49,9 +50,12 @@ class TerminalLuma:
             if bridge_ready else
             "Cérebro central offline: conversa local disponível; delegação temporariamente indisponível."
         )
+        self._last_chat_history = self.memory.chat_history(120)
+        self._last_history_sync = time.monotonic()
+        self._last_remote_action_id: str | None = None
         self.messages = [
             ChatLine(item["role"], item["content"])
-            for item in self.memory.chat_history(120)
+            for item in self._last_chat_history
         ]
         self.messages.append(ChatLine("system", "Luma pronta. Converse em português; Esc ou Ctrl+C encerram."))
         self.messages.append(ChatLine("system", bridge_message))
@@ -65,6 +69,7 @@ class TerminalLuma:
         self.status = "INICIANDO"
         self.busy = False
         self.pending_action: dict[str, Any] | None = None
+        self.pending_action_source: str | None = None
         self.pending_permission: tuple[dict[str, Any], threading.Event, dict[str, bool]] | None = None
         self.scroll_offset = 0
         self.running = True
@@ -101,7 +106,7 @@ class TerminalLuma:
         if image_name:
             display_prompt += f"\n[Imagem anexada: {image_name}]"
         self.messages.append(ChatLine("user", display_prompt))
-        self.memory.record_chat_message("user", display_prompt)
+        self._record_visible_message("user", display_prompt)
         self.busy = True
         self.status = "LUMA ESTÁ PENSANDO"
 
@@ -220,6 +225,55 @@ class TerminalLuma:
                 self._paste_buffer[:12000] + self._paste_buffer[-(len(end_marker) - 1):]
             )
 
+    def _record_visible_message(self, role: str, content: str) -> None:
+        self.memory.record_chat_message(role, content)
+        self._last_chat_history = self.memory.chat_history(120)
+
+    def _sync_visible_history(self) -> None:
+        """Refresh the active transcript written by the mobile companion or another Luma surface."""
+        current = self.memory.chat_history(120)
+        if current == getattr(self, "_last_chat_history", current):
+            return
+        non_chat = [
+            item for item in self.messages
+            if item.role not in {"user", "assistant"}
+        ][-20:]
+        self.messages = [
+            ChatLine(item["role"], item["content"]) for item in current
+        ] + non_chat
+        self._last_chat_history = current
+
+    def _poll_remote_action(self, now: float | None = None) -> None:
+        """Surface mobile-originated actions in the terminal; phone never approves them."""
+        if (
+            not self.bridge_ready
+            or self.busy
+            or self.pending_action is not None
+            or self.pending_permission is not None
+        ):
+            return
+        now = time.monotonic() if now is None else now
+        last_poll = getattr(self, "_last_remote_poll", 0.0)
+        if now - last_poll < 1.0:
+            return
+        self._last_remote_poll = now
+        try:
+            action = self.task_client.pending_action()
+        except Exception:
+            return
+        if not action:
+            self._last_remote_action_id = None
+            return
+        action_id = action.get("action_id")
+        if not isinstance(action_id, str) or action_id == self._last_remote_action_id:
+            return
+        self._last_remote_action_id = action_id
+        self._show_action(action, source="remote")
+        self.messages.append(ChatLine(
+            "system",
+            "Esta ação veio do chat móvel. Revise e autorize ou recuse neste notebook.",
+        ))
+
     def _handle_local_command(self, prompt: str) -> bool:
         """Handle terminal-only commands without sending them to the language model."""
         command, _, argument = prompt.strip().partition(" ")
@@ -229,6 +283,7 @@ class TerminalLuma:
             return False
         if command == "/clear" and not argument:
             archived = self.memory.clear_active()
+            self._last_chat_history = self.memory.chat_history(120)
             self.messages = [ChatLine(
                 "system",
                 "Contexto ativo limpo. Conversa anterior preservada em /conversas; fatos duradouros mantidos."
@@ -240,9 +295,10 @@ class TerminalLuma:
             if argument:
                 try:
                     restored = self.memory.resume_conversation(argument)
+                    self._last_chat_history = self.memory.chat_history(120)
                     self.messages = [
                         ChatLine(item["role"], item["content"])
-                        for item in self.memory.chat_history(120)
+                        for item in self._last_chat_history
                     ]
                     self.messages.append(ChatLine(
                         "system",
@@ -476,15 +532,28 @@ class TerminalLuma:
         action = self.pending_action
         if action is None or self.busy:
             return
+        source = self.pending_action_source or "local"
         self.pending_action = None
+        self.pending_action_source = None
         self.busy = True
         self.status = f"EXECUTANDO {action.get('tool', 'FERRAMENTA').upper()}"
 
         def worker() -> None:
             try:
-                self.events.put(("action_result", (action.get("tool", ""), self.agent.execute_approved(action))))
+                if source == "remote":
+                    result = self.task_client.resolve_pending_action(
+                        True, str(action.get("action_id", ""))
+                    )
+                    self.events.put(("remote_action_result", result))
+                else:
+                    self.events.put(("action_result", (
+                        action.get("tool", ""), self.agent.execute_approved(action)
+                    )))
             except Exception as exc:
-                self.events.put(("error", str(exc)))
+                if source == "remote":
+                    self.events.put(("remote_action_error", (action, str(exc))))
+                else:
+                    self.events.put(("error", str(exc)))
 
         threading.Thread(target=worker, name="luma-tool", daemon=True).start()
 
@@ -498,15 +567,32 @@ class TerminalLuma:
             self.messages.append(ChatLine("system", "Permissão recusada."))
             return
         if self.pending_action is not None:
+            action = self.pending_action
+            source = self.pending_action_source or "local"
             self.pending_action = None
+            self.pending_action_source = None
+            if source == "remote":
+                self.busy = True
+                self.status = "RECUSANDO AÇÃO REMOTA"
+                def worker() -> None:
+                    try:
+                        result = self.task_client.resolve_pending_action(
+                            False, str(action.get("action_id", ""))
+                        )
+                        self.events.put(("remote_action_result", result))
+                    except Exception as exc:
+                        self.events.put(("remote_action_error", (action, str(exc))))
+                threading.Thread(target=worker, name="luma-remote-reject", daemon=True).start()
+                return
             self.agent.cancel_chain()
             self.status = "PRONTA"
             answer = "Ação recusada; nenhuma alteração foi executada."
             self.messages.append(ChatLine("assistant", answer))
-            self.memory.record_chat_message("assistant", answer)
+            self._record_visible_message("assistant", answer)
 
-    def _show_action(self, action: dict[str, Any]) -> None:
+    def _show_action(self, action: dict[str, Any], source: str = "local") -> None:
         self.pending_action = action
+        self.pending_action_source = source
         self.status = "AGUARDANDO AUTORIZAÇÃO"
         preview_limit = 16000 if action.get("tool") == "delegate_code_task" else 900
         preview_label = (
@@ -547,6 +633,7 @@ class TerminalLuma:
                 self.status = "PRONTA"
         elif kind == "local_resume":
             self.busy = False
+            self._last_chat_history = self.memory.chat_history(120)
             self.messages = [
                 ChatLine("system", "Contexto resumido e conversa anterior arquivada. O resumo compacto permanece ativo."),
                 ChatLine("system", str(payload)),
@@ -556,6 +643,23 @@ class TerminalLuma:
             self.busy = False
             self.messages.append(ChatLine("error", str(payload)))
             self.status = "PRONTA"
+        elif kind == "remote_action_result":
+            self.busy = False
+            self._last_remote_action_id = None
+            if payload.get("kind") == "action":
+                self._show_action(payload, source="remote")
+                self._last_remote_action_id = payload.get("action_id")
+            else:
+                self._sync_visible_history()
+                self.status = "PRONTA"
+        elif kind == "remote_action_error":
+            self.busy = False
+            action, error = payload
+            self.pending_action = action
+            self.pending_action_source = "remote"
+            self._last_remote_action_id = None
+            self.messages.append(ChatLine("error", str(error)))
+            self.status = "AÇÃO REMOTA PENDENTE"
         elif kind == "permission":
             permission, event, decision = payload
             self.pending_permission = (permission, event, decision)
@@ -687,6 +791,14 @@ class TerminalLuma:
             except (AttributeError, curses.error):
                 pass
             while self.running:
+                now = time.monotonic()
+                if now - self._last_history_sync >= 0.5:
+                    try:
+                        self._sync_visible_history()
+                    except Exception:
+                        pass
+                    self._last_history_sync = now
+                self._poll_remote_action(now)
                 while True:
                     try:
                         kind, payload = self.events.get_nowait()
