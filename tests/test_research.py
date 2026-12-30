@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,7 +8,7 @@ from unittest.mock import patch
 from ia_suprema.research import (
     _SearchParser, _ensure_no_publish_secrets, _validate_public_url,
     github_create_pr, github_inspect_repository, github_list_commits,
-    github_read_file, github_push_branch,
+    github_read_file, github_push_branch, search_web,
 )
 
 
@@ -49,6 +50,63 @@ class ResearchSafetyTests(unittest.TestCase):
         self.assertEqual(parser.items[0]["title"], "Example title")
         self.assertEqual(parser.items[0]["url"], "https://example.org/page")
         self.assertEqual(parser.snippets[0], "Useful summary")
+
+    def test_search_falls_back_to_bing_rss_when_duckduckgo_has_no_parseable_results(self):
+        bing = """<?xml version="1.0" encoding="utf-8"?>
+        <rss version="2.0"><channel><item>
+        <title>Illuminati da Baviera - fonte histórica</title>
+        <link>https://example.org/illuminati</link>
+        <description>Adam Weishaupt fundou a sociedade em 1776.</description>
+        </item></channel></rss>"""
+        with patch(
+            "ia_suprema.research._download_search_page",
+            side_effect=["<html><body>HTML alterado</body></html>", bing],
+        ) as download:
+            result = search_web("Illuminati história")
+        self.assertIn("provedor: Bing RSS", result)
+        self.assertIn("Illuminati da Baviera", result)
+        self.assertIn("https://example.org/illuminati", result)
+        self.assertIn("Adam Weishaupt", result)
+        self.assertEqual(download.call_count, 2)
+
+    def test_search_uses_wikipedia_api_after_empty_duckduckgo_and_bing(self):
+        wikipedia = json.dumps({
+            "query": {"search": [{
+                "title": "Illuminati",
+                "snippet": "Sociedade secreta fundada em <span>1776</span>.",
+            }]}
+        })
+        with patch(
+            "ia_suprema.research._download_search_page",
+            side_effect=[
+                "<html></html>",
+                "<rss><channel></channel></rss>",
+                wikipedia,
+            ],
+        ) as download:
+            result = search_web("Illuminati")
+        self.assertIn("provedor: Wikipédia", result)
+        self.assertIn("Illuminati", result)
+        self.assertIn("https://pt.wikipedia.org/wiki/Illuminati", result)
+        self.assertIn("1776", result)
+        self.assertEqual(download.call_count, 3)
+
+    def test_search_reports_provider_failures_without_claiming_topic_does_not_exist(self):
+        with patch(
+            "ia_suprema.research._download_search_page",
+            side_effect=TimeoutError("rede indisponível"),
+        ):
+            result = search_web("Illuminati")
+        self.assertIn("PESQUISA INDISPONÍVEL", result)
+        self.assertIn("DuckDuckGo", result)
+        self.assertIn("Bing RSS", result)
+        self.assertIn("Wikipédia", result)
+        self.assertIn("rede indisponível", result)
+        self.assertIn("não prova", result)
+
+    def test_search_preserves_the_400_character_query_limit(self):
+        with self.assertRaisesRegex(ValueError, "1 e 400"):
+            search_web("x" * 401)
 
     def test_remote_file_read_decodes_base64(self):
         payload = '{"type":"file","encoding":"base64","content":"cHJpbnQoJ2hpJyk=","html_url":"https://github.com/o/r/blob/main/a.py"}'
