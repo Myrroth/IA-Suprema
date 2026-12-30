@@ -1,5 +1,9 @@
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
+
+from ia_suprema.memory import ConversationMemory
 
 from ia_suprema.agent import SupremaAgent
 from ia_suprema.tui import ChatLine, TerminalLuma
@@ -337,6 +341,74 @@ class TerminalInterfaceTests(unittest.TestCase):
         self.assertGreater(len(lines), 2)
         self.assertTrue(all(len(line) <= 35 for _role, line in lines))
 
+
+
+    def test_clear_command_archives_visible_chat_and_preserves_facts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
+            memory.record_chat_message("user", "Quero aprender Python.")
+            memory.record_chat_message("assistant", "Vamos começar.")
+            memory.remember("preferência", "respostas diretas")
+            app = TerminalLuma.__new__(TerminalLuma)
+            app.memory = memory
+            app.messages = []
+            app.status = "PRONTA"
+
+            self.assertTrue(app._handle_local_command("/clear"))
+            self.assertEqual(memory.chat_history(), [])
+            self.assertEqual(len(memory.conversations()), 1)
+            self.assertEqual(memory.recall("preferência"), "respostas diretas")
+            self.assertIn("preservada", app.messages[-1].text)
+
+    def test_conversations_command_lists_and_restores_an_archive(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
+            memory.record_chat_message("user", "Como funciona o Git?")
+            memory.record_chat_message("assistant", "Git controla versões.")
+            archived = memory.clear_active()
+            app = TerminalLuma.__new__(TerminalLuma)
+            app.memory = memory
+            app.messages = []
+            app.status = "PRONTA"
+
+            app._handle_local_command("/conversas")
+            self.assertIn(archived["id"], app.messages[-1].text)
+            app._handle_local_command("/resume " + archived["id"])
+            self.assertEqual(len(memory.chat_history()), 2)
+            self.assertIn("restaurada", app.messages[-1].text)
+
+    def test_metric_command_displays_measured_tool_performance(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
+            memory.record_tool_metric("inspect_self", 12.5, True)
+            app = TerminalLuma.__new__(TerminalLuma)
+            app.memory = memory
+            app.messages = []
+            app.status = "PRONTA"
+
+            app._handle_local_command("/metricas")
+            self.assertIn("inspect_self", app.messages[-1].text)
+            self.assertIn("12.5 ms", app.messages[-1].text)
+
+    def test_local_commands_are_not_sent_to_the_model(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
+            app = TerminalLuma.__new__(TerminalLuma)
+            app.memory = memory
+            app.messages = []
+            app.status = "PRONTA"
+            app.busy = False
+            app.pending_action = None
+            app.pending_permission = None
+            app.input_buffer = "/clear"
+            app.pending_image_data_url = None
+            app.pending_image_name = ""
+            app.scroll_offset = 0
+            app.agent = Mock()
+
+            app._submit_input()
+            app.agent.respond.assert_not_called()
+            self.assertEqual(memory.chat_history(), [])
 
 if __name__ == "__main__":
     unittest.main()
