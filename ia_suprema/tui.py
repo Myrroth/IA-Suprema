@@ -314,8 +314,17 @@ class TerminalLuma:
     def _sync_visible_history(self) -> None:
         """Refresh the active transcript written by the mobile companion or another Luma surface."""
         current = self.memory.chat_history(120)
-        if current == getattr(self, "_last_chat_history", current):
+        previous = getattr(self, "_last_chat_history", current)
+        if current == previous:
             return
+        overlap = 0
+        for size in range(min(len(previous), len(current)), 0, -1):
+            if previous[-size:] == current[:size]:
+                overlap = size
+                break
+        for item in current[overlap:]:
+            if item["role"] == "assistant":
+                self._speak(item["content"])
         non_chat = [
             item for item in self.messages
             if item.role not in {"user", "assistant"}
@@ -776,7 +785,6 @@ class TerminalLuma:
                 self._last_remote_action_id = payload.get("action_id")
             else:
                 self._sync_visible_history()
-                self._speak(str(payload.get("text", "")))
                 self._set_voice_confirmation(False)
                 self.status = "PRONTA"
         elif kind == "remote_action_error":
