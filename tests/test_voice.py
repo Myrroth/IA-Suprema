@@ -245,5 +245,10 @@ class VoiceEchoSafetyTests(unittest.TestCase):
         self.assertTrue(controller._handle_speech_echo("Luma"))
         self.assertEqual(controller.events.get_nowait(), ("wake", ""))
 
+
+    def test_echo_cooldown_is_inactive_before_first_tts_playback(self):
+        controller = VoiceController()
+        self.assertFalse(controller._handle_speech_echo("confirmar ação"))
+
 if __name__ == "__main__":
     unittest.main()
