@@ -439,5 +439,26 @@ class TerminalInterfaceTests(unittest.TestCase):
         self.assertFalse(app.settings.agent_delegation_autonomous)
         self.assertGreaterEqual(app.settings.save.call_count, 7)
 
+
+    def test_rejected_action_is_saved_as_a_visible_assistant_message(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
+            app = TerminalLuma.__new__(TerminalLuma)
+            app.memory = memory
+            app.messages = []
+            app.status = "AGUARDANDO AUTORIZAÇÃO"
+            app.pending_permission = None
+            app.pending_action = {"tool": "open_application"}
+            app.agent = Mock()
+
+            app._reject_action()
+
+            history = memory.chat_history()
+            self.assertEqual(history[-1], {
+                "role": "assistant",
+                "content": "Ação recusada; nenhuma alteração foi executada.",
+            })
+            app.agent.cancel_chain.assert_called_once()
+
 if __name__ == "__main__":
     unittest.main()
