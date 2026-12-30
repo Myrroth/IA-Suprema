@@ -165,7 +165,13 @@ def create_app(manager: AgentManager | None = None) -> FastAPI:
 
     @app.get("/")
     async def index():
-        return FileResponse(STATIC_DIR / "index.html")
+        return {
+            "service": "IA-Suprema Brain",
+            "mode": "backend-only",
+            "user_interface": "terminal",
+            "command": "luma",
+            "task_api": "authenticated loopback only",
+        }
 
     @app.post("/api/login")
     async def login(payload: LoginPayload, request: Request):
@@ -221,9 +227,9 @@ def create_app(manager: AgentManager | None = None) -> FastAPI:
     async def sessions():
         return {"sessions": app.state.manager.public_sessions()}
 
-    @app.get("/luma", dependencies=[Depends(require_login)])
+    @app.get("/luma")
     async def luma_page():
-        return FileResponse(STATIC_DIR / "luma.html")
+        raise HTTPException(status_code=404, detail="A interface da Luma funciona somente no terminal. Execute: luma")
 
     @app.get("/api/internal/luma/status", dependencies=[Depends(require_internal)])
     async def internal_luma_status():
@@ -303,9 +309,9 @@ def create_app(manager: AgentManager | None = None) -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=503, detail=str(exc)[:1200]) from exc
 
-    @app.get("/brain", dependencies=[Depends(require_login)])
+    @app.get("/brain")
     async def brain_page():
-        return FileResponse(STATIC_DIR / "brain.html")
+        raise HTTPException(status_code=404, detail="O Cérebro é uma infraestrutura interna; use a interface de terminal: luma")
 
     @app.get("/api/brain/agents", dependencies=[Depends(require_login)])
     async def brain_agents():
