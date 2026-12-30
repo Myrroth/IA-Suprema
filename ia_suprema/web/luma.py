@@ -26,6 +26,7 @@ class LumaWebService:
         self._loop: asyncio.AbstractEventLoop | None = None
         self.tools.task_submitter = self._submit_task
         self.tools.task_reader = self._read_task
+        self.tools.task_merger = self._merge_task
 
     def bind_event_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
@@ -49,6 +50,9 @@ class LumaWebService:
 
     def _read_task(self, task_id: str) -> dict[str, Any] | None:
         return self.brain.public_task(task_id)
+
+    def _merge_task(self, task_id: str) -> dict[str, Any]:
+        return self.brain.merge_task(task_id)
 
     @staticmethod
     def _public_result(result: dict[str, Any]) -> dict[str, Any]:
