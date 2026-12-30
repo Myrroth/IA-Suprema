@@ -45,9 +45,9 @@ class TerminalInterfaceTests(unittest.TestCase):
         app.running = True
         app._escape_buffer = ""
 
-        app._handle_key("\\x1b")
+        app._handle_key("\x1b")
         self.assertTrue(app.running)  # wait briefly for a possible terminal sequence
-        self.assertEqual(app._escape_buffer, "\\x1b")
+        self.assertEqual(app._escape_buffer, "\x1b")
 
         app._finish_pending_escape()
         self.assertFalse(app.running)
@@ -63,7 +63,7 @@ class TerminalInterfaceTests(unittest.TestCase):
         app._paste_truncated = False
         app.messages = []
 
-        for char in "\\x1b[200~texto colado\\x1b[201~":
+        for char in "\x1b[200~texto colado\x1b[201~":
             app._handle_key(char)
 
         self.assertTrue(app.running)
