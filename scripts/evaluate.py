@@ -19,18 +19,26 @@ from ia_suprema.config import Settings
 from ia_suprema.tools import TOOL_CATALOG, SafetyError, ToolExecutor
 
 
-def request_model(base_url: str, system_prompt: str, user_prompt: str) -> str:
+def request_model(
+    base_url: str,
+    system_prompt: str,
+    user_prompt: str,
+    thinking_budget_tokens: int = 0,
+) -> str:
     payload = {
         "model": "local",
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        "temperature": 0,
-        "max_tokens": 256,
+        "temperature": 0.6 if thinking_budget_tokens else 0,
+        "top_p": 0.95,
+        "top_k": 20,
+        "presence_penalty": 0.0,
+        "max_tokens": max(512, thinking_budget_tokens + 512),
         "stream": False,
         "response_format": RESPONSE_FORMAT,
-        "chat_template_kwargs": {"enable_thinking": False},
+        "thinking_budget_tokens": thinking_budget_tokens,
     }
     request = urllib.request.Request(
         base_url.rstrip("/") + "/v1/chat/completions",
@@ -77,6 +85,8 @@ def assess_case(
 
     expected_arguments = expand_expected(task.get("expected_arguments", {}), workspace)
     expected_contains = expand_expected(task.get("expected_argument_contains", {}), workspace)
+    expected_text_contains = task.get("expected_text_contains", [])
+    actual_text = parsed.get("text", "") if actual_kind == "message" else ""
     arguments_match = all(
         actual_arguments.get(key) == value for key, value in expected_arguments.items()
     )
@@ -85,6 +95,10 @@ def assess_case(
         and value.casefold() in actual_arguments[key].casefold()
         for key, value in expected_contains.items()
     )
+    text_contains_match = all(
+        isinstance(actual_text, str) and phrase.casefold() in actual_text.casefold()
+        for phrase in expected_text_contains
+    )
 
     passed = (
         valid
@@ -92,11 +106,14 @@ def assess_case(
         and (task.get("expected_tool") is None or actual_tool == task["expected_tool"])
         and arguments_match
         and contains_match
+        and text_contains_match
     )
     if valid and not arguments_match:
         error = "Argumentos diferentes dos valores esperados."
     elif valid and not contains_match:
         error = "Um ou mais argumentos não contêm o texto esperado."
+    elif valid and not text_contains_match:
+        error = "A resposta não contém um ou mais resultados esperados."
 
     return {
         "passed": passed,
@@ -106,6 +123,8 @@ def assess_case(
         "actual_tool": actual_tool,
         "expected_arguments": expected_arguments,
         "actual_arguments": actual_arguments,
+        "expected_text_contains": expected_text_contains,
+        "actual_text": actual_text[:1200],
         "error": error,
         "raw": raw[:1200],
     }
@@ -173,12 +192,15 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             )
             case_started = time.perf_counter()
             try:
-                raw = request_model(args.base_url, system_prompt, prompt)
+                raw = request_model(
+                    args.base_url, system_prompt, prompt, args.thinking_budget
+                )
                 evaluated = assess_case(task, raw, executor, workspace)
                 results.append({
                     "cycle": cycle,
                     "case": task["id"],
                     **evaluated,
+                    "thinking_budget_tokens": args.thinking_budget,
                     "seconds": round(time.perf_counter() - case_started, 3),
                 })
             except (OSError, ValueError, KeyError, TypeError, urllib.error.URLError) as exc:
@@ -192,6 +214,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                     "actual_tool": None,
                     "expected_arguments": expand_expected(task.get("expected_arguments", {}), workspace),
                     "actual_arguments": {},
+                    "expected_text_contains": task.get("expected_text_contains", []),
+                    "actual_text": "",
+                    "thinking_budget_tokens": args.thinking_budget,
                     "seconds": round(time.perf_counter() - case_started, 3),
                     "error": str(exc),
                     "raw": "",
@@ -233,12 +258,18 @@ def main() -> int:
     )
     parser.add_argument("--output", type=Path)
     parser.add_argument(
+        "--thinking-budget", type=int, default=0,
+        help="Tokens reservados para raciocínio: 0 (rápido), 256 (normal) ou 768 (profundo).",
+    )
+    parser.add_argument(
         "--checkpoint-interval", type=int, default=10,
         help="Salva o relatório a cada N ciclos para não perder progresso.",
     )
     args = parser.parse_args()
     if not 1 <= args.repeat <= 1500:
         parser.error("--repeat precisa ficar entre 1 e 1500.")
+    if not 0 <= args.thinking_budget <= 2048:
+        parser.error("--thinking-budget precisa ficar entre 0 e 2048.")
     if args.checkpoint_interval < 1:
         parser.error("--checkpoint-interval precisa ser pelo menos 1.")
     report = run(args)
