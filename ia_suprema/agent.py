@@ -771,6 +771,14 @@ class SupremaAgent:
         return any(phrase in normalized for phrase in phrases)
 
     def _request_desktop_inspection(self) -> dict[str, Any]:
+        if not self.tools.settings.desktop_access_enabled:
+            answer = (
+                "O acesso visual ao desktop está desativado. Para enxergar os pixels da tela, "
+                "use /tela on no terminal e aceite o diálogo do KDE; para consultar somente "
+                "nomes/controles AT-SPI, use /desktop on."
+            )
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
         action = {
             "kind": "action",
             "text": "",
