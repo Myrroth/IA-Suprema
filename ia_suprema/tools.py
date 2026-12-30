@@ -98,8 +98,7 @@ class ToolExecutor:
     def __init__(self, settings: Settings, memory: Any | None = None):
         self.settings = settings
         self.memory = memory
-        # Set only by the authenticated web Luma service; desktop Luma keeps its
-        # normal local tool boundary when no orchestration backend is attached.
+        # The terminal Luma client attaches the private local Brain backend when configured.
         self.task_submitter = None
         self.task_reader = None
         # Desktop Luma can wait for the worker and relay one-time approvals in its own UI.
