@@ -1049,6 +1049,10 @@ class TerminalLuma:
                     continue
                 self._handle_key(key)
         finally:
+            try:
+                curses.mousemask(0)
+            except curses.error:
+                pass
             sys.stdout.write("\x1b[?2004l\x1b[<u")
             sys.stdout.flush()
 
