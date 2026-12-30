@@ -231,7 +231,7 @@ class TerminalInterfaceTests(unittest.TestCase):
         ]
         agent.tools = Mock()
         agent.tools.project_context.return_value = "branch: test"
-        task = "Corrija a implementação e preserve esta instrução completa. " * 170
+        task = "Corrija a implementação e preserve esta instrução completa. " * 200
         action = {
             "kind": "action",
             "tool": "delegate_code_task",
