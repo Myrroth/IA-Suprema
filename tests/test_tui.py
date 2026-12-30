@@ -44,6 +44,9 @@ class TerminalInterfaceTests(unittest.TestCase):
         app = TerminalLuma.__new__(TerminalLuma)
         app.running = True
         app._escape_buffer = ""
+        app._paste_active = False
+        app.pending_action = None
+        app.pending_permission = None
 
         app._handle_key("\x1b")
         self.assertTrue(app.running)  # wait briefly for a possible terminal sequence
@@ -58,8 +61,11 @@ class TerminalInterfaceTests(unittest.TestCase):
         app.running = True
         app._escape_buffer = ""
         app.input_buffer = ""
+        app._paste_active = False
+        app.pending_action = None
+        app.pending_permission = None
 
-        app._handle_key("\\x1b")
+        app._handle_key("\x1b")
         app._handle_key("x")
 
         self.assertFalse(app.running)
@@ -74,6 +80,8 @@ class TerminalInterfaceTests(unittest.TestCase):
         app._paste_buffer = ""
         app._paste_truncated = False
         app.messages = []
+        app.pending_action = None
+        app.pending_permission = None
 
         for char in "\x1b[200~texto colado\x1b[201~":
             app._handle_key(char)
