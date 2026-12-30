@@ -112,6 +112,7 @@ class LumaChatPayload(BaseModel):
 
 class LumaActionPayload(BaseModel):
     approved: bool
+    action_id: str | None = Field(default=None, min_length=32, max_length=32)
 
 
 class MobileRegisterPayload(BaseModel):
@@ -312,6 +313,26 @@ def create_app(
             "workspace": str(app.state.manager.workspace),
             "task_service": True,
         }
+
+    @app.get("/api/internal/luma/pending-action", dependencies=[Depends(require_internal)])
+    async def internal_luma_pending_action():
+        action = await asyncio.to_thread(app.state.luma.pending_action)
+        return {"action": action}
+
+    @app.post("/api/internal/luma/action", dependencies=[Depends(require_internal)])
+    async def internal_luma_action(payload: LumaActionPayload):
+        if not payload.action_id:
+            raise HTTPException(status_code=422, detail="Identificador da ação é obrigatório.")
+        try:
+            return await asyncio.to_thread(
+                app.state.luma.resolve_pending_action,
+                payload.approved,
+                payload.action_id,
+            )
+        except SafetyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=str(exc)[:1200]) from exc
 
     @app.post("/api/internal/luma/tasks", dependencies=[Depends(require_internal)])
     async def internal_luma_submit(payload: BrainTaskPayload):
