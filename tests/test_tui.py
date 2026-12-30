@@ -560,5 +560,65 @@ class TerminalInterfaceTests(unittest.TestCase):
         self.assertEqual(kind, "remote_action_result")
         app.task_client.resolve_pending_action.assert_called_once_with(False, "b" * 32)
 
+
+    def test_voice_command_toggles_are_persistent_and_reversible(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.settings = Settings(voice_autostart=False)
+        app.settings.save = Mock()
+        app.messages = []
+        app.status = "PRONTA"
+        app._start_voice = Mock()
+        app._stop_voice = Mock()
+
+        app._handle_local_command("/voz on")
+        self.assertTrue(app.settings.voice_autostart)
+        app._start_voice.assert_called_once()
+        app._handle_local_command("/voz off")
+        self.assertFalse(app.settings.voice_autostart)
+        app._stop_voice.assert_called_once()
+        self.assertEqual(app.settings.save.call_count, 2)
+
+    def test_voice_command_is_submitted_to_the_normal_chat_pipeline(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.busy = False
+        app.pending_action = None
+        app.pending_permission = None
+        app.input_buffer = ""
+        app._submit_input = Mock()
+
+        app._handle_voice_event("command", "Abra o Brave")
+
+        self.assertEqual(app.input_buffer, "Abra o Brave")
+        app._submit_input.assert_called_once()
+
+    def test_voice_confirmation_routes_to_pending_action_approval(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.pending_action = {"tool": "open_application"}
+        app.pending_permission = None
+        app._approve_action = Mock()
+        app.messages = []
+
+        app._handle_voice_event("confirm", "")
+
+        app._approve_action.assert_called_once()
+
+    def test_action_preview_enables_voice_confirmation_and_speaks_prompt(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.pending_action = None
+        app.pending_action_source = None
+        app.pending_permission = None
+        app.voice_controller = Mock()
+        app.voice_controller.running = True
+        app.messages = []
+        app.status = "PRONTA"
+
+        app._show_action({
+            "kind": "action", "tool": "open_application",
+            "arguments": {"app": "brave"}, "reason": "Abrir navegador.",
+        })
+
+        app.voice_controller.set_confirmation_pending.assert_called_once_with(True)
+        app.voice_controller.speak.assert_called_once()
+
 if __name__ == "__main__":
     unittest.main()
