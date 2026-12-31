@@ -770,6 +770,7 @@ class TerminalInterfaceTests(unittest.TestCase):
 
         app.runtime.start.assert_called_once()
         app._start_voice.assert_called_once()
+        app.agent.tools.close_desktop_portal.assert_called_once()
         app.voice_controller.stop.assert_called_once()
         app.runtime.stop.assert_called_once()
 

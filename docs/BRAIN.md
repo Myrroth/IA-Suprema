@@ -69,6 +69,20 @@ Worktree separa arquivos e branches, mas **não é sandbox do sistema operaciona
 
 Autoaperfeiçoamento de código, memória e prompts não equivale a treinamento dos pesos. A versão atual não faz fine-tuning nem modifica automaticamente o arquivo do modelo.
 
+## Visão e controle visual do desktop
+
+A TUI pode abrir uma sessão XDG Desktop Portal no KDE Wayland. /tela on pede consentimento ScreenCast e inicia uma captura PipeWire sob demanda; os frames são limitados a 960x540 e enviados somente ao runtime multimodal local. A Luma não grava screenshots no SQLite e não os inclui em handoffs de agentes. /tela off fecha a sessão e revoga captura.
+
+O controle por pixels é uma permissão separada: /controle-visual on solicita RemoteDesktop para teclado e ponteiro. O catálogo só mostra control_desktop_visual depois dos dois consentimentos. Cliques, rolagem e atalhos de uma allowlist exigem confirmação Y individual; controle visual nunca é autônomo. Depois de cada ação, a Luma captura outro quadro e verifica o resultado. /controle-visual off revoga a entrada; /tela off revoga ambas as permissões. Não existe fallback escondido por xdotool ou gravação contínua. As permissões do portal valem apenas para o processo atual: ao reiniciar a Luma, captura e controle começam desligados e exigem novos diálogos do KDE. Dependências e instruções estão em docs/VISION.md.
+
+A árvore AT-SPI segue separada e continua dependendo de desktop_access_enabled. A captura visual não concede, por si só, autorização para ler campos privados ou contornar permissões dos aplicativos.
+
+## Equipe de autoaperfeiçoamento com revisão independente
+
+delegate_code_team encaminha a implementação para um agente e, se a implementação terminar com diff_check=passed e alterações, encaminha o diff e os resultados a um segundo agente distinto. A tarefa de revisão recebe um prompt somente leitura, sem memória compartilhada. O BrainService marca a revisão limpa como review-only; qualquer diff produzido pelo revisor marca a revisão como falha. O estado review-only nunca satisfaz merge_task, que continua exigindo diff_check=passed.
+
+O relatório da equipe distingue os IDs de implementação e revisão. Apenas o ID do implementador pode seguir para integrate_delegated_task, que pede confirmação Y e verifica novamente o estado. O revisor não tem permissão de integrar, publicar ou corrigir o código. A Luma avalia o parecer e pode formular nova tarefa de correção; não há loop ilimitado nem reparo automático garantido em uma única chamada. Se não existirem dois conectores distintos, a equipe falha de forma explícita em vez de simular um segundo agente.
+
 ## Memória e histórico
 
 O banco principal é `~/.local/share/ia-suprema/memory.sqlite3`. Fatos salvos na Luma desktop e no painel são compartilhados pela tabela `facts`. O histórico recente é consultado entre as interfaces pela tabela `messages`. Registros internos de resultados de ferramentas são preservados para raciocínio e não aparecem como mensagens falsas no transcript do navegador.

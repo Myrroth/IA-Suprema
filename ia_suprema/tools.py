@@ -24,6 +24,7 @@ from typing import Any
 from .config import APP_DATA_DIR, Settings
 from .memory_diagnostics import analyze_memory_usage
 from .desktop_accessibility import control_accessible_desktop, control_accessible_window, inspect_accessible_desktop, inspect_accessible_window
+from .desktop_portal import DesktopPortal, normalize_key
 from .mobile_companion import MobileCompanionStore
 
 
@@ -60,6 +61,7 @@ TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "inspect_window", "description": "Inspeciona uma única janela identificada pelo nome exato e retorna controles acessíveis, funções, estados e apenas ações seguras disponíveis no AT-SPI. Limita tamanho/profundidade; omite valores digitados, conteúdo de páginas, texto estático e senhas. Use antes de controlar uma aplicação específica.", "arguments": {"window_name": "nome exato da janela/aplicativo"}},
     {"name": "manage_window", "description": "Minimiza, maximiza, restaura ou fecha uma janela pelo nome exato e ação AT-SPI exposta pelo aplicativo. Sempre exige aprovação. Fechar afeta somente a janela; não mata processos nem força encerramento de dados não salvos.", "arguments": {"window_name": "nome exato da janela", "action": "minimize, maximize, restore ou close"}},
     {"name": "control_desktop", "description": "Controla um controle AT-SPI pelo nome exato: ativa um botão/menu/link/opção ou preenche um campo de texto não sensível. Ativar controles exige aprovação; preencher texto só é autônomo com consentimento persistente explícito. Não usa coordenadas, não lê o conteúdo preenchido e nunca manipula senhas.", "arguments": {"window_name": "nome exato da janela", "control_name": "nome exato do controle", "action": "activate ou set_text", "text": "texto obrigatório somente para set_text"}},
+    {"name": "control_desktop_visual", "description": "Controle visual pontual pelas coordenadas do último quadro: click, double_click, right_click, scroll ou press_key. Usa somente teclas/atalhos permitidos e exige confirmação Y em cada ação.", "arguments": {"action": "click, double_click, right_click, scroll ou press_key", "x": "coordenada horizontal no último quadro até 960x540", "y": "coordenada vertical no último quadro até 960x540", "key": "atalho permitido ou texto vazio", "scroll_y": "rolagem inteira entre -600 e 600; zero quando não usada"}},
     {"name": "inspect_self", "description": "Inspeciona o estado real da própria Luma: versão, branch e commit locais, módulos presentes, interface ativa, modelo, servidor de inferência, memória, ferramentas habilitadas, limites configurados e conexão com o Cérebro. Somente leitura; não adivinha nem revela credenciais.", "arguments": {}},
     {"name": "list_available_agents", "description": "Detecta CLIs instaladas, conectores de delegação ACP/Codex e estado da ponte com o Cérebro. Distingue agentes delegáveis de CLIs manuais; não presume autenticação: login e handshake só são verificados ao iniciar uma tarefa. Mostra modelos Ollama locais. Somente leitura.", "arguments": {}},
     {"name": "read_file", "description": "Lê texto aprovado até 256 KiB e retorna SHA-256; pode ler intervalo por linha.", "arguments": {"path": "caminho", "start_line": "linha inicial opcional", "end_line": "linha final opcional"}},
@@ -89,6 +91,7 @@ TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "github_read_file", "description": "Lê um arquivo do repositório remoto GitHub sem alterar nada.", "arguments": {"repo": "proprietario/repositorio", "path": "caminho do arquivo", "ref": "branch, tag ou SHA; vazio usa branch padrão"}},
     {"name": "github_push_branch", "description": "Publica as alterações de uma tarefa Luma concluída e verificada: cria commit no worktree isolado e envia apenas a branch ia-suprema/* para origin. Sempre exige autorização.", "arguments": {"path": "caminho exato do worktree da tarefa", "branch": "branch ia-suprema/* da tarefa", "repo": "proprietario/repositorio", "task_id": "identificador da tarefa concluída e verificada"}},
     {"name": "github_create_pr", "description": "Cria um pull request a partir de branch ia-suprema/* já publicada. Não faz merge. Sempre exige autorização.", "arguments": {"repo": "proprietario/repositorio", "head": "branch ia-suprema/* publicada", "base": "branch de destino", "title": "título do PR", "body": "descrição do PR"}},
+    {"name": "delegate_code_team", "description": "Orquestra autoaperfeiçoamento de código: um agente implementa em worktree isolado e outro agente distinto revisa somente o diff e os testes. A revisão não pode gerar alterações integráveis; Luma decide o resultado. Nunca faz merge.", "arguments": {"prompt": "objetivo, contexto, critérios de sucesso e restrições", "agent_ids": "auto ou dois IDs distintos: implementador,revisor"}},
     {"name": "delegate_code_task", "description": "Envia uma solicitação completa a um agente auxiliar por ACP/Codex App Server em worktree isolado. A Luma inclui o contexto recente da conversa e o estado do projeto na prévia de autorização, acompanha a tarefa, recebe resumo/diff/verificação e pode repassar o retorno a outro agente. Sempre exige autorização; nunca faz merge automaticamente.", "arguments": {"prompt": "objetivo, contexto, restrições e critérios de conclusão", "agent_id": "auto, codex, goose, copilot, kiro ou antigravity"}},
     {"name": "delegate_research_team", "description": "Divide uma investigação entre dois agentes distintos disponíveis, inicia ambos em paralelo em worktrees separados, espera os resultados e os devolve juntos para uma única síntese da Luma. Um faz o levantamento factual com fontes primárias; o outro verifica de forma independente, procura evidências contrárias e lacunas. Pesquisa somente leitura, sem integração/merge. Sempre exige autorização inicial.", "arguments": {"prompt": "pergunta ou investigação completa", "agent_ids": "auto ou exatamente dois IDs distintos separados por vírgula"}},
     {"name": "get_delegated_task", "description": "Consulta o estado, resultado, eventos e diff de uma tarefa delegada anteriormente.", "arguments": {"task_id": "identificador retornado ao criar a tarefa"}},
@@ -126,6 +129,7 @@ class ToolExecutor:
         self.task_waiter = None
         self.task_permission_handler = None
         self.task_merger = None
+        self.desktop_portal = DesktopPortal()
         self.mobile_companion = MobileCompanionStore()
 
     def _roots(self) -> list[Path]:
@@ -245,6 +249,42 @@ class ToolExecutor:
         if name == "control_desktop":
             optional.add("text")
             required.discard("text")
+        if name == "control_desktop_visual":
+            action = arguments.get("action")
+            x, y, scroll_y = arguments.get("x"), arguments.get("y"), arguments.get("scroll_y")
+            if action not in {"click", "double_click", "right_click", "scroll", "press_key"}:
+                raise SafetyError("Ação visual não permitida.")
+            for label, value, maximum in (("x", x, 959), ("y", y, 539)):
+                if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= maximum:
+                    raise SafetyError(f"{label} precisa ser um inteiro dentro do último quadro (0 a {maximum}).")
+            if isinstance(scroll_y, bool) or not isinstance(scroll_y, int) or not -600 <= scroll_y <= 600:
+                raise SafetyError("scroll_y precisa ser um inteiro entre -600 e 600.")
+            key = arguments.get("key")
+            if not isinstance(key, str) or len(key) > 32:
+                raise SafetyError("key deve ser um atalho de até 32 caracteres.")
+            if action == "press_key":
+                try:
+                    normalize_key(key)
+                except ValueError as exc:
+                    raise SafetyError(str(exc)) from exc
+                if scroll_y:
+                    raise SafetyError("scroll_y deve ser zero ao pressionar uma tecla.")
+            elif action == "scroll":
+                if not scroll_y or key:
+                    raise SafetyError("Rolagem exige scroll_y diferente de zero e key vazio.")
+            elif scroll_y or key:
+                raise SafetyError("Clique não aceita tecla nem rolagem.")
+        if name == "delegate_code_team":
+            team_prompt = arguments.get("prompt")
+            team_agents = arguments.get("agent_ids")
+            if not isinstance(team_prompt, str) or not isinstance(team_agents, str):
+                raise SafetyError("Os campos prompt e agent_ids da equipe de programação devem ser textos.")
+            if team_agents.casefold() != "auto":
+                selected = [item.strip().casefold() for item in team_agents.split(",")]
+                if len(selected) != 2 or any(not item for item in selected) or len(set(selected)) != 2:
+                    raise SafetyError("A equipe de programação exige dois IDs distintos, separados por vírgula.")
+            if not 1 <= len(team_prompt.strip()) <= 10000:
+                raise SafetyError("A tarefa de programação deve ter de 1 a 10.000 caracteres.")
         if name == "delegate_research_team":
             team_prompt = arguments.get("prompt")
             team_agents = arguments.get("agent_ids")
@@ -262,6 +302,13 @@ class ToolExecutor:
             required.discard("end_line")
         if required - set(arguments) or set(arguments) - required - optional:
             raise SafetyError("Argumentos ausentes ou não permitidos.")
+        if name == "control_desktop_visual" and not (
+            self.settings.screen_capture_enabled and self.settings.desktop_visual_control_enabled
+        ):
+            raise SafetyError(
+                "O controle visual está desativado. Ative /tela on e depois /controle-visual on; "
+                "o diálogo do KDE precisa conceder teclado e ponteiro."
+            )
         if name in {"inspect_desktop", "inspect_window", "control_desktop", "manage_window"} and not self.settings.desktop_access_enabled:
             raise SafetyError(
                 "O acesso visual ao desktop está desativado. Ative 'Acesso visual ao desktop' "
@@ -284,7 +331,7 @@ class ToolExecutor:
             for item in prepared:
                 self._guard_self_repository_write(str(item["path"]))
             return
-        if any(not isinstance(value, str) or len(value) > 120000 for value in arguments.values()):
+        if name != "control_desktop_visual" and any(not isinstance(value, str) or len(value) > 120000 for value in arguments.values()):
             raise SafetyError("Argumento inválido ou grande demais.")
         if name in {
             "create_directory", "create_file", "edit_text", "replace_file",
@@ -655,6 +702,159 @@ class ToolExecutor:
             ),
         }, ensure_ascii=False, indent=2)
 
+    def _tool_delegate_code_team(self, prompt: str, agent_ids: str = "auto") -> str:
+        """Coordinate an implementer and a separate read-only reviewer in disposable worktrees."""
+        if any(callback is None for callback in (
+            self.task_submitter, self.task_waiter, self.task_permission_handler,
+        )):
+            raise SafetyError("A ponte de delegação, espera e autorização da equipe não está conectada.")
+
+        try:
+            inventory = json.loads(self._tool_list_available_agents())
+        except (TypeError, ValueError, RuntimeError) as exc:
+            raise SafetyError("Não foi possível confirmar os agentes realmente delegáveis: " + str(exc)[:400]) from exc
+        available = inventory.get("delegatable_agents", [])
+        available_set = {str(item).casefold() for item in available} if isinstance(available, list) else set()
+        if agent_ids.strip().casefold() == "auto":
+            implementation_priority = ("goose", "codex", "copilot", "kiro", "antigravity")
+            implementer = next((item for item in implementation_priority if item in available_set), None)
+            reviewer_priority = ("codex", "goose", "copilot", "kiro", "antigravity")
+            reviewer = next(
+                (item for item in reviewer_priority if item in available_set and item != implementer),
+                None,
+            )
+        else:
+            selected = [item.strip().casefold() for item in agent_ids.split(",")]
+            if len(selected) != 2 or len(set(selected)) != 2:
+                raise SafetyError("A equipe exige exatamente dois agentes distintos.")
+            implementer, reviewer = selected
+        if not implementer or not reviewer:
+            raise SafetyError(
+                "Não há dois agentes delegáveis distintos para implementar e revisar. "
+                "Disponíveis agora: " + (", ".join(sorted(available_set)) or "nenhum") + "."
+            )
+        unavailable = [item for item in (implementer, reviewer) if item not in available_set]
+        if unavailable:
+            raise SafetyError("Agente(s) sem conector confirmado: " + ", ".join(unavailable) + ".")
+
+        implementation_prompt = (
+            "[AUTOAPERFEIÇOAMENTO — IMPLEMENTAÇÃO]\n"
+            "Implemente a tarefa no repositório e worktree isolado desta tarefa. "
+            "Investigue os pontos relacionados, defina e cumpra os critérios de aceitação, "
+            "acrescente/ajuste testes e execute os testes disponíveis. Não faça commit, push, "
+            "merge, publicação, alterações de permissões ou mudanças em credenciais. "
+            "Não remova gates de segurança para fazer testes passarem.\n\n"
+            "PEDIDO E CRITÉRIOS DA LUMA:\n" + prompt.strip()
+        )
+        try:
+            submitted = self.task_submitter(implementation_prompt, implementer)
+            implementation = submitted.get("task", submitted) if isinstance(submitted, dict) else {}
+            implementation_id = str(implementation.get("id", ""))
+            if not implementation_id:
+                raise SafetyError("O Cérebro não retornou o ID da tarefa de implementação.")
+            implementation = self.task_waiter(
+                implementation_id, permission_handler=self.task_permission_handler
+            )
+        except SafetyError:
+            raise
+        except Exception as exc:
+            raise SafetyError("A implementação não pôde ser concluída: " + str(exc)[:500]) from exc
+
+        implementation_state = str(implementation.get("state", "unknown"))
+        implementation_check = str(implementation.get("diff_check", ""))
+        implementation_diff = str(implementation.get("diff", ""))[:80000]
+        implementation_summary = str(implementation.get("result", ""))[:5000]
+        implementation_report = {
+            "task_id": implementation.get("id") or implementation_id,
+            "agent_id": implementation.get("agent_id") or implementer,
+            "state": implementation_state,
+            "branch": implementation.get("branch"),
+            "worktree": implementation.get("worktree"),
+            "diff_check": implementation_check,
+            "result": implementation_summary,
+            "diff": implementation_diff[:12000],
+            "diff_truncated": len(implementation_diff) > 12000,
+            "error": str(implementation.get("error", ""))[:1000],
+        }
+        if implementation_state != "completed" or implementation_check != "passed" or not implementation_diff.strip():
+            return json.dumps({
+                "mode": "code-improvement-team",
+                "implementation": implementation_report,
+                "review": None,
+                "decision": "blocked",
+                "message": (
+                    "A implementação não chegou ao estado completed com verificação passed e diff não vazio. "
+                    "A revisão independente não foi iniciada e nada foi integrado."
+                ),
+            }, ensure_ascii=False, indent=2)
+
+        review_prompt = (
+            "[REVISÃO DE CÓDIGO — SOMENTE LEITURA]\n"
+            "Você é o revisor independente da implementação abaixo. Não crie, edite, mova ou exclua "
+            "arquivos; não execute comandos; não faça commits, push, merge, publicação nem mudanças de configuração. "
+            "Seu workspace é descartável e deve permanecer sem alterações. Analise apenas o diff e as evidências "
+            "fornecidas, procurando bugs, regressões, lacunas de testes, erros de segurança, tratamento de falhas "
+            "e divergências dos critérios. Não suponha arquivos/código que não apareçam no diff.\n\n"
+            "PEDIDO ORIGINAL:\n" + prompt.strip()[:1000]
+            + "\n\nRESULTADO DO IMPLEMENTADOR E VERIFICAÇÃO AUTOMÁTICA:\n"
+            + implementation_summary[:1600]
+            + "\n\nRELATÓRIO DE TESTES / VERIFICAÇÃO:\n"
+            + implementation_check[:1800]
+            + "\n\nDIFF PARA REVISÃO (pode estar truncado; indique isso):\n"
+            + implementation_diff[:7000]
+            + ("\n[DIFF TRUNCADO PELA LUMA]" if len(implementation_diff) > 7000 else "")
+            + "\n\nENTREGA: veredito APROVADO, APROVADO COM RESSALVAS ou REPROVADO; liste achados por severidade "
+            "com arquivo/trecho quando possível; indique testes ausentes e o que deve ser corrigido. "
+            "Até 3.000 caracteres. Seja independente: não aceite a conclusão do implementador sem conferir o diff."
+        )
+        try:
+            review_submission = self.task_submitter(review_prompt, reviewer)
+            review_task = review_submission.get("task", review_submission) if isinstance(review_submission, dict) else {}
+            review_id = str(review_task.get("id", ""))
+            if not review_id:
+                raise SafetyError("O Cérebro não retornou o ID da tarefa de revisão.")
+            review_task = self.task_waiter(
+                review_id, permission_handler=self.task_permission_handler
+            )
+        except Exception as exc:
+            return json.dumps({
+                "mode": "code-improvement-team",
+                "implementation": implementation_report,
+                "review": {
+                    "agent_id": reviewer, "state": "failed",
+                    "error": "A revisão independente não pôde ser concluída: " + str(exc)[:500],
+                },
+                "decision": "review-incomplete",
+                "message": "A implementação passou na verificação automática, mas não deve ser integrada sem revisão independente.",
+            }, ensure_ascii=False, indent=2)
+
+        review_diff = str(review_task.get("diff", ""))
+        review_state = str(review_task.get("state", "unknown"))
+        review_check = str(review_task.get("diff_check", ""))
+        review_clean = review_state == "completed" and review_check == "review-only" and not review_diff.strip()
+        review_report = {
+            "task_id": review_task.get("id") or review_id,
+            "agent_id": review_task.get("agent_id") or reviewer,
+            "state": review_state,
+            "read_only_verified": review_clean,
+            "diff_check": review_check,
+            "result": str(review_task.get("result", ""))[:5000],
+            "unexpected_changes": bool(review_diff.strip()),
+            "error": str(review_task.get("error", ""))[:1000],
+        }
+        decision = "review-ready" if review_clean else "review-incomplete"
+        return json.dumps({
+            "mode": "code-improvement-team",
+            "implementation": implementation_report,
+            "review": review_report,
+            "decision": decision,
+            "merge_policy": (
+                "A Luma deve avaliar os achados da revisão. Somente a task_id da implementação pode seguir "
+                "para integrate_delegated_task, que exige nova confirmação Y e revalida o diff_check. "
+                "A tarefa do revisor é somente leitura e nunca pode ser integrada."
+            ),
+        }, ensure_ascii=False, indent=2)
+
     def _tool_delegate_code_task(self, prompt: str, agent_id: str) -> str:
         if self.task_submitter is None:
             raise SafetyError("O mecanismo de delegação não está conectado.")
@@ -946,6 +1146,42 @@ class ToolExecutor:
             raise SafetyError(str(exc)) from exc
 
 
+    def capture_desktop_image(self) -> tuple[str, dict[str, int]]:
+        """Capture one frame only after the terminal user explicitly enabled it."""
+        if not self.settings.screen_capture_enabled:
+            raise SafetyError("Captura visual desativada. Use /tela on no terminal.")
+        try:
+            return self.desktop_portal.capture()
+        except RuntimeError as exc:
+            raise SafetyError(str(exc)) from exc
+
+    def enable_desktop_visual_control(self) -> dict[str, int]:
+        if not self.settings.screen_capture_enabled:
+            raise SafetyError("Ative /tela on antes de solicitar controle visual.")
+        try:
+            return self.desktop_portal.enable_input()
+        except RuntimeError as exc:
+            raise SafetyError(str(exc)) from exc
+
+    def disable_desktop_visual_control(self) -> None:
+        try:
+            self.desktop_portal.disable_input()
+        except RuntimeError as exc:
+            raise SafetyError(str(exc)) from exc
+
+    def close_desktop_portal(self) -> None:
+        self.desktop_portal.close()
+
+    def _tool_control_desktop_visual(
+        self, action: str, x: int, y: int, key: str, scroll_y: int,
+    ) -> str:
+        try:
+            return self.desktop_portal.control(
+                action, x=x, y=y, key=key, scroll_y=scroll_y,
+            )
+        except (RuntimeError, ValueError) as exc:
+            raise SafetyError(str(exc)) from exc
+
     def _tool_inspect_self(self) -> str:
         """Return a factual, read-only snapshot of this Luma installation."""
         package_dir = Path(__file__).resolve().parent
@@ -987,7 +1223,9 @@ class ToolExecutor:
             name = item["name"]
             if name in {"inspect_desktop", "inspect_window", "control_desktop", "manage_window"} and not self.settings.desktop_access_enabled:
                 continue
-            if name in {"delegate_code_task", "delegate_research_team", "get_delegated_task"} and self.task_submitter is None:
+            if name == "control_desktop_visual" and not (self.settings.screen_capture_enabled and self.settings.desktop_visual_control_enabled):
+                continue
+            if name in {"delegate_code_task", "delegate_code_team", "delegate_research_team", "get_delegated_task"} and self.task_submitter is None:
                 continue
             if name == "integrate_delegated_task" and self.task_merger is None:
                 continue

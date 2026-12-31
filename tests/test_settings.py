@@ -19,6 +19,52 @@ class SettingsTests(unittest.TestCase):
     def test_desktop_access_defaults_to_off(self):
         self.assertFalse(Settings().desktop_access_enabled)
 
+    def test_visual_desktop_permissions_default_to_off(self):
+        settings = Settings()
+        self.assertFalse(settings.screen_capture_enabled)
+        self.assertFalse(settings.desktop_visual_control_enabled)
+
+    def test_portal_permissions_are_not_restored_after_process_restart(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            config_dir = root / "config"
+            data_dir = root / "data"
+            model_dir = data_dir / "models"
+            with (
+                patch("ia_suprema.config.APP_CONFIG_DIR", config_dir),
+                patch("ia_suprema.config.APP_DATA_DIR", data_dir),
+                patch("ia_suprema.config.MODEL_DIR", model_dir),
+            ):
+                settings = Settings(screen_capture_enabled=True, desktop_visual_control_enabled=True)
+                settings.save()
+                loaded = Settings.load()
+                self.assertFalse(loaded.screen_capture_enabled)
+                self.assertFalse(loaded.desktop_visual_control_enabled)
+                saved = json.loads((config_dir / "settings.json").read_text(encoding="utf-8"))
+                self.assertFalse(saved["screen_capture_enabled"])
+                self.assertFalse(saved["desktop_visual_control_enabled"])
+
+    def test_visual_control_is_revoked_when_screen_capture_is_off(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            config_dir = root / "config"
+            data_dir = root / "data"
+            model_dir = data_dir / "models"
+            config_dir.mkdir()
+            (config_dir / "settings.json").write_text(json.dumps({
+                "screen_capture_enabled": False,
+                "desktop_visual_control_enabled": True,
+                "voice_autostart": True,
+                "voice_autostart_configured": True,
+            }), encoding="utf-8")
+            with (
+                patch("ia_suprema.config.APP_CONFIG_DIR", config_dir),
+                patch("ia_suprema.config.APP_DATA_DIR", data_dir),
+                patch("ia_suprema.config.MODEL_DIR", model_dir),
+            ):
+                loaded = Settings.load()
+                self.assertFalse(loaded.desktop_visual_control_enabled)
+
     def test_desktop_access_opt_in_is_persisted(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
