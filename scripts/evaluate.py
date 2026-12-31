@@ -43,6 +43,30 @@ def supports_bounded_reasoning() -> bool:
     return "--reasoning" in help_text and "--reasoning-budget" in help_text
 
 
+def verify_model_endpoint(base_url: str) -> None:
+    """Fail once, before a benchmark, when the server/model alias is unavailable."""
+    request = urllib.request.Request(base_url.rstrip("/") + "/v1/models", method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=8) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except (OSError, ValueError, urllib.error.URLError) as exc:
+        raise RuntimeError(f"API local indisponível em {base_url}: {exc}") from exc
+
+    models = data.get("data") or data.get("models") or []
+    if not isinstance(models, list) or not models:
+        raise RuntimeError("A API respondeu, mas não anunciou nenhum modelo em /v1/models.")
+    names = {
+        str(item.get(key, "")).strip()
+        for item in models if isinstance(item, dict)
+        for key in ("id", "name", "model")
+    }
+    if "local" not in names:
+        raise RuntimeError(
+            "O avaliador solicita o modelo 'local', mas /v1/models não anuncia esse alias. "
+            f"Modelos encontrados: {', '.join(sorted(name for name in names if name)) or 'nenhum'}."
+        )
+
+
 def request_model(
     base_url: str,
     system_prompt: str,
@@ -130,13 +154,26 @@ def assess_case(
     except (json.JSONDecodeError, TypeError):
         pass
 
+    required_fields = {"kind", "text", "tool", "arguments", "reason"}
+    protocol_valid = (
+        set(raw_payload) == required_fields
+        and raw_payload.get("kind") in {"message", "action"}
+        and isinstance(raw_payload.get("text"), str)
+        and isinstance(raw_payload.get("tool"), str)
+        and isinstance(raw_payload.get("arguments"), dict)
+        and isinstance(raw_payload.get("reason"), str)
+    )
+    if not protocol_valid:
+        valid = False
+        error = "Resposta não respeita o objeto JSON obrigatório da Luma."
+
     # Production deliberately discards action fields on messages. Inspect the
     # raw JSON too, or message-shaped tool calls can become false positives.
     message_has_action_fields = (
         actual_kind == "message"
         and (
-            raw_payload.get("tool", "") not in ("", None)
-            or raw_payload.get("arguments", {}) not in ({}, None)
+            raw_payload.get("tool", "") != ""
+            or raw_payload.get("arguments", {}) != {}
         )
     )
     if message_has_action_fields:
@@ -509,6 +546,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     workspace = Path(args.workspace).expanduser().resolve(strict=True)
     if not workspace.is_dir():
         raise ValueError("--workspace precisa ser uma pasta.")
+    verify_model_endpoint(args.base_url)
     settings = Settings(approved_roots=[str(workspace)])
     executor = ToolExecutor(settings)
     catalog = json.dumps(TOOL_CATALOG, ensure_ascii=False, indent=2)
@@ -660,7 +698,10 @@ def main() -> int:
         parser.error("--response-tokens precisa ficar entre 256 e 4096.")
     if args.checkpoint_interval < 1:
         parser.error("--checkpoint-interval precisa ser pelo menos 1.")
-    report = run(args)
+    try:
+        report = run(args)
+    except (OSError, RuntimeError, ValueError, urllib.error.URLError) as exc:
+        parser.exit(2, f"Erro antes/durante a avaliação: {exc}\\n")
     serialized = json.dumps(report, ensure_ascii=False, indent=2)
     print(serialized)
     if args.output:
