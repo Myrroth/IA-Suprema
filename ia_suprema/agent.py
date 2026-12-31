@@ -1760,6 +1760,7 @@ Pronto: uma lista simples, sem precisar definir preços."""
             self.cancel_chain()
             return {"result": result, "next": {"kind": "message", "text": answer}}
 
+        if action["tool"] == "github_inspect_repository":
             report_context = (
                 f"[DADOS RETORNADOS PELO GITHUB: {action['tool']}]\n"
                 f"{result[:10000]}\n"
