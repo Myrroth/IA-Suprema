@@ -487,14 +487,17 @@ class DesktopPortal:
         if reply.message_type == self._MessageType.ERROR:
             raise RuntimeError(str(reply.body[0] if reply.body else reply.error_name))
 
-    async def _control(self, action: str, x: int, y: int, key: str, scroll_y: int) -> str:
+    async def _control(
+        self, action: str, x: int, y: int, key: str, scroll_y: int,
+        to_x: int | None = None, to_y: int | None = None,
+    ) -> str:
         if not self._session_handle or self._session_kind != "remote" or self._devices & 3 != 3:
             raise RuntimeError("Controle visual não autorizado. Ative /controle-visual on e aceite o diálogo do KDE.")
         if self._stream_id is None or self._image_size is None or self._logical_size is None:
             raise RuntimeError("A sessão não possui dimensões de tela válidas.")
         image_width, image_height = self._image_size
         logical_width, logical_height = self._logical_size
-        if action in {"click", "double_click", "right_click", "scroll"}:
+        if action in {"click", "double_click", "right_click", "scroll", "drag"}:
             if not 0 <= x < image_width or not 0 <= y < image_height:
                 raise ValueError(
                     f"As coordenadas precisam estar dentro do último quadro ({image_width}×{image_height})."
@@ -505,6 +508,36 @@ class DesktopPortal:
                 "NotifyPointerMotionAbsolute", "udd",
                 [self._stream_id, logical_x, logical_y],
             )
+        if action == "drag":
+            if (
+                to_x is None or to_y is None
+                or isinstance(to_x, bool) or isinstance(to_y, bool)
+                or not 0 <= to_x < image_width or not 0 <= to_y < image_height
+            ):
+                raise ValueError(
+                    f"O destino do arraste precisa estar dentro do último quadro ({image_width}×{image_height})."
+                )
+            if key or scroll_y:
+                raise ValueError("Arraste não aceita tecla nem rolagem.")
+            target_x = to_x * logical_width / image_width
+            target_y = to_y * logical_height / image_height
+            button = BUTTONS["click"]
+            await self._notify("NotifyPointerButton", "iu", [button, 1])
+            try:
+                # A few short interpolated steps let the compositor and target app
+                # observe a pointer gesture rather than a second isolated click.
+                for step in range(1, 9):
+                    ratio = step / 8
+                    move_x = logical_x + (target_x - logical_x) * ratio
+                    move_y = logical_y + (target_y - logical_y) * ratio
+                    await self._notify(
+                        "NotifyPointerMotionAbsolute", "udd",
+                        [self._stream_id, move_x, move_y],
+                    )
+                    await asyncio.sleep(0.025)
+            finally:
+                await self._notify("NotifyPointerButton", "iu", [button, 0])
+            return f"Arraste executado de ({x}, {y}) para ({to_x}, {to_y}) no último quadro."
         if action in BUTTONS:
             button = BUTTONS[action]
             await self._notify("NotifyPointerButton", "iu", [button, 1])
@@ -545,11 +578,12 @@ class DesktopPortal:
     def control(
         self, action: str, *, x: int = 0, y: int = 0,
         key: str = "", scroll_y: int = 0,
+        to_x: int | None = None, to_y: int | None = None,
     ) -> str:
         with self._lock:
             try:
                 return self._submit(
-                    self._control(action, x, y, key, scroll_y), timeout=15
+                    self._control(action, x, y, key, scroll_y, to_x, to_y), timeout=15
                 )
             except (RuntimeError, ValueError):
                 raise
