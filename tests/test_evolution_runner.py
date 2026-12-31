@@ -299,7 +299,7 @@ class EvolutionRunnerTests(unittest.TestCase):
                     current_cycle=12, last_decision=None,
                 )
             saved = json.loads(status_path.read_text(encoding="utf-8"))
-        self.assertIsNone(saved["last_decision"])
+        self.assertNotIn("last_decision", saved)
 
     def test_agent_loads_only_bounded_safe_prompt_addendum(self):
         with tempfile.TemporaryDirectory() as directory:
