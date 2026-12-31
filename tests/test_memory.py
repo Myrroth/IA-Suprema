@@ -197,7 +197,10 @@ class ConversationMemoryTests(unittest.TestCase):
             memory.remember_knowledge("project", "Luma", "Jogo de simulação.", "Prodes-life")
             memory.remember_knowledge("project", "Luma", "Agente local e memória compartilhada.", "IA-Suprema")
             found = memory.search_knowledge("agente")
-            self.assertEqual(len(found), 2)
+            # Updating the same kind/title/project replaces one logical record;
+            # it adds a revision rather than creating a duplicate search result.
+            self.assertEqual(len(found), 1)
+            self.assertEqual(found[0]["project"], "IA-Suprema")
             self.assertEqual(len(memory.knowledge_revisions(record["id"])), 2)
             self.assertTrue(memory.forget_knowledge("project", "Luma", "IA-Suprema"))
             self.assertFalse(memory.forget_knowledge("project", "Luma", "IA-Suprema"))
