@@ -7,10 +7,12 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
+from urllib.parse import urlsplit
 
 from .config import DEFAULT_DB
 
 
+MAX_EVIDENCE_RECORDS = 500
 _SOURCE_ID = re.compile(r"^[a-f0-9]{12}$")
 
 
@@ -79,12 +81,20 @@ class ResearchEvidenceStore:
     @staticmethod
     def _validate_url(url: str) -> str:
         value = str(url or "").strip()
+        try:
+            parsed = urlsplit(value)
+            hostname = parsed.hostname or ""
+        except ValueError as exc:
+            raise ValueError("A evidência exige uma URL HTTP(S) válida.") from exc
         if (
             len(value) > 2048
-            or not value.startswith(("https://", "http://"))
+            or parsed.scheme not in {"https", "http"}
+            or not hostname
+            or parsed.username
+            or parsed.password
             or any(ord(character) < 32 for character in value)
         ):
-            raise ValueError("A evidência exige uma URL HTTP(S) válida.")
+            raise ValueError("A evidência exige uma URL HTTP(S) pública sem credenciais.")
         return value
 
     def record_discovery(
@@ -95,8 +105,9 @@ class ResearchEvidenceStore:
         domain = self._clean(domain, 253).casefold()
         title = self._clean(title, 240)
         snippet = self._clean(snippet, 900)
-        if not domain:
-            raise ValueError("A evidência precisa identificar o domínio.")
+        actual_host = (urlsplit(url).hostname or "").rstrip(".").casefold()
+        if not domain or domain != actual_host:
+            raise ValueError("O domínio da evidência não corresponde ao host da URL.")
         with self._connect() as db:
             row = db.execute(
                 "SELECT id FROM research_evidence WHERE query=? AND url=?",
@@ -123,6 +134,17 @@ class ResearchEvidenceStore:
                     """,
                     (source_id, query, url, domain, title, snippet),
                 )
+            db.execute(
+                """
+                DELETE FROM research_evidence
+                WHERE id IN (
+                    SELECT id FROM research_evidence
+                    ORDER BY discovered_at DESC, id DESC
+                    LIMIT -1 OFFSET ?
+                )
+                """,
+                (MAX_EVIDENCE_RECORDS,),
+            )
         return source_id
 
     def record_fetch(
@@ -139,8 +161,9 @@ class ResearchEvidenceStore:
     ) -> str:
         url = self._validate_url(url)
         domain = self._clean(domain, 253).casefold()
-        if not domain:
-            raise ValueError("A evidência precisa identificar o domínio.")
+        actual_host = (urlsplit(url).hostname or "").rstrip(".").casefold()
+        if not domain or domain != actual_host:
+            raise ValueError("O domínio da evidência não corresponde ao host da URL.")
         content_sha256 = self._clean(content_sha256, 64).casefold()
         if content_sha256 and not re.fullmatch(r"[a-f0-9]{64}", content_sha256):
             raise ValueError("SHA-256 da fonte inválido.")
@@ -186,6 +209,17 @@ class ResearchEvidenceStore:
                     """,
                     (source_id, url, domain, *fields),
                 )
+            db.execute(
+                """
+                DELETE FROM research_evidence
+                WHERE id IN (
+                    SELECT id FROM research_evidence
+                    ORDER BY discovered_at DESC, id DESC
+                    LIMIT -1 OFFSET ?
+                )
+                """,
+                (MAX_EVIDENCE_RECORDS,),
+            )
         return source_id
 
     def list_sources(self, query: str = "", limit: int = 10) -> list[dict[str, Any]]:
