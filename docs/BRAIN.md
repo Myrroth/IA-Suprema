@@ -8,7 +8,7 @@ O Cérebro é a infraestrutura de memória, pesquisa e execução da **Luma**. N
 - A TUI usa `LocalModelRuntime` e o servidor llama.cpp local em `127.0.0.1:12345`. O backend de tarefas não inicia outro modelo nem oferece um segundo chat.
 - Histórico recente e fatos são mantidos no SQLite local e consultados pela Luma no terminal.
 - A TUI usa a ponte HTTPS autenticada em `https://127.0.0.1:8443`, com token em `~/.config/ia-suprema/luma-internal-token` (arquivo modo 0600 e diretório modo 0700). A API interna aceita somente conexões loopback.
-- A coordenação, o acompanhamento, as aprovações e a revisão das tarefas são conduzidos pela Luma na TUI; não há painel web de uso.
+- A coordenação, as aprovações e a revisão continuam conduzidas pela Luma na TUI; a interface móvel complementar mostra o estado das missões sem oferecer integração ou autorização de ações.
 - As sessões PTY de CLIs continuam sendo terminais interativos independentes. Elas não recebem mensagens automaticamente; o botão de copiar contexto é uma ponte manual.
 
 O runtime local é carregado quando a TUI inicia. O launcher limita a IA a MemoryHigh=3584M, MemoryMax=4G e MemorySwapMax=0.
@@ -53,6 +53,14 @@ A ferramenta `delegate_code_task` envia uma solicitação ou tarefa para o `Brai
 Na interface de terminal, a ponte autenticada acompanha a tarefa até o estado final, devolve a resposta, o erro, o diff e o resultado da verificação à conversa da Luma. Pedidos de permissão do CLI são encaminhados à TUI e só recebem aprovação pontual depois de uma decisão explícita do usuário (Y/N). Se não houver opção segura de autorização, a solicitação é recusada. A Luma então revisa o resultado e formula a resposta final; não é necessário abrir o terminal do agente.
 
 As sessões PTY interativas continuam independentes e não recebem mensagens automaticamente: o fluxo de delegação acima é o caminho para enviar uma tarefa e receber seu resultado pela conversa da Luma.
+
+## Central de missões
+
+A central de missões mantém objetivos e planos no mesmo SQLite usado pelo Cérebro. Uma missão aceita de 1 a 8 etapas, cada uma classificada como pesquisa (dois agentes distintos, somente leitura) ou implementação (implementador mais revisor independente). Dependências apontam somente para etapas anteriores; ciclos e referências futuras são recusados.
+
+A Luma persiste a missão antes de iniciar os agentes, registra estado, resultados, identificadores das tarefas e eventos após cada etapa. A retomada preserva etapas concluídas e reabre apenas etapas interrompidas ou que precisam de revisão. Reinicializações pausam missões ativas em vez de marcar tudo como concluído. Consulte pelo terminal com `/missoes` e `/missao ID`; o endpoint autenticado `/api/brain/missions` fornece o mesmo progresso à interface móvel.
+
+Cada agente continua trabalhando em worktree isolado. Uma missão concluída significa que suas etapas foram executadas e verificadas; não significa que os diffs foram integrados. Integração, publicação e merge continuam sujeitos às confirmações e verificações existentes. A validação física do fluxo de ponta a ponta ainda precisa ser feita no CachyOS com agentes e logins reais.
 
 ## Autoaperfeiçoamento supervisionado
 

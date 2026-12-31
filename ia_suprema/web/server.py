@@ -104,6 +104,23 @@ class BrainMemoryPayload(BaseModel):
     value: str = Field(min_length=1, max_length=600)
 
 
+class MissionCreatePayload(BaseModel):
+    goal: str = Field(min_length=1, max_length=4000)
+    steps: list[dict[str, Any]] = Field(min_length=1, max_length=8)
+
+
+class MissionUpdatePayload(BaseModel):
+    state: str | None = Field(default=None, max_length=20)
+    summary: str | None = Field(default=None, max_length=1200)
+    error: str | None = Field(default=None, max_length=1200)
+    step_id: str | None = Field(default=None, max_length=32)
+    step_state: str | None = Field(default=None, max_length=20)
+    implementation_task_id: str | None = Field(default=None, max_length=32)
+    review_task_id: str | None = Field(default=None, max_length=32)
+    result: str | None = Field(default=None, max_length=16000)
+    step_error: str | None = Field(default=None, max_length=1200)
+
+
 class BrainPermissionPayload(BaseModel):
     option_id: str = Field(min_length=1, max_length=160)
 
@@ -410,6 +427,54 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return {"ok": True}
+
+    @app.post("/api/internal/luma/missions", dependencies=[Depends(require_internal)])
+    async def internal_mission_create(payload: MissionCreatePayload):
+        try:
+            return {"mission": app.state.brain.store.create_mission(payload.goal, payload.steps)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/internal/luma/missions", dependencies=[Depends(require_internal)])
+    async def internal_mission_list(limit: int = 30):
+        return {"missions": app.state.brain.store.missions(limit)}
+
+    @app.get("/api/internal/luma/missions/{mission_id}", dependencies=[Depends(require_internal)])
+    async def internal_mission_get(mission_id: str):
+        mission = app.state.brain.store.mission(mission_id)
+        if mission is None:
+            raise HTTPException(status_code=404, detail="Missão não encontrada.")
+        return {"mission": mission}
+
+    @app.patch("/api/internal/luma/missions/{mission_id}", dependencies=[Depends(require_internal)])
+    async def internal_mission_update(mission_id: str, payload: MissionUpdatePayload):
+        try:
+            mission = app.state.brain.store.update_mission(
+                mission_id, **payload.model_dump(exclude_unset=True)
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if mission is None:
+            raise HTTPException(status_code=404, detail="Missão não encontrada.")
+        return {"mission": mission}
+
+    @app.post("/api/internal/luma/missions/{mission_id}/resume", dependencies=[Depends(require_internal)])
+    async def internal_mission_resume(mission_id: str):
+        mission = app.state.brain.store.resume_mission(mission_id)
+        if mission is None:
+            raise HTTPException(status_code=404, detail="Missão não encontrada.")
+        return {"mission": mission}
+
+    @app.get("/api/brain/missions", dependencies=[Depends(require_login)])
+    async def brain_missions():
+        return {"missions": app.state.brain.store.missions(30)}
+
+    @app.get("/api/brain/missions/{mission_id}", dependencies=[Depends(require_login)])
+    async def brain_mission(mission_id: str):
+        mission = app.state.brain.store.mission(mission_id)
+        if mission is None:
+            raise HTTPException(status_code=404, detail="Missão não encontrada.")
+        return {"mission": mission}
 
     @app.get("/api/luma/status", dependencies=[Depends(require_login)])
     async def luma_status():

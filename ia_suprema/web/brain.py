@@ -72,6 +72,31 @@ class SharedMemoryStore:
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
                 CREATE INDEX IF NOT EXISTS events_task_idx ON task_events(task_id,id);
+                CREATE TABLE IF NOT EXISTS missions(
+                    id TEXT PRIMARY KEY, goal TEXT NOT NULL, state TEXT NOT NULL,
+                    plan_json TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '',
+                    error TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS mission_steps(
+                    id TEXT PRIMARY KEY,
+                    mission_id TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE,
+                    position INTEGER NOT NULL, title TEXT NOT NULL, prompt TEXT NOT NULL,
+                    kind TEXT NOT NULL, depends_on TEXT NOT NULL DEFAULT '[]',
+                    state TEXT NOT NULL DEFAULT 'pending',
+                    implementation_task_id TEXT NOT NULL DEFAULT '',
+                    review_task_id TEXT NOT NULL DEFAULT '',
+                    result TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '',
+                    UNIQUE(mission_id,position)
+                );
+                CREATE INDEX IF NOT EXISTS mission_steps_order_idx ON mission_steps(mission_id,position);
+                CREATE TABLE IF NOT EXISTS mission_events(
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, mission_id TEXT NOT NULL,
+                    step_id TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, payload TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX IF NOT EXISTS mission_events_idx ON mission_events(mission_id,id);
             """)
         if self.database.exists():
             os.chmod(self.database, 0o600)
@@ -82,6 +107,7 @@ class SharedMemoryStore:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("PRAGMA busy_timeout=10000")
+        db.execute("PRAGMA foreign_keys=ON")
         try:
             yield db
             db.commit()
@@ -197,6 +223,18 @@ class SharedMemoryStore:
                 break
             lines.append(line)
             used += len(line)
+        with self._connect() as db:
+            mission_rows = db.execute(
+                "SELECT id,goal,state,summary FROM missions ORDER BY updated_at DESC LIMIT 3"
+            ).fetchall()
+        for row in mission_rows:
+            line = "- missão [{}] {}: {} {}".format(
+                row["id"], row["state"], row["goal"][:140], row["summary"][:180]
+            )
+            if used + len(line) > limit:
+                break
+            lines.append(line)
+            used += len(line)
         if len(lines) == 1:
             lines.append("Ainda não há memórias registradas.")
         return "\n".join(lines)
@@ -238,6 +276,169 @@ class SharedMemoryStore:
                               (task_id,)).fetchall()
         return [{**dict(r), "payload": json.loads(r["payload"])} for r in rows]
 
+    def create_mission(self, goal: str, steps: list[dict[str, Any]]) -> dict[str, Any]:
+        """Persist a bounded dependency-ordered mission plan before starting agents."""
+        if not isinstance(goal, str) or not 1 <= len(goal.strip()) <= 4000:
+            raise ValueError("O objetivo da missão deve ter de 1 a 4.000 caracteres.")
+        if not isinstance(steps, list) or not 1 <= len(steps) <= 8:
+            raise ValueError("Uma missão precisa ter entre 1 e 8 etapas.")
+        normalized: list[dict[str, Any]] = []
+        for index, raw in enumerate(steps):
+            if not isinstance(raw, dict) or set(raw) - {"title", "prompt", "kind", "depends_on"}:
+                raise ValueError(f"Formato inválido na etapa {index + 1}.")
+            title, prompt = raw.get("title"), raw.get("prompt")
+            kind, dependencies = raw.get("kind", "implementation"), raw.get("depends_on", [])
+            if not isinstance(title, str) or not 1 <= len(title.strip()) <= 120:
+                raise ValueError(f"O título da etapa {index + 1} deve ter de 1 a 120 caracteres.")
+            if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 4000:
+                raise ValueError(f"O pedido da etapa {index + 1} deve ter de 1 a 4.000 caracteres.")
+            if kind not in {"research", "implementation"}:
+                raise ValueError(f"Tipo inválido na etapa {index + 1}: use research ou implementation.")
+            if not isinstance(dependencies, list) or len(dependencies) > index:
+                raise ValueError(f"Dependências inválidas na etapa {index + 1}.")
+            if any(isinstance(item, bool) or not isinstance(item, int) or item < 0 or item >= index for item in dependencies):
+                raise ValueError(f"As dependências da etapa {index + 1} devem apontar para etapas anteriores.")
+            if len(set(dependencies)) != len(dependencies):
+                raise ValueError(f"A etapa {index + 1} contém dependências duplicadas.")
+            normalized.append({
+                "title": title.strip(), "prompt": prompt.strip(), "kind": kind,
+                "depends_on": dependencies,
+            })
+        mission_id = uuid.uuid4().hex[:12]
+        with self._connect() as db:
+            db.execute(
+                "INSERT INTO missions(id,goal,state,plan_json) VALUES(?,?,?,?)",
+                (mission_id, goal.strip(), "queued", json.dumps(normalized, ensure_ascii=False)),
+            )
+            for index, step in enumerate(normalized):
+                db.execute(
+                    "INSERT INTO mission_steps(id,mission_id,position,title,prompt,kind,depends_on) "
+                    "VALUES(?,?,?,?,?,?,?)",
+                    (
+                        f"{mission_id}-{index + 1:02d}", mission_id, index,
+                        step["title"], step["prompt"], step["kind"],
+                        json.dumps(step["depends_on"]),
+                    ),
+                )
+            db.execute(
+                "INSERT INTO mission_events(mission_id,kind,payload) VALUES(?,?,?)",
+                (mission_id, "created", json.dumps({"steps": len(normalized)}, ensure_ascii=False)),
+            )
+        return self.mission(mission_id) or {}
+
+    def mission(self, mission_id: str) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM missions WHERE id=?", (mission_id,)).fetchone()
+            if row is None:
+                return None
+            result = dict(row)
+            step_rows = db.execute(
+                "SELECT * FROM mission_steps WHERE mission_id=? ORDER BY position",
+                (mission_id,),
+            ).fetchall()
+            event_rows = db.execute(
+                "SELECT step_id,kind,payload,created_at FROM mission_events WHERE mission_id=? ORDER BY id",
+                (mission_id,),
+            ).fetchall()
+        result["plan"] = json.loads(result.pop("plan_json"))
+        result["steps"] = []
+        for item in step_rows:
+            step = dict(item)
+            step["depends_on"] = json.loads(step["depends_on"])
+            result["steps"].append(step)
+        result["events"] = [
+            {**dict(item), "payload": json.loads(item["payload"])}
+            for item in event_rows
+        ]
+        return result
+
+    def missions(self, limit: int = 30) -> list[dict[str, Any]]:
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT id FROM missions ORDER BY created_at DESC LIMIT ?",
+                (max(1, min(100, int(limit))),),
+            ).fetchall()
+        return [item for row in rows if (item := self.mission(str(row["id"]))) is not None]
+
+    def update_mission(
+        self, mission_id: str, *, state: str | None = None,
+        summary: str | None = None, error: str | None = None,
+        step_id: str | None = None, step_state: str | None = None,
+        implementation_task_id: str | None = None,
+        review_task_id: str | None = None, result: str | None = None,
+        step_error: str | None = None,
+    ) -> dict[str, Any] | None:
+        if state is not None and state not in {"queued", "running", "paused", "completed", "failed"}:
+            raise ValueError("Estado de missão inválido.")
+        if step_state is not None and step_state not in {"pending", "running", "completed", "blocked", "review_needed", "failed"}:
+            raise ValueError("Estado de etapa inválido.")
+        with self._connect() as db:
+            if db.execute("SELECT 1 FROM missions WHERE id=?", (mission_id,)).fetchone() is None:
+                return None
+            fields = {
+                key: value for key, value in {
+                    "state": state, "summary": summary, "error": error,
+                }.items() if value is not None
+            }
+            if fields:
+                assignments = ",".join(f"{key}=?" for key in fields)
+                db.execute(
+                    f"UPDATE missions SET {assignments},updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                    (*fields.values(), mission_id),
+                )
+            step_fields = {
+                key: value for key, value in {
+                    "state": step_state, "implementation_task_id": implementation_task_id,
+                    "review_task_id": review_task_id, "result": result, "error": step_error,
+                }.items() if value is not None
+            }
+            if step_fields:
+                if not step_id:
+                    raise ValueError("step_id é obrigatório para atualizar uma etapa.")
+                assignments = ",".join(f"{key}=?" for key in step_fields)
+                cursor = db.execute(
+                    f"UPDATE mission_steps SET {assignments} WHERE mission_id=? AND id=?",
+                    (*step_fields.values(), mission_id, step_id),
+                )
+                if cursor.rowcount != 1:
+                    raise ValueError("Etapa da missão não encontrada.")
+            event_payload = {
+                key: value for key, value in {
+                    "state": state, "summary": summary, "error": error,
+                    "step_state": step_state, "step_id": step_id,
+                    "implementation_task_id": implementation_task_id,
+                    "review_task_id": review_task_id, "step_error": step_error,
+                }.items() if value is not None
+            }
+            if event_payload:
+                db.execute(
+                    "INSERT INTO mission_events(mission_id,step_id,kind,payload) VALUES(?,?,?,?)",
+                    (mission_id, step_id or "", "updated", json.dumps(event_payload, ensure_ascii=False)),
+                )
+        return self.mission(mission_id)
+
+    def resume_mission(self, mission_id: str) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute("SELECT state FROM missions WHERE id=?", (mission_id,)).fetchone()
+            if row is None:
+                return None
+            if str(row["state"]) == "completed":
+                return self.mission(mission_id)
+            db.execute(
+                "UPDATE mission_steps SET state='pending',implementation_task_id='',review_task_id='',"
+                "error='' WHERE mission_id=? AND state IN ('running','failed','blocked','review_needed')",
+                (mission_id,),
+            )
+            db.execute(
+                "UPDATE missions SET state='queued',error='',updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                (mission_id,),
+            )
+            db.execute(
+                "INSERT INTO mission_events(mission_id,kind,payload) VALUES(?,?,?)",
+                (mission_id, "resumed", "{}"),
+            )
+        return self.mission(mission_id)
+
     def add_permission(self, pid: str, task_id: str, provider: str, method: str,
                        payload: dict[str, Any]) -> None:
         with self._connect() as db:
@@ -257,6 +458,15 @@ class SharedMemoryStore:
         with self._connect() as db:
             db.execute("UPDATE tasks SET state='failed',error='Servidor reiniciado antes do fim.',updated_at=CURRENT_TIMESTAMP WHERE state IN ('queued','running')")
             db.execute("UPDATE permissions SET state='server_restarted' WHERE state='pending'")
+            db.execute(
+                "UPDATE mission_steps SET state='pending',implementation_task_id='',review_task_id='',"
+                "error='Etapa interrompida pela reinicialização; precisa ser retomada.' "
+                "WHERE state='running'"
+            )
+            db.execute(
+                "UPDATE missions SET state='paused',error='Servidor reiniciado; use retomar para continuar.',"
+                "updated_at=CURRENT_TIMESTAMP WHERE state IN ('queued','running')"
+            )
 
 
 class AgentProtocol:

@@ -106,3 +106,19 @@ O protocolo dos ciclos e a separação entre benchmark e fine-tuning estão desc
 ## Marco 9 — Cérebro compartilhado e coordenação web
 
 O primeiro núcleo está implementado na branch do protótipo web: memória explícita SQLite, roteamento de agentes via Ollama/fallback, delegação por ACP/Codex App Server, aprovação pontual, worktrees e merge manual. O marco só deve ser considerado validado após testes de integração no CachyOS com os CLIs e logins disponíveis. O worktree não é uma sandbox do sistema operacional; cada CLI continua com seus próprios limites e permissões.
+
+
+## Marco 10 — Central de missões (primeira entrega)
+
+- [x] Persistir objetivos, plano de etapas, dependências, estados, eventos e IDs das tarefas no SQLite compartilhado.
+- [x] Validar dependências sem ciclos/referências futuras e limitar planos a oito etapas.
+- [x] Executar pesquisa com dois agentes distintos e implementação com revisão independente.
+- [x] Registrar resultados etapa a etapa e pausar a missão quando houver falha ou aprovação incompleta.
+- [x] Recuperar missões interrompidas como pausadas e permitir retomada sem repetir etapas concluídas.
+- [x] Expor consulta autenticada de missões para terminal e interface móvel.
+- [ ] Executar missão real no Acer/CachyOS com Codex/Goose e revisar o fluxo de permissões no terminal.
+- [ ] Validar retomada após interromper o serviço durante uma tarefa real.
+- [ ] Permitir compartilhamento explícito de artefatos entre etapas de implementação sem remover o isolamento de worktrees.
+- [ ] Medir RAM/CPU de uma missão completa no Acer.
+
+A missão concluída registra execução e revisão das etapas. Ela não faz merge das branches dos agentes automaticamente; cada integração continua sendo uma ação separada e protegida.

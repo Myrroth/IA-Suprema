@@ -22,7 +22,8 @@ class LumaTaskClient:
         return TOKEN_FILE.is_file()
 
     def _request(
-        self, path: str, *, payload: dict[str, Any] | None = None, timeout: int = 120
+        self, path: str, *, payload: dict[str, Any] | None = None,
+        timeout: int = 120, method: str | None = None,
     ) -> dict[str, Any]:
         try:
             token = TOKEN_FILE.read_text(encoding="utf-8").strip()
@@ -40,7 +41,7 @@ class LumaTaskClient:
                 "Content-Type": "application/json",
                 "Accept": "application/json",
             },
-            method="POST" if data is not None else "GET",
+            method=method or ("POST" if data is not None else "GET"),
         )
         try:
             context = ssl.create_default_context()
@@ -134,6 +135,57 @@ class LumaTaskClient:
         result = self._request(path, payload={"option_id": option_id}, timeout=8)
         if not result.get("ok"):
             raise RuntimeError("O Cérebro não confirmou a decisão de autorização.")
+
+    def create_mission(self, goal: str, steps: list[dict[str, Any]]) -> dict[str, Any]:
+        result = self._request(
+            "/api/internal/luma/missions",
+            payload={"goal": goal, "steps": steps},
+            timeout=15,
+        )
+        mission = result.get("mission")
+        if not isinstance(mission, dict) or not mission.get("id"):
+            raise RuntimeError("O Cérebro não confirmou a criação da missão.")
+        return mission
+
+    def update_mission(self, mission_id: str, update: dict[str, Any]) -> dict[str, Any]:
+        if not mission_id or len(mission_id) != 12 or not isinstance(update, dict):
+            raise ValueError("Identificador ou atualização de missão inválidos.")
+        result = self._request(
+            "/api/internal/luma/missions/" + urllib.parse.quote(mission_id, safe=""),
+            payload=update, timeout=15, method="PATCH",
+        )
+        mission = result.get("mission")
+        if not isinstance(mission, dict):
+            raise RuntimeError("O Cérebro não confirmou a atualização da missão.")
+        return mission
+
+    def get_mission(self, mission_id: str) -> dict[str, Any] | None:
+        if not mission_id or len(mission_id) != 12:
+            raise ValueError("Identificador de missão inválido.")
+        result = self._request(
+            "/api/internal/luma/missions/" + urllib.parse.quote(mission_id, safe=""),
+            timeout=8,
+        )
+        mission = result.get("mission")
+        return mission if isinstance(mission, dict) else None
+
+    def list_missions(self, limit: int = 30) -> list[dict[str, Any]]:
+        limit = max(1, min(100, int(limit)))
+        result = self._request(f"/api/internal/luma/missions?limit={limit}", timeout=8)
+        missions = result.get("missions", [])
+        return missions if isinstance(missions, list) else []
+
+    def resume_mission(self, mission_id: str) -> dict[str, Any]:
+        if not mission_id or len(mission_id) != 12:
+            raise ValueError("Identificador de missão inválido.")
+        result = self._request(
+            "/api/internal/luma/missions/" + urllib.parse.quote(mission_id, safe="") + "/resume",
+            payload={}, timeout=15,
+        )
+        mission = result.get("mission")
+        if not isinstance(mission, dict):
+            raise RuntimeError("O Cérebro não confirmou a retomada da missão.")
+        return mission
 
     def wait_for_task(
         self,
