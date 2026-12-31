@@ -393,8 +393,10 @@ class EvolutionBenchmarkRunner:
             metrics = report_metrics(report)
             version = report.get("version") if isinstance(report.get("version"), dict) else {}
             resources = report.get("resource_metrics") if isinstance(report.get("resource_metrics"), dict) else {}
+            configured_model = Path(Settings.load().model_path).name
             report_summary = {
                 "label": str(version.get("label") or "")[:100],
+                "model_id": configured_model[:160],
                 "git_commit": version.get("git_commit"),
                 "git_branch": version.get("git_branch"),
                 "python": version.get("python"),
@@ -563,7 +565,7 @@ class EvolutionBenchmarkRunner:
         meta = json.loads(run["report_summary_json"])
         baseline = self.evolution.create_baseline(
             metrics,
-            str(meta.get("label") or "Modelo local da Luma"),
+            str(meta.get("model_id") or "Modelo local da Luma"),
             str(meta.get("git_commit") or ""),
             {
                 "source": "scripts/evaluate.py",
