@@ -1,5 +1,7 @@
 # Roteiro de desenvolvimento
 
+**Critério de status:** `[x]` significa implementação no repositório com testes automatizados quando aplicáveis; não significa validação física no Acer/Android. Os itens `[ ]` mantêm explícitos os testes reais, dependências ou recursos ainda pendentes.
+
 ## Marco 0 — Fundação no repositório
 - [x] Identidade visual, documentação e estrutura do projeto.
 - [x] Aplicativo desktop com interface de chat.
@@ -14,14 +16,16 @@
 
 ## Marco 1 — Integração de software (ainda sem hardware real)
 - [x] Reconhecimento offline pt-BR com Vosk e wake word.
-- [x] Síntese offline inicial com eSpeak NG.
-- [x] Microfone desligado por padrão, indicador de escuta e frase de desligamento.
+- [x] Síntese offline neural tiny-voca pt-BR com fallback eSpeak NG.
+- [x] Microfone mãos-livres ativado por padrão em instalações novas, indicador de escuta e desligamento pela interface/voz.
 - [x] Confirmação falada de ações por frase explícita.
 - [x] Leitura por intervalo, busca de texto, criação de pasta/arquivo.
 - [x] Edição pontual com SHA-256, backup e recusa de correspondência ambígua.
 - [x] Abrir aplicativos, Konsole e projetos Godot em scopes separados.
 - [ ] Validar todos os argumentos, versões e chat template no Arch/CachyOS.
 - [ ] Testar fluxos reais do desktop e dispositivo de áudio.
+
+- [x] Conversação por voz com janela automática de continuação de até 25 segundos após resposta, encerramento por voz e cancelamento durante ações/permissões pendentes.
 
 ## Marco 2 — Validação no Acer
 - [ ] Confirmar o modelo e o servidor compilados pelo pacote do CachyOS.
@@ -63,13 +67,13 @@ O protocolo dos ciclos e a separação entre benchmark e fine-tuning estão desc
 - [ ] Validar forma circular, transparência, sobreposição, consumo ocioso e foco na sessão real do KDE/Wayland.
 
 ## Marco 6 — Controle visual do desktop
-- [ ] Capturar a janela ou tela solicitada localmente e interpretar seus elementos.
+- [x] Capturar tela sob demanda pelo XDG ScreenCast/PipeWire e interpretar localmente com o projetor multimodal.
 - [x] Implementar inspeção AT-SPI somente-leitura, opcional e desativada por padrão; lê nomes, funções e estados, omitindo valores de campos de texto e senha.
 - [ ] Testar e calibrar a árvore AT-SPI em Brave, Dolphin, configurações do KDE, editor e Godot; aplicativos podem não expor todos os elementos.
-- [ ] Usar uma sessão XDG RemoteDesktop/ScreenCast ou integração apropriada do KWin para controlar mouse, teclado, rolagem, atalhos e arrastar/soltar no KDE Plasma/Wayland.
+- [x] Implementar sessão XDG RemoteDesktop para clique, clique duplo, botão direito, rolagem e atalhos permitidos no KDE Plasma/Wayland (arrastar/soltar ainda não suportado).
 - [x] Revogar a sessão ativa de teclado/ponteiro por comando direto de voz (“Luma, pare”, “revogue o controle da tela”, “desative o controle visual”), sem passar pelo modelo; falha ao fechar a sessão força o encerramento do cliente do portal.
 - [ ] Solicitar uma autorização de sessão de desktop persistente quando suportada, em vez de confirmar cada clique; o consentimento XDG continua vinculado à sessão do portal e é solicitado novamente após reinicializar a Luma.
-- [ ] Para cada ação visual, conferir o resultado pela árvore de acessibilidade ou por nova captura; interromper se o estado esperado não aparecer.
+- [x] Após cada ação visual, capturar um novo quadro e pedir ao modelo que verifique o resultado; interromper se a captura de verificação falhar.
 - [ ] Testar Brave, Dolphin, configurações do KDE, editor de texto e Godot.
 - [ ] Manter proteção adicional para exclusão permanente, compras, envio de mensagens, alterações administrativas e ações externas.
 
@@ -122,7 +126,7 @@ O primeiro núcleo está implementado na branch do protótipo web: memória expl
 - [x] Exibir resultados/erros/IDs de implementação e revisão no painel móvel, consultar relatórios autenticados e baixar os diffs registrados sem expor caminhos de worktree.
 - [ ] Executar missão real no Acer/CachyOS com Codex/Goose e revisar o fluxo de permissões no terminal.
 - [ ] Validar retomada após interromper o serviço durante uma tarefa real.
-- [x] Permitir que etapas declarem explicitamente quais dependências compartilham artefatos de texto; o Cérebro persiste conteúdo limitado, tipo, origem e SHA-256, rejeita credenciais e não copia worktrees.
+- [x] Permitir compartilhamento explícito e limitado de artefatos verificados entre etapas selecionadas, preservando worktrees isolados e validando hash/tamanho.
 - [ ] Medir RAM/CPU de uma missão completa no Acer.
 
 A missão concluída registra execução e revisão das etapas. Ela não faz merge das branches dos agentes automaticamente; cada integração continua sendo uma ação separada e protegida.
