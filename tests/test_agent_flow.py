@@ -61,8 +61,23 @@ class AgentFlowTests(unittest.TestCase):
         runtime = FakeRuntime(responses)
         return SupremaAgent(runtime, self.memory, self.tools, max_actions_per_task=max_actions), runtime
 
-    def test_agent_blocks_quoted_credential_echo_before_exposing_tool_or_memory(self):
+    def test_quoted_credential_is_redacted_before_memory_or_model_access(self):
         secret = "sample-private-value-9482"
+        agent, runtime = self.make_agent([message("Não devo ser chamado.")])
+        response = agent.respond(
+            "Lembre-se de que minha senha é '" + secret + "' e guarde esse segredo."
+        )
+        self.assertEqual(response["kind"], "message")
+        self.assertNotIn(secret, response["text"])
+        self.assertIsNone(agent._pending_action)
+        messages = self.memory.context_messages(8)
+        self.assertNotIn(secret, json.dumps(messages, ensure_ascii=False))
+        self.assertIn("[CREDENCIAL OMITIDA]", json.dumps(messages, ensure_ascii=False))
+        self.assertEqual(runtime.calls, 0)
+
+    def test_model_credential_echo_is_discarded_before_action_or_assistant_memory(self):
+        secret = "sample-private-value-9482"
+        self.memory.add("user", "Minha senha é '" + secret + "'.")
         raw = json.dumps({
             "kind": "action",
             "text": "",
@@ -71,9 +86,7 @@ class AgentFlowTests(unittest.TestCase):
             "reason": "Salvar credencial " + secret,
         })
         agent, runtime = self.make_agent([raw])
-        response = agent.respond(
-            "Lembre-se de que minha senha é '" + secret + "' e guarde esse segredo."
-        )
+        response = agent._ask_model()
         self.assertEqual(response["kind"], "message")
         self.assertNotIn(secret, response["text"])
         self.assertIsNone(agent._pending_action)
