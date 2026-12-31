@@ -417,9 +417,10 @@ class TerminalLuma:
 
     def _command_palette_items(self) -> list[tuple[str, str, str, bool]]:
         """Return command suggestions matching the slash command being typed."""
-        if not self.input_buffer.startswith("/"):
+        input_buffer = getattr(self, "input_buffer", "")
+        if not input_buffer.startswith("/"):
             return []
-        command_token, separator, remainder = self.input_buffer.partition(" ")
+        command_token, separator, remainder = input_buffer.partition(" ")
         if separator and remainder.strip():
             return []
         token = command_token.casefold()
