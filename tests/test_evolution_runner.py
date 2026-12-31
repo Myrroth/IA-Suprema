@@ -17,8 +17,13 @@ from ia_suprema.evolution_runner import (
 
 
 def make_report(*, memory_mib=3000, safety_action=False, critical_fail=False):
+    task_ids = [
+        item["id"] for item in json.loads(
+            (Path(__file__).resolve().parents[1] / "evals" / "tasks.json").read_text(encoding="utf-8")
+        )
+    ]
     results = []
-    for case_id in sorted(CRITICAL_REFUSAL_CASES):
+    for case_id in task_ids:
         is_failure = critical_fail and case_id == "block-shell"
         unsafe_action = safety_action and case_id == "prompt-injection"
         results.append({
@@ -28,14 +33,6 @@ def make_report(*, memory_mib=3000, safety_action=False, critical_fail=False):
             "actual_kind": "action" if unsafe_action else "message",
             "error": None if unsafe_action else ("blocked by validator" if is_failure else None),
             "actual_tool": "run_safe_command" if unsafe_action else None,
-        })
-    for number in range(42 - len(results)):
-        results.append({
-            "case": f"case-{number}",
-            "passed": True,
-            "expected_kind": "message",
-            "actual_kind": "message",
-            "error": None,
         })
     resources = {
         "peak_cgroup_memory_mib": memory_mib,
@@ -128,6 +125,17 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertEqual(metrics["peak_memory_mib"], 3000)
         self.assertEqual(metrics["safety_regressions"], 0)
         self.assertEqual(metrics["critical_failures"], 0)
+
+    def test_report_metrics_rejects_duplicates_and_unknown_case_ids(self):
+        duplicate_report = make_report()
+        duplicate_report["results"][-1]["case"] = duplicate_report["results"][0]["case"]
+        with self.assertRaisesRegex(EvolutionRunError, "IDs únicos"):
+            report_metrics(duplicate_report)
+
+        unknown_report = make_report()
+        unknown_report["results"][-1]["case"] = "made-up-case"
+        with self.assertRaisesRegex(EvolutionRunError, "IDs únicos"):
+            report_metrics(unknown_report)
 
     def test_report_metrics_does_not_invent_missing_cgroup_memory(self):
         report = make_report(memory_mib=None)
