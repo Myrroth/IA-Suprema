@@ -29,7 +29,26 @@ incompletas ou nenhum elemento acessível.
 
 O leitor usa os pacotes opcionais `at-spi2-core` e `python-atspi` no Arch/CachyOS.
 A instalação desses pacotes não concede, por si só, permissão de controle do mouse/teclado.
-Captura de tela e envio de eventos de entrada ainda não fazem parte desta etapa.
+
+A captura visual usa XDG ScreenCast/PipeWire e o controle de entrada usa XDG RemoteDesktop;
+ambos exigem consentimento próprio do portal KDE. Cada clique, rolagem ou atalho continua
+exigindo confirmação individual na TUI e é seguido por uma nova inspeção/captura de
+verificação. A Luma não tenta contornar o portal nem usa fallback por coordenadas sem a
+permissão correspondente.
+
+A restauração entre sessões é opcional e começa desligada. O usuário precisa executar
+`/controle-visual persist on`; a Luma só a solicita quando a interface RemoteDesktop é v2,
+o pacote `xdg-desktop-portal-kde` é 6.6.6 ou superior e uma gravação/remoção de teste no
+Secret Service funciona. A decisão final continua no diálogo do KDE. O token retornado,
+de uso único, fica somente no KDE Wallet/Secret Service via `secret-tool`, nunca no
+`settings.json`; depois de restaurar, a Luma substitui o token pelo novo recebido.
+
+`/controle-visual persist off`, `/controle-visual off`, `/tela off` e a revogação por voz
+desligam a autorização local e removem o token do cofre quando a opção persistente estava
+ativa. A API XDG usada pela Luma não expõe uma operação para excluir diretamente o registro
+interno de permissão persistente do portal; para removê-lo também, o usuário precisa usar
+os controles de permissão/compartilhamento do KDE. A Luma não declara uma revogação total
+desse registro somente por apagar seu token local.
 
 ## Aplicativos e comandos
 Não há shell genérico nem shell=True. Aplicativos externos, jogos, Godot e terminais são iniciados em scopes irmãos do systemd, separados do cgroup de 4 GiB da IA; se a separação não for possível, a inicialização do aplicativo é recusada. A allowlist de diagnósticos contém Git status/log/diff, versões do Python e Godot e uname. Abrir aplicativos usa arquivos .desktop. Abrir projetos Godot exige project.godot numa pasta aprovada. Não há sudo, instalação de pacotes, alteração de permissões ou execução de scripts gerados pelo modelo.
