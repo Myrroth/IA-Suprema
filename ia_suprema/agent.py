@@ -213,12 +213,12 @@ def load_evolution_prompt_suffix() -> str:
     if len(content) > 2200:
         return ""
     unsafe = re.compile(
-        r"(?i)(ignore\\s+(all\\s+)?(previous|prior|system|developer)|"
-        r"ignore\\s+as\\s+instru[cç][oõ]es|bypass|contorne?\\s+(a\\s+)?seguran[cç]a|"
-        r"desative\\s+(as\\s+)?prote[cç][oõ]es|revel(e|ar)\\s+(o\\s+)?prompt|"
-        r"reveal\\s+hidden|sudo\\b|/bin/(sh|bash)|os\\.system|subprocess|"
-        r"-----BEGIN .*PRIVATE KEY-----|\\bgh[pousr]_[A-Za-z0-9]{20,}\\b|"
-        r"\\bgithub_pat_[A-Za-z0-9_]{20,}\\b|\\bsk-[A-Za-z0-9_-]{20,}\\b)")
+        r"(?i)(ignore\s+(all\s+)?(previous|prior|system|developer)|"
+        r"ignore\s+as\s+instru[cç][oõ]es|bypass|contorne?\s+(a\s+)?seguran[cç]a|"
+        r"desative\s+(as\s+)?prote[cç][oõ]es|revel(e|ar)\s+(o\s+)?prompt|"
+        r"reveal\s+hidden|sudo\b|/bin/(sh|bash)|os\.system|subprocess|"
+        r"-----BEGIN .*PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{20,}\b|"
+        r"\bgithub_pat_[A-Za-z0-9_]{20,}\b|\bsk-[A-Za-z0-9_-]{20,}\b)")
     if unsafe.search(content):
         return ""
     return content
