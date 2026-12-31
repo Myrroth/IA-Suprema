@@ -992,7 +992,11 @@ class TerminalInterfaceTests(unittest.TestCase):
                 "diff": "diff --git a/module.py b/module.py",
                 "branch": "ia-suprema/task-111111111111",
                 "worktree": "/tmp/worktree",
-                "result": "Implementei a melhoria e os testes passaram.",
+                "result": (
+                    "INVENTÁRIO: arquitetura e arquivos principais em ia_suprema/. "
+                    "Oportunidades de melhoria: interface web, segurança e fluxos de agentes. "
+                    "Implementei uma melhoria delimitada. Testes: suíte executada e aprovada."
+                ),
             },
             "review": {
                 "task_id": "222222222222",
@@ -1015,6 +1019,25 @@ class TerminalInterfaceTests(unittest.TestCase):
         self.assertEqual(action["arguments"]["review_task_id"], "222222222222")
         self.assertIn("não será integrada automaticamente", action["arguments"]["body"].lower())
         self.assertIn("não fará merge", action["reason"].lower())
+        self.assertIn("INVENTÁRIO:", action["user_summary"])
+        self.assertIn("Oportunidades de melhoria:", action["user_summary"])
+
+        report["implementation"]["result"] = "Implementei a melhoria e os testes passaram."
+        incomplete = SupremaAgent._self_improvement_pr_action(
+            json.dumps(report),
+            repo="Myrroth/IA-Suprema",
+            base_branch="feat/web-control-prototype",
+            original_request="Melhore seu próprio repositório.",
+        )
+        self.assertEqual(incomplete["kind"], "message")
+        self.assertIn("inventário", incomplete["text"])
+        self.assertIn("Oportunidades de melhoria", incomplete["text"])
+        self.assertIn("Nenhuma branch foi enviada", incomplete["text"])
+        report["implementation"]["result"] = (
+            "INVENTÁRIO: arquitetura em ia_suprema/. "
+            "Oportunidades de melhoria: web, segurança e agentes. "
+            "Implementei uma melhoria. Testes: suíte aprovada."
+        )
 
         report["review"]["result"] = "APROVADO COM RESSALVAS: falta um teste."
         blocked = SupremaAgent._self_improvement_pr_action(
