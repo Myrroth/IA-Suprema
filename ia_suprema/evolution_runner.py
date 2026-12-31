@@ -376,7 +376,8 @@ def _needs_confirmation(baseline: dict[str, Any], candidate: dict[str, Any]) -> 
         ) if delta is not None
     ]
     near_baseline = abs(overall_delta) <= 1.01 and all(abs(delta) <= 1.01 for delta in secondary_deltas)
-    promising_mixed_gain = overall_delta >= 2.0 and all(delta >= -1.01 for delta in secondary_deltas)
+    secondary_regression_cases = sum(abs(delta) for delta in secondary_deltas if delta < 0)
+    promising_mixed_gain = overall_delta >= 2.0 and secondary_regression_cases <= 1.01
     if not (near_baseline or promising_mixed_gain):
         return False
 
