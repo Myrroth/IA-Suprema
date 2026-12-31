@@ -256,12 +256,15 @@ def _run_benchmark(
                 child.kill()
                 child.wait(timeout=4)
             raise
-        if child.returncode != 0:
-            detail = (stderr or "").strip()[-1600:]
-            raise RuntimeError("Benchmark falhou: " + (detail or f"código {child.returncode}"))
     report = _read_json(output_path)
     if not report or report.get("complete") is not True:
+        detail = (stderr or "").strip()[-1600:]
+        if child.returncode != 0:
+            raise RuntimeError("Benchmark falhou antes de concluir: " + (detail or f"código {child.returncode}"))
         raise RuntimeError("O avaliador não produziu um relatório completo.")
+    # evaluate.py returns exit code 1 when any test case fails. That is a
+    # quality score, not an infrastructure failure: a complete report is
+    # valid evidence and must be compared against the baseline.
     return report
 
 
