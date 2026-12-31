@@ -145,3 +145,13 @@ A missão concluída registra execução e revisão das etapas. Ela não faz mer
 - [x] Contexto resumido recuperado automaticamente no terminal e para agentes delegados, com limite de caracteres.
 - [x] Bloqueio adicional de padrões conhecidos de credenciais e gravação/exclusão somente mediante pedido explícito e gate da ferramenta.
 - [ ] Validar a recuperação de memória em sessões reais no Acer e medir impacto no prompt/latência.
+
+
+## Marco 14 — Controle visual de ponteiro ampliado
+
+- [x] Captura PipeWire e controle de teclado/ponteiro via portal do KDE/Wayland.
+- [x] Clique simples/duplo/direito, rolagem e atalhos permitidos.
+- [x] Arraste com origem/destino limitados ao último quadro, interpolação e liberação garantida do botão.
+- [x] Revogação pelo comando `/controle-visual off` e confirmação por ação.
+- [ ] Verificar no Plasma Wayland do Acer cliques, arraste de arquivos, menus e foco de janelas com retorno visual real.
+- [ ] Validar estado de arraste em diferentes escalas, monitores e aplicativos.
