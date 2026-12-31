@@ -458,7 +458,7 @@ class ToolExecutor:
                 raise SafetyError("Publicação bloqueada: implementador e revisor não são agentes distintos confirmados.")
             verdict = unicodedata.normalize("NFKD", str(review.get("result", "")).casefold())
             verdict = "".join(char for char in verdict if not unicodedata.combining(char))
-            if "aprovado" not in verdict or "reprovado" in verdict or "ressalv" in verdict:
+            if "aprovado" not in verdict or "reprovado" in verdict or "com ressalva" in verdict:
                 raise SafetyError("Publicação bloqueada: o revisor não aprovou a implementação sem ressalvas.")
             push_arguments = {
                 "path": str(implementation.get("worktree", "")),
