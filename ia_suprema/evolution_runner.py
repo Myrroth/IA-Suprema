@@ -322,7 +322,7 @@ def _repeats_previous_strategy(hypothesis: str, previous_attempts: list[dict[str
         shared = len(proposed & previous)
         jaccard = shared / max(1, len(proposed | previous))
         containment = shared / max(1, min(len(proposed), len(previous)))
-        if jaccard >= 0.48 or (shared >= 8 and containment >= 0.70):
+        if jaccard >= 0.44 or (shared >= 10 and containment >= 0.62):
             return True
     return False
 
