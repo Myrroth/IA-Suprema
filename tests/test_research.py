@@ -3,9 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from ia_suprema.config import Settings
 from ia_suprema.config import Settings
 from ia_suprema.research import (
     _PageMetadataParser, _SearchParser, _TrustedRedirect, _ensure_no_publish_secrets,
