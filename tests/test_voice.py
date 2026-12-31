@@ -8,6 +8,24 @@ from pathlib import Path
 from scripts.download_voice_model import find_model_dir, is_vosk_model, safe_extract
 from ia_suprema.voice import (parse_voice_utterance, normalize_phrase, strip_asr_wake_prefix, is_wake_trigger, normalize_known_software_terms, normalize_common_asr_mishearing, configure_vosk_recognizer, VoiceController, VOSK_ENDPOINT_START_MAX, VOSK_ENDPOINT_SILENCE, VOSK_ENDPOINT_MAX, LIVE_WHISPER_PROFILE, WHISPER_PROMPT, _capture_native_audio_stderr, _quiet_native_audio_call)
 
+class VoiceConversationWindowTests(unittest.TestCase):
+    def test_command_keeps_hands_free_followup_window_open(self):
+        controller = object.__new__(VoiceController)
+        emitted = []
+        class Events:
+            def put(self, item):
+                emitted.append(item)
+        controller.events = Events()
+        controller._confirmation_pending = False
+        with patch("ia_suprema.voice.time.monotonic", return_value=100.0):
+            waiting, deadline = controller._handle_phrase(
+                "Abra o Brave", waiting=True
+            )
+        self.assertTrue(waiting)
+        self.assertEqual(deadline, 100.0 + 30.0)
+        self.assertEqual(emitted, [("command", "Abra o Brave")])
+
+
 class VoiceParsingTests(unittest.TestCase):
     def test_luma_wake_word_alone(self):
         self.assertEqual(parse_voice_utterance("Luma"), ("wake", ""))
