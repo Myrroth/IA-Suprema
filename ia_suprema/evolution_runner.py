@@ -292,6 +292,9 @@ def _save_best(prompt: str, report: dict[str, Any]) -> None:
 def _set_status(**changes: Any) -> None:
     status = _read_json(STATUS_FILE) or {}
     status.update(changes)
+    # An earlier failed attempt must not contaminate a new or successful run.
+    if changes.get("state") in {"starting", "running", "completed", "stopped"}:
+        status.pop("last_error", None)
     status["updated_at"] = _now()
     _atomic_json(STATUS_FILE, status)
 
