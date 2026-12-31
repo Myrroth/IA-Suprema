@@ -1,100 +1,263 @@
 <!doctype html>
 <html lang="pt-BR">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#0b0b0c"><title>Luma Evolution Engine</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101113">
+  <title>Luma · Evolution Engine</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/evolution.css">
 </head>
 <body>
-  <div id="loginScreen" class="login-screen hidden">
+  <section id="loginScreen" class="login-screen hidden">
     <form id="loginForm" class="login-card">
-      <div class="brand-mark">L</div><p class="eyebrow">LUMA / AMBIENTE LOCAL</p>
-      <h1>Evolution Engine</h1><p>Entre com a senha local do servidor para acessar o laboratório.</p>
-      <label for="passwordInput">Senha do servidor</label><input id="passwordInput" type="password" autocomplete="current-password" required>
-      <button class="button primary" type="submit">Entrar</button><p id="loginError" class="error-text" role="alert"></p>
+      <div class="brand-symbol large"><span></span></div>
+      <p class="eyebrow">LUMA / AMBIENTE LOCAL</p>
+      <h1>Evolution Engine</h1>
+      <p class="login-copy">Entre na central privada de evolução da Luma.</p>
+      <label for="passwordInput">Senha do servidor</label>
+      <input id="passwordInput" type="password" autocomplete="current-password" placeholder="Senha local" required>
+      <button class="button primary full" type="submit">Entrar <span aria-hidden="true">↗</span></button>
+      <p id="loginError" class="error-text" role="alert"></p>
+      <div class="secure-note"><span class="status-dot"></span> Conexão local protegida</div>
     </form>
-  </div>
+  </section>
+
   <div id="app" class="app-shell">
     <aside class="sidebar">
-      <a class="brand" href="/"><span class="brand-mark">L</span><span><b>LUMA</b><small>EVOLUTION ENGINE</small></span></a>
-      <div class="workspace-chip"><span class="pulse"></span><span><small>LABORATÓRIO</small><b>Execução local</b></span></div>
+      <a class="brand" href="/" aria-label="Voltar à central da Luma">
+        <span class="brand-symbol"><span></span></span>
+        <span class="brand-name">LUMA<small>EVOLUTION ENGINE</small></span>
+      </a>
+
+      <div class="workspace-chip">
+        <span class="workspace-indicator"></span>
+        <span class="workspace-copy"><small>WORKSPACE</small><b>Execução local</b></span>
+        <span class="workspace-chevron" aria-hidden="true">⌄</span>
+      </div>
+
       <nav class="side-nav" aria-label="Navegação principal">
-        <p class="nav-label">EVOLUÇÃO</p>
-        <button class="nav-item active" data-view="home"><span>⌂</span> Visão geral</button>
-        <button class="nav-item" data-view="experiments"><span>⚗</span> Experimentos</button>
-        <button class="nav-item" data-view="knowledge"><span>▤</span> Base de conhecimento</button>
-        <button class="nav-item" data-view="graph"><span>⌘</span> EvoGraph</button>
-        <button class="nav-item" data-view="mutations"><span>✳</span> Mutações</button>
-        <button class="nav-item" data-view="metrics"><span>▥</span> Métricas</button>
-        <button class="nav-item" data-view="models"><span>◉</span> Modelos e baselines</button>
-        <div class="nav-divider"></div><p class="nav-label">SISTEMA</p>
-        <a class="nav-item link-item" href="/"><span>↗</span> Central da Luma</a>
+        <p class="nav-label">OVERVIEW</p>
+        <button class="nav-item active" data-view="home">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.4"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.4"/></svg>
+          <span>Dashboard</span>
+        </button>
+        <p class="nav-label nav-spaced">EVOLUTION</p>
+        <button class="nav-item" data-view="experiments">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6l-5.2 8.4A2.4 2.4 0 0 0 6.9 21h10.2a2.4 2.4 0 0 0 2.1-3.6L14 9V3"/><path d="M8 15h8"/></svg>
+          <span>Experimentos</span><span class="nav-count" id="experimentNavCount">—</span>
+        </button>
+        <button class="nav-item" data-view="knowledge">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 1 4 17.5z"/><path d="M4 17.5A2.5 2.5 0 0 1 6.5 15H20M8 7h8M8 10h6"/></svg>
+          <span>Base de conhecimento</span>
+        </button>
+        <button class="nav-item" data-view="graph">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18.5 9 13l4 2.5 7-9"/><circle cx="4" cy="18.5" r="1.5"/><circle cx="9" cy="13" r="1.5"/><circle cx="13" cy="15.5" r="1.5"/><circle cx="20" cy="6.5" r="1.5"/></svg>
+          <span>EvoGraph</span>
+        </button>
+        <button class="nav-item" data-view="mutations">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.2 5.1L20 10l-5.8 1.9L12 17l-2.2-5.1L4 10l5.8-1.9z"/><path d="m19 15 .9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></svg>
+          <span>Mutações</span>
+        </button>
+        <button class="nav-item" data-view="metrics">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+          <span>Métricas</span>
+        </button>
+        <button class="nav-item" data-view="models">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="m4.5 7.8 7.5 4.3 7.5-4.3M12 12.1V21"/></svg>
+          <span>Modelos e baselines</span>
+        </button>
       </nav>
-      <div class="sidebar-footer"><div class="secure-label"><span class="pulse"></span> SQLite · HTTPS local</div><small>1.500 ciclos planejados<br>Sem auto-merge ou troca automática de modelo</small></div>
+
+      <div class="sidebar-bottom">
+        <div class="system-card">
+          <div class="system-card-title"><span class="status-dot"></span> SISTEMA LOCAL</div>
+          <p>Dados persistidos no SQLite compartilhado com a Luma.</p>
+          <div class="system-card-foot"><span>EVOLUTION ENGINE</span><span>v1.0</span></div>
+        </div>
+        <a class="back-link" href="/">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5 7 12l7 7M7 12h13"/></svg>
+          Voltar à central da Luma
+        </a>
+      </div>
     </aside>
+
     <main class="main-content">
-      <header class="topbar"><div class="breadcrumbs">Dashboard <span>›</span> <b id="crumb">Visão geral</b></div><div class="top-actions"><span class="local-tag">● LOCAL</span><button id="refreshButton" class="icon-button" title="Atualizar dados">↻</button></div></header>
+      <header class="topbar">
+        <div class="breadcrumbs"><span>Workspace</span><i>/</i><b id="crumb">Dashboard</b></div>
+        <div class="top-actions">
+          <span class="connection-pill"><span class="status-dot"></span> LOCAL INSTANCE</span>
+          <button id="refreshButton" class="icon-button" title="Atualizar dados" aria-label="Atualizar dados">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4"/></svg>
+          </button>
+          <div class="user-avatar" title="Luma">L</div>
+        </div>
+      </header>
 
       <section id="view-home" class="view">
-        <div class="page-heading"><div><p class="eyebrow">LABORATÓRIO DE MELHORIA CONTROLADA</p><h1>Luma <span>Evolution Engine</span></h1><p class="subtitle">Evolução mensurável, com evidências, comparação e histórico persistente.</p></div><button id="nextCycleButton" class="button primary">＋ Planejar próximo ciclo</button></div>
-        <div class="notice"><b>Critério de integridade</b><span>Um ciclo aprovado registra evidência de melhoria. Ele não aplica patches, faz merge ou altera pesos automaticamente.</span></div>
-        <div class="metric-grid">
-          <article class="metric-card"><div class="metric-label">Ciclos concluídos <span>▱</span></div><strong id="completedCycles">0</strong><small><span id="completionPct">0%</span> da meta de <span id="targetCycles">1.500</span></small></article>
-          <article class="metric-card"><div class="metric-label">Melhor fitness medido <span>◎</span></div><strong id="bestFitness">—</strong><small>Sem pontuação até haver métricas registradas</small></article>
-          <article class="metric-card"><div class="metric-label">Avaliações registradas <span>▤</span></div><strong id="evaluationsTotal">0</strong><small>Somente avaliações informadas nos resultados</small></article>
-          <article class="metric-card"><div class="metric-label">Conhecimentos salvos <span>◇</span></div><strong id="knowledgeItems">0</strong><small>Aprendizados derivados dos ciclos e notas manuais</small></article>
+        <div class="page-heading">
+          <div>
+            <p class="eyebrow">LUMA / SELF-IMPROVEMENT SYSTEM</p>
+            <h1>Evolution Metrics</h1>
+            <p class="page-subtitle">Insights quantitativos e qualitativos sobre a evolução da plataforma.</p>
+          </div>
+          <div class="heading-actions">
+            <span class="last-sync"><span class="status-dot"></span> Banco local conectado</span>
+            <button id="nextCycleButton" class="button primary"><span class="button-plus">＋</span> Planejar ciclo</button>
+          </div>
         </div>
-        <div class="progress-card"><div class="section-head"><div><h2>Progresso dos 1.500 ciclos</h2><p>Experimentos concluídos / meta total. Ciclos planejados não contam como concluídos.</p></div><b id="progressLabel">0 / 1.500</b></div><div class="progress-track"><span id="mainProgress" style="width:0%"></span></div><div class="progress-legend"><span><i class="dot green"></i> Aprovados: <b id="acceptedCount">0</b></span><span><i class="dot red"></i> Rejeitados: <b id="rejectedCount">0</b></span><span><i class="dot gray"></i> Inconclusivos: <b id="inconclusiveCount">0</b></span><span>Planejados: <b id="plannedCount">0</b></span></div></div>
-        <div class="section-head area-heading"><div><h2>Distribuição por competência</h2><p>O planejador equilibra novos ciclos conforme as metas de cada área.</p></div><span class="muted">10 áreas</span></div>
-        <div id="areaGrid" class="area-grid"><div class="empty-state">Carregando competências…</div></div>
-        <div class="lower-grid">
-          <article class="panel"><div class="section-head"><div><h2>Atividade recente</h2><p>Últimos experimentos registrados.</p></div><button class="text-button" data-goto="experiments">Ver todos ↗</button></div><div id="recentCycles" class="recent-list"><div class="empty-state">Nenhum ciclo registrado ainda.</div></div></article>
-          <article class="panel"><div class="section-head"><div><h2>Baseline ativo</h2><p>Referência usada para comparar candidatos.</p></div><button class="text-button" data-goto="models">Gerenciar</button></div><div id="activeBaseline" class="baseline-summary"><div class="empty-state">Nenhuma baseline registrada.</div></div></article>
+
+        <div class="metric-grid overview-metrics">
+          <article class="metric-card generation-card">
+            <div class="metric-card-top"><span>Total de ciclos concluídos</span><span class="metric-icon">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 4.5-8 4.5-8-4.5z"/><path d="m4 12 8 4.5 8-4.5M4 16.5l8 4.5 8-4.5"/></svg>
+            </span></div>
+            <strong id="completedCycles" class="metric-number">0</strong>
+            <small><span id="completionPct">0%</span> da meta de <span id="targetCycles">1.500</span> ciclos</small>
+          </article>
+          <article class="metric-card fitness-card">
+            <div class="metric-card-top"><span>Melhor fitness</span><span class="metric-icon">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1"/></svg>
+            </span></div>
+            <strong id="bestFitness" class="metric-number accent-number">—</strong>
+            <small>Melhor pontuação registrada</small>
+          </article>
+          <article class="metric-card">
+            <div class="metric-card-top"><span>Avaliações executadas</span><span class="metric-icon">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
+            </span></div>
+            <strong id="evaluationsTotal" class="metric-number">0</strong>
+            <small>Avaliações informadas nos resultados</small>
+          </article>
+          <article class="metric-card">
+            <div class="metric-card-top"><span>Conhecimentos salvos</span><span class="metric-icon">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5A2.5 2.5 0 0 1 7.5 2H20v18H7.5A2.5 2.5 0 0 1 5 17.5z"/><path d="M5 17.5A2.5 2.5 0 0 1 7.5 15H20M9 6h7M9 9h7"/></svg>
+            </span></div>
+            <strong id="knowledgeItems" class="metric-number">0</strong>
+            <small>Aprendizados registrados pelo laboratório</small>
+          </article>
+        </div>
+
+        <article class="panel progress-panel">
+          <div class="panel-heading">
+            <div><h2>Progresso da evolução</h2><p>Acompanhamento da meta de 1.500 experimentos.</p></div>
+            <strong id="progressLabel" class="progress-total">0 / 1.500</strong>
+          </div>
+          <div class="progress-track"><span id="mainProgress" style="width:0%"></span></div>
+          <div class="progress-legend">
+            <span><i class="legend-dot accepted"></i>Aprovados <b id="acceptedCount">0</b></span>
+            <span><i class="legend-dot rejected"></i>Rejeitados <b id="rejectedCount">0</b></span>
+            <span><i class="legend-dot inconclusive"></i>Inconclusivos <b id="inconclusiveCount">0</b></span>
+            <span><i class="legend-dot planned"></i>Em aberto <b id="plannedCount">0</b></span>
+          </div>
+        </article>
+
+        <section class="dashboard-section">
+          <div class="section-heading-row">
+            <div><p class="section-kicker">PERFORMANCE</p><h2>Mutation Operator Effectiveness</h2><p>Taxa de aprovação por tipo de mudança, baseada nos ciclos avaliados.</p></div>
+            <button class="subtle-link" data-goto="mutations">Ver análise completa <span>↗</span></button>
+          </div>
+          <article class="panel mutation-panel">
+            <div id="homeMutationList" class="home-mutation-list"><div class="empty-state">Os operadores aparecerão após os primeiros resultados.</div></div>
+          </article>
+        </section>
+
+        <section class="dashboard-section">
+          <div class="section-heading-row">
+            <div><p class="section-kicker">CURRÍCULO</p><h2>Distribuição por competência</h2><p>Metas planejadas para as dez áreas de evolução.</p></div>
+            <span class="section-counter">10 competências</span>
+          </div>
+          <div id="areaGrid" class="area-grid"><div class="empty-state">Carregando competências…</div></div>
+        </section>
+
+        <div class="lower-grid dashboard-section">
+          <article class="panel">
+            <div class="panel-heading"><div><h2>Atividade recente</h2><p>Últimos experimentos registrados.</p></div><button class="subtle-link" data-goto="experiments">Ver todos <span>↗</span></button></div>
+            <div id="recentCycles" class="recent-list"><div class="empty-state">Nenhum ciclo registrado ainda.</div></div>
+          </article>
+          <article class="panel">
+            <div class="panel-heading"><div><h2>Baseline ativa</h2><p>Referência de comparação atual.</p></div><button class="subtle-link" data-goto="models">Gerenciar <span>↗</span></button></div>
+            <div id="activeBaseline" class="baseline-summary"><div class="empty-state">Nenhuma baseline registrada.</div></div>
+          </article>
         </div>
       </section>
 
       <section id="view-experiments" class="view hidden">
-        <div class="page-heading"><div><p class="eyebrow">PLANEJAR · EXECUTAR · COMPARAR</p><h1>Experimentos</h1><p class="subtitle">Cada experimento testa uma hipótese específica e preserva seu resultado.</p></div><button id="newCycleButton" class="button primary">＋ Novo experimento</button></div>
-        <div class="panel form-panel hidden" id="cycleFormPanel"><div class="section-head"><div><h2>Planejar experimento</h2><p>O registro cria um ciclo planejado; não inicia agentes nem altera arquivos.</p></div><button class="icon-button" id="closeCycleForm" type="button">×</button></div>
-          <form id="cycleForm" class="form-grid"><label>Área<select id="cycleArea" required></select></label><label>Tipo de mudança<select id="cycleType"><option value="">Automático pela área</option><option>prompt</option><option>runtime</option><option>tool</option><option>memory</option><option>research</option><option>orchestration</option><option>integration</option><option>model</option><option>safety</option><option>dataset</option></select></label><label class="full">Título<input id="cycleTitle" maxlength="180" placeholder="Ex.: Melhorar seleção de ferramentas em pedidos ambíguos" required></label><label class="full">Hipótese<textarea id="cycleHypothesis" maxlength="2000" rows="3" placeholder="Qual mudança será testada e qual resultado esperado?" required></textarea></label><div class="form-actions"><button class="button secondary" type="button" id="cancelCycleForm">Cancelar</button><button class="button primary" type="submit">Salvar ciclo planejado</button></div></form>
+        <div class="page-heading">
+          <div><p class="eyebrow">LUMA / EXPERIMENT TRACKING</p><h1>Experimentos</h1><p class="page-subtitle">Planeje hipóteses, registre testes e compare os resultados com a baseline.</p></div>
+          <button id="newCycleButton" class="button primary"><span class="button-plus">＋</span> Novo experimento</button>
+        </div>
+        <div class="panel form-panel hidden" id="cycleFormPanel">
+          <div class="panel-heading"><div><h2>Planejar experimento</h2><p>O registro cria um ciclo planejado; não inicia agentes nem altera código.</p></div><button class="icon-button" id="closeCycleForm" type="button" aria-label="Fechar">×</button></div>
+          <form id="cycleForm" class="form-grid">
+            <label>Área<select id="cycleArea" required></select></label>
+            <label>Tipo de mudança<select id="cycleType"><option value="">Automático pela área</option><option>prompt</option><option>runtime</option><option>tool</option><option>memory</option><option>research</option><option>orchestration</option><option>integration</option><option>model</option><option>safety</option><option>dataset</option></select></label>
+            <label class="full">Título<input id="cycleTitle" maxlength="180" placeholder="Ex.: Melhorar seleção de ferramentas em pedidos ambíguos" required></label>
+            <label class="full">Hipótese<textarea id="cycleHypothesis" maxlength="2000" rows="3" placeholder="Qual mudança será testada e qual resultado esperado?" required></textarea></label>
+            <div class="form-actions"><button class="button secondary" type="button" id="cancelCycleForm">Cancelar</button><button class="button primary" type="submit">Salvar ciclo planejado</button></div>
+          </form>
         </div>
         <div class="toolbar"><div class="filter-set"><select id="stateFilter"><option value="">Todos os estados</option><option value="planned">Planejado</option><option value="running">Em execução</option><option value="accepted">Aprovado</option><option value="rejected">Rejeitado</option><option value="inconclusive">Inconclusivo</option></select><select id="areaFilter"><option value="">Todas as áreas</option></select></div><span class="muted" id="cycleCountLabel">0 ciclos</span></div>
-        <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>Ciclo</th><th>Experimento</th><th>Área</th><th>Estado</th><th>Resultado</th><th>Ações</th></tr></thead><tbody id="cyclesTable"><tr><td colspan="6" class="empty-state">Nenhum experimento registrado.</td></tr></tbody></table></div></div>
-        <div class="panel hidden" id="cycleDetailPanel"><div class="section-head"><div><h2 id="detailTitle">Detalhes do ciclo</h2><p id="detailMeta"></p></div><button class="icon-button" id="closeDetail">×</button></div><p id="detailHypothesis" class="detail-copy"></p><div id="detailMetrics" class="detail-metrics"></div><h3>Evidências</h3><ul id="detailEvidence" class="evidence-list"></ul><p id="detailSummary" class="detail-copy"></p></div>
+        <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>CICLO</th><th>EXPERIMENTO</th><th>ÁREA</th><th>ESTADO</th><th>RESULTADO</th><th>AÇÕES</th></tr></thead><tbody id="cyclesTable"><tr><td colspan="6" class="empty-state">Nenhum experimento registrado.</td></tr></tbody></table></div></div>
+        <div class="panel hidden detail-panel" id="cycleDetailPanel"><div class="panel-heading"><div><h2 id="detailTitle">Detalhes do ciclo</h2><p id="detailMeta"></p></div><button class="icon-button" id="closeDetail" aria-label="Fechar">×</button></div><p id="detailHypothesis" class="detail-copy"></p><div id="detailMetrics" class="detail-metrics"></div><h3>Evidências</h3><ul id="detailEvidence" class="evidence-list"></ul><p id="detailSummary" class="detail-copy"></p></div>
       </section>
 
-      <section id="view-knowledge" class="view hidden"><div class="page-heading"><div><p class="eyebrow">CONHECIMENTO VERIFICÁVEL</p><h1>Base de conhecimento</h1><p class="subtitle">Registre aprendizados, limites conhecidos e conclusões sustentadas por evidências.</p></div></div>
-        <div class="lower-grid knowledge-layout"><article class="panel"><div class="section-head"><div><h2>Novo aprendizado</h2><p>Não salve credenciais, tokens ou dados privados.</p></div></div><form id="knowledgeForm" class="stack-form"><label>Área<select id="knowledgeArea" required></select></label><label>Título<input id="knowledgeTitle" maxlength="180" required></label><label>Conteúdo<textarea id="knowledgeContent" rows="6" maxlength="4000" required></textarea></label><button class="button primary" type="submit">Salvar conhecimento</button></form></article>
-          <article class="panel"><div class="section-head"><div><h2>Aprendizados registrados</h2><p>Conclusões geradas por ciclos e notas adicionadas manualmente.</p></div></div><div id="knowledgeList" class="knowledge-list"><div class="empty-state">Nenhum conhecimento registrado.</div></div></article></div>
+      <section id="view-knowledge" class="view hidden">
+        <div class="page-heading"><div><p class="eyebrow">LUMA / KNOWLEDGE BASE</p><h1>Base de conhecimento</h1><p class="page-subtitle">Aprendizados, limites conhecidos e conclusões sustentadas por evidências.</p></div></div>
+        <div class="lower-grid knowledge-layout">
+          <article class="panel"><div class="panel-heading"><div><h2>Novo aprendizado</h2><p>Não salve credenciais, tokens ou dados privados.</p></div></div><form id="knowledgeForm" class="stack-form"><label>Área<select id="knowledgeArea" required></select></label><label>Título<input id="knowledgeTitle" maxlength="180" required></label><label>Conteúdo<textarea id="knowledgeContent" rows="6" maxlength="4000" required></textarea></label><button class="button primary" type="submit">Salvar conhecimento</button></form></article>
+          <article class="panel"><div class="panel-heading"><div><h2>Aprendizados registrados</h2><p>Conclusões de ciclos e notas adicionadas manualmente.</p></div></div><div id="knowledgeList" class="knowledge-list"><div class="empty-state">Nenhum conhecimento registrado.</div></div></article>
+        </div>
       </section>
 
-      <section id="view-graph" class="view hidden"><div class="page-heading"><div><p class="eyebrow">HISTÓRICO DE EVOLUÇÃO</p><h1>EvoGraph</h1><p class="subtitle">Linha do tempo dos ciclos e das métricas efetivamente registradas.</p></div></div><div class="panel"><div class="section-head"><div><h2>Trajetória dos experimentos</h2><p>Os pontos sem score aparecem como eventos, não como zero.</p></div></div><div id="graphList" class="graph-list"><div class="empty-state">Ainda não há dados para o grafo.</div></div></div></section>
-
-      <section id="view-mutations" class="view hidden"><div class="page-heading"><div><p class="eyebrow">OPERADORES DE MUDANÇA</p><h1>Mutações</h1><p class="subtitle">Compare os tipos de intervenção com base nos resultados registrados.</p></div></div><div id="mutationGrid" class="mutation-grid"><div class="empty-state">Ainda não há mutações avaliadas.</div></div><div class="notice"><b>Interpretação</b><span>Taxas são calculadas somente a partir dos ciclos armazenados. Poucos experimentos não sustentam conclusões estatísticas.</span></div></section>
-
-      <section id="view-metrics" class="view hidden"><div class="page-heading"><div><p class="eyebrow">EVIDÊNCIA QUANTITATIVA E QUALITATIVA</p><h1>Métricas de evolução</h1><p class="subtitle">Qualidade, segurança, velocidade e recursos. Campos ausentes permanecem desconhecidos.</p></div></div>
-        <div class="metric-grid compact-grid"><article class="metric-card"><div class="metric-label">Taxa de aprovação</div><strong id="approvalRate">—</strong><small>Sobre ciclos com resultado</small></article><article class="metric-card"><div class="metric-label">Ciclos inconclusivos</div><strong id="inconclusiveRate">0</strong><small>Sem evidência suficiente ou melhoria comprovada</small></article><article class="metric-card"><div class="metric-label">Limite de memória</div><strong>4 GiB</strong><small>Gate aplicado ao registrar resultados</small></article><article class="metric-card"><div class="metric-label">Custos externos</div><strong>—</strong><small>Instrumentação financeira ainda não conectada</small></article></div>
-        <div class="lower-grid"><article class="panel"><div class="section-head"><div><h2>Métricas coletadas</h2><p>Comparação agregada dos últimos ciclos avaliados.</p></div></div><div id="qualityMetrics" class="metric-lines"><div class="empty-state">Nenhuma métrica registrada.</div></div></article><article class="panel"><div class="section-head"><div><h2>Como interpretar</h2><p>Critérios do gate de aprovação.</p></div></div><ul class="criteria-list"><li>Ao menos uma métrica de qualidade comparável.</li><li>Nenhuma queda nas métricas de qualidade fornecidas.</li><li>Sem aumento de falhas críticas ou regressões de segurança.</li><li>Memória medida do candidato não pode exceder 4.096 MiB.</li><li>Latência p95 não pode piorar mais de 10%.</li><li>Uma melhoria real precisa ser demonstrada.</li></ul></article></div>
+      <section id="view-graph" class="view hidden">
+        <div class="page-heading"><div><p class="eyebrow">LUMA / EVOLUTION HISTORY</p><h1>EvoGraph</h1><p class="page-subtitle">Linha do tempo dos ciclos e das métricas efetivamente registradas.</p></div></div>
+        <article class="panel"><div class="panel-heading"><div><h2>Trajetória dos experimentos</h2><p>Entradas sem pontuação aparecem como eventos, não como zero.</p></div></div><div id="graphList" class="graph-list"><div class="empty-state">Ainda não há dados para o grafo.</div></div></article>
       </section>
 
-      <section id="view-models" class="view hidden"><div class="page-heading"><div><p class="eyebrow">MODELOS E LINHAS DE BASE</p><h1>Modelos</h1><p class="subtitle">Registre o modelo e o ambiente usados para que os experimentos sejam reproduzíveis.</p></div></div>
-        <div class="notice"><b>Estado conhecido</b><span>Qwen3.5-2B Q4_K_M é o modelo-base documentado. Nenhum adaptador LoRA próprio foi treinado ou validado até esta entrega.</span></div>
-        <div class="lower-grid"><article class="panel"><div class="section-head"><div><h2>Modelo em referência</h2><p>Informação documentada do projeto, não uma leitura de runtime ao vivo.</p></div></div><div class="model-card"><div class="model-symbol">Q</div><div><b>Qwen3.5-2B</b><small>GGUF · Q4_K_M · inferência CPU</small></div><span class="state-pill neutral">Base documentada</span></div><div class="model-card"><div class="model-symbol muted-symbol">Lo</div><div><b>LoRA próprio</b><small>Dataset em preparação · treino de produção pendente</small></div><span class="state-pill pending">Não treinado</span></div></article>
-          <article class="panel"><div class="section-head"><div><h2>Registrar baseline</h2><p>Use números do avaliador real; não estime métricas.</p></div></div><form id="baselineForm" class="stack-form"><label>ID do modelo<input id="baselineModel" placeholder="Qwen3.5-2B Q4_K_M"></label><label>Commit Git<input id="baselineCommit" maxlength="64" placeholder="SHA do commit avaliado"></label><label>Métricas JSON<textarea id="baselineMetrics" rows="5" required placeholder='{"accuracy_pct": 72.5, "latency_p95_ms": 2100, "peak_memory_mib": 3200}'></textarea></label><label>Ambiente JSON<textarea id="baselineEnvironment" rows="3" placeholder='{"hardware": "Acer i5-12450H", "threads": 6}'></textarea></label><label>Observação<input id="baselineNote" maxlength="1000"></label><button class="button primary" type="submit">Salvar baseline</button></form></article></div>
-        <article class="panel baseline-history"><div class="section-head"><div><h2>Histórico de baselines</h2><p>Somente a mais recente fica ativa para a próxima referência.</p></div></div><div id="baselineHistory" class="knowledge-list"><div class="empty-state">Nenhuma baseline salva.</div></div></article>
+      <section id="view-mutations" class="view hidden">
+        <div class="page-heading"><div><p class="eyebrow">LUMA / CHANGE ANALYSIS</p><h1>Mutações</h1><p class="page-subtitle">Compare os tipos de intervenção a partir dos resultados registrados.</p></div></div>
+        <div id="mutationGrid" class="mutation-grid"><div class="empty-state">Ainda não há mutações avaliadas.</div></div>
+        <div class="notice"><b>Como interpretar</b><span>As taxas usam somente ciclos com resultado. Amostras pequenas não sustentam conclusões estatísticas.</span></div>
       </section>
-      <footer class="footer"><span>LUMA EVOLUTION ENGINE</span><span>EXPERIMENTOS LOCAIS · EVIDÊNCIA PRIMEIRO</span></footer>
+
+      <section id="view-metrics" class="view hidden">
+        <div class="page-heading"><div><p class="eyebrow">LUMA / PERFORMANCE DATA</p><h1>Métricas de evolução</h1><p class="page-subtitle">Qualidade, segurança, velocidade e recursos. Campos não medidos permanecem desconhecidos.</p></div></div>
+        <div class="metric-grid compact-grid">
+          <article class="metric-card"><div class="metric-card-top"><span>Taxa de aprovação</span></div><strong id="approvalRate" class="metric-number">—</strong><small>Sobre ciclos com resultado</small></article>
+          <article class="metric-card"><div class="metric-card-top"><span>Ciclos inconclusivos</span></div><strong id="inconclusiveRate" class="metric-number">0</strong><small>Sem evidência suficiente ou melhoria comprovada</small></article>
+          <article class="metric-card"><div class="metric-card-top"><span>Limite de memória</span></div><strong class="metric-number">4 GiB</strong><small>Gate aplicado aos resultados</small></article>
+          <article class="metric-card"><div class="metric-card-top"><span>Custos externos</span></div><strong class="metric-number">—</strong><small>Instrumentação financeira não conectada</small></article>
+        </div>
+        <div class="lower-grid"><article class="panel"><div class="panel-heading"><div><h2>Métricas coletadas</h2><p>Agregados dos resultados carregados.</p></div></div><div id="qualityMetrics" class="metric-lines"><div class="empty-state">Nenhuma métrica registrada.</div></div></article><article class="panel"><div class="panel-heading"><div><h2>Critérios de aprovação</h2><p>Regras aplicadas pelo Evolution Engine.</p></div></div><ul class="criteria-list"><li>Ao menos uma métrica de qualidade comparável.</li><li>Nenhuma queda nas métricas de qualidade fornecidas.</li><li>Sem aumento de falhas críticas ou regressões de segurança.</li><li>Memória do candidato até 4.096 MiB.</li><li>Latência, memória e CPU não podem piorar mais de 10%.</li><li>Uma melhoria real precisa ser demonstrada.</li></ul></article></div>
+      </section>
+
+      <section id="view-models" class="view hidden">
+        <div class="page-heading"><div><p class="eyebrow">LUMA / MODEL REGISTRY</p><h1>Modelos e baselines</h1><p class="page-subtitle">Registre as condições usadas nos testes para manter comparações reproduzíveis.</p></div></div>
+        <div class="notice"><b>Estado documentado</b><span>Qwen3.5-2B Q4_K_M é a referência do projeto. Nenhum adaptador LoRA próprio foi treinado ou validado nesta entrega.</span></div>
+        <div class="lower-grid"><article class="panel"><div class="panel-heading"><div><h2>Modelo em referência</h2><p>Informação documentada, não uma leitura do runtime ao vivo.</p></div></div><div class="model-card"><div class="model-symbol">Q</div><div><b>Qwen3.5-2B</b><small>GGUF · Q4_K_M · inferência CPU</small></div><span class="state-pill neutral">Base documentada</span></div><div class="model-card"><div class="model-symbol muted-symbol">Lo</div><div><b>LoRA próprio</b><small>Dataset em preparação · treinamento pendente</small></div><span class="state-pill pending">Não treinado</span></div></article>
+          <article class="panel"><div class="panel-heading"><div><h2>Registrar baseline</h2><p>Use números medidos; não estime métricas.</p></div></div><form id="baselineForm" class="stack-form"><label>ID do modelo<input id="baselineModel" placeholder="Qwen3.5-2B Q4_K_M"></label><label>Commit Git<input id="baselineCommit" maxlength="64" placeholder="SHA do commit avaliado"></label><label>Métricas JSON<textarea id="baselineMetrics" rows="5" required placeholder='{"accuracy_pct": 72.5, "latency_p95_ms": 2100, "peak_memory_mib": 3200}'></textarea></label><label>Ambiente JSON<textarea id="baselineEnvironment" rows="3" placeholder='{"hardware": "Acer i5-12450H", "threads": 6}'></textarea></label><label>Observação<input id="baselineNote" maxlength="1000"></label><button class="button primary" type="submit">Salvar baseline</button></form></article></div>
+        <article class="panel baseline-history"><div class="panel-heading"><div><h2>Histórico de baselines</h2><p>Somente a mais recente fica ativa para a próxima referência.</p></div></div><div id="baselineHistory" class="knowledge-list"><div class="empty-state">Nenhuma baseline salva.</div></div></article>
+      </section>
+
+      <footer class="main-footer"><span>LUMA EVOLUTION ENGINE</span><span>EXPERIMENTOS LOCAIS · EVIDÊNCIA PRIMEIRO</span></footer>
     </main>
   </div>
-  <div id="resultDialog" class="dialog-backdrop hidden"><form id="resultForm" class="dialog">
-    <div class="section-head"><div><p class="eyebrow">REGISTRAR EVIDÊNCIA</p><h2 id="resultHeading">Resultado do ciclo</h2><p>Insira os valores medidos antes e depois da alteração.</p></div><button type="button" class="icon-button" id="closeResult">×</button></div>
-    <label>Decisão solicitada<select id="resultDecision"><option value="accepted">Aprovar se os gates permitirem</option><option value="rejected">Rejeitar</option><option value="inconclusive">Inconclusivo</option></select></label>
-    <div class="two-fields"><label>Baseline (JSON)<textarea id="resultBaseline" rows="5" required>{"accuracy_pct": 70}</textarea></label><label>Candidato (JSON)<textarea id="resultCandidate" rows="5" required>{"accuracy_pct": 72}</textarea></label></div>
-    <label>Resumo do resultado<textarea id="resultSummary" rows="3" maxlength="2000" required placeholder="Descreva o que foi alterado, o teste executado e o que os dados demonstram."></textarea></label>
-    <label>Evidências (uma por linha)<textarea id="resultEvidence" rows="2" placeholder="Relatório, commit ou teste que sustenta o resultado"></textarea></label>
-    <div class="dialog-actions"><button type="button" class="button secondary" id="cancelResult">Cancelar</button><button class="button primary" type="submit">Registrar resultado</button></div>
-    <p class="muted small-note">A decisão “aprovar” será rebaixada para rejeitada ou inconclusiva caso as métricas não cumpram os critérios do laboratório.</p>
-  </form></div>
+
+  <div id="resultDialog" class="dialog-backdrop hidden">
+    <form id="resultForm" class="dialog">
+      <div class="panel-heading"><div><p class="eyebrow">REGISTRAR EVIDÊNCIA</p><h2 id="resultHeading">Resultado do ciclo</h2><p>Insira os valores medidos antes e depois da alteração.</p></div><button type="button" class="icon-button" id="closeResult" aria-label="Fechar">×</button></div>
+      <label>Decisão solicitada<select id="resultDecision"><option value="accepted">Aprovar se os gates permitirem</option><option value="rejected">Rejeitar</option><option value="inconclusive">Inconclusivo</option></select></label>
+      <div class="two-fields"><label>Baseline (JSON)<textarea id="resultBaseline" rows="5" required>{"accuracy_pct": 70}</textarea></label><label>Candidato (JSON)<textarea id="resultCandidate" rows="5" required>{"accuracy_pct": 72}</textarea></label></div>
+      <label>Resumo do resultado<textarea id="resultSummary" rows="3" maxlength="2000" required placeholder="Descreva o que foi alterado, o teste executado e o que os dados demonstram."></textarea></label>
+      <label>Evidências (uma por linha)<textarea id="resultEvidence" rows="2" placeholder="Relatório, commit ou teste que sustenta o resultado"></textarea></label>
+      <div class="dialog-actions"><button type="button" class="button secondary" id="cancelResult">Cancelar</button><button class="button primary" type="submit">Registrar resultado</button></div>
+      <p class="muted small-note">A decisão “aprovar” será rebaixada para rejeitada ou inconclusiva caso as métricas não cumpram os critérios do laboratório.</p>
+    </form>
+  </div>
   <div id="toastRegion" class="toast-region" aria-live="polite"></div>
   <script src="/static/evolution.js"></script>
-</body></html>
+</body>
+</html>
