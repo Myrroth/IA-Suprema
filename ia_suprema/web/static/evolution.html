@@ -119,12 +119,13 @@
             <select id="runnerMaxCycles">
               <option value="1">1 ciclo</option><option value="2">2 ciclos</option>
               <option value="3">3 ciclos</option><option value="4">4 ciclos</option>
-              <option value="5">5 ciclos</option>
+              <option value="5">5 ciclos</option><option value="10">10 ciclos</option>
+              <option value="50">50 ciclos</option><option value="100">100 ciclos</option>
             </select>
             <button id="runAutonomousButton" class="button primary">Iniciar evolução autônoma</button>
             <button id="stopAutonomousButton" class="button secondary" disabled>Parar</button>
           </div>
-          <p id="runnerMessage" class="muted">Os experimentos são avaliados localmente. Mudanças de prompt são isoladas; o código-fonte e os pesos do modelo não são alterados.</p>
+          <p id="runnerMessage" class="muted">Os experimentos rodam um por vez, em sequência. Lotes de 50 ou 100 ciclos podem levar muitas horas no CPU local. Mudanças de prompt são isoladas; o código-fonte e os pesos do modelo não são alterados.</p>
           <p id="runnerProgress" class="muted"></p>
         </article>
 
@@ -277,6 +278,6 @@
     </form>
   </div>
   <div id="toastRegion" class="toast-region" aria-live="polite"></div>
-  <script src="/static/evolution.js?v=20261231-5"></script>
+  <script src="/static/evolution.js?v=20261231-6"></script>
 </body>
 </html>
