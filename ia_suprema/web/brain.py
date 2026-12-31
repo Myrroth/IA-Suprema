@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import urllib.request
 import uuid
 from contextlib import contextmanager
@@ -72,6 +73,18 @@ class SharedMemoryStore:
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
                 CREATE INDEX IF NOT EXISTS events_task_idx ON task_events(task_id,id);
+                CREATE TABLE IF NOT EXISTS agent_outcomes(
+                    agent_id TEXT NOT NULL, category TEXT NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    completed INTEGER NOT NULL DEFAULT 0,
+                    verified INTEGER NOT NULL DEFAULT 0,
+                    failed INTEGER NOT NULL DEFAULT 0,
+                    total_ms REAL NOT NULL DEFAULT 0,
+                    last_duration_ms REAL NOT NULL DEFAULT 0,
+                    last_outcome TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY(agent_id,category)
+                );
                 CREATE TABLE IF NOT EXISTS missions(
                     id TEXT PRIMARY KEY, goal TEXT NOT NULL, state TEXT NOT NULL,
                     plan_json TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '',
@@ -439,6 +452,64 @@ class SharedMemoryStore:
             )
         return self.mission(mission_id)
 
+    def record_agent_outcome(
+        self, agent_id: str, category: str, duration_ms: float,
+        *, completed: bool, verified: bool,
+    ) -> None:
+        agent = str(agent_id).strip().casefold()
+        kind = str(category).strip().casefold()
+        if not agent or len(agent) > 40 or kind not in {
+            "coding", "research", "testing", "documentation", "general"
+        }:
+            return
+        try:
+            elapsed = min(1_800_000.0, max(0.0, float(duration_ms)))
+        except (TypeError, ValueError):
+            return
+        outcome = "verified" if verified else ("completed" if completed else "failed")
+        for scope in {kind, "all"}:
+            with self._connect() as db:
+                db.execute(
+                    """INSERT INTO agent_outcomes(
+                        agent_id,category,attempts,completed,verified,failed,
+                        total_ms,last_duration_ms,last_outcome
+                    ) VALUES(?,?,1,?,?,?,?,?,?)
+                    ON CONFLICT(agent_id,category) DO UPDATE SET
+                        attempts=agent_outcomes.attempts+1,
+                        completed=agent_outcomes.completed+excluded.completed,
+                        verified=agent_outcomes.verified+excluded.verified,
+                        failed=agent_outcomes.failed+excluded.failed,
+                        total_ms=agent_outcomes.total_ms+excluded.total_ms,
+                        last_duration_ms=excluded.last_duration_ms,
+                        last_outcome=excluded.last_outcome,
+                        updated_at=CURRENT_TIMESTAMP""",
+                    (
+                        agent, scope, int(completed), int(verified),
+                        int(not completed), elapsed, elapsed, outcome,
+                    ),
+                )
+
+    def agent_metrics(self, category: str = "all") -> list[dict[str, Any]]:
+        if category not in {"all", "coding", "research", "testing", "documentation", "general"}:
+            raise ValueError("Categoria de métricas inválida.")
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT agent_id,category,attempts,completed,verified,failed,
+                          total_ms,last_duration_ms,last_outcome,updated_at
+                   FROM agent_outcomes WHERE category=?
+                   ORDER BY agent_id""",
+                (category,),
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            attempts = max(1, int(item["attempts"]))
+            item["verified_rate"] = round(item["verified"] / attempts, 4)
+            item["completion_rate"] = round(item["completed"] / attempts, 4)
+            item["average_ms"] = round(item["total_ms"] / attempts, 1)
+            result.append(item)
+        return result
+
     def add_permission(self, pid: str, task_id: str, provider: str, method: str,
                        payload: dict[str, Any]) -> None:
         with self._connect() as db:
@@ -641,12 +712,106 @@ class BrainService:
             found["codex"] = (exe,"app-server")
         return found
 
+    @staticmethod
+    def _task_category(prompt: str) -> str:
+        value = unicodedata.normalize("NFKD", str(prompt).casefold())
+        value = "".join(char for char in value if not unicodedata.combining(char))
+        if "equipe de pesquisa" in value or any(
+            word in value for word in ("pesquise", "pesquisar", "investigue", "investigar", "fontes primarias")
+        ):
+            return "research"
+        if any(word in value for word in (
+            "teste", "testes", "pytest", "unittest", "benchmark", "regressao", "validar", "validacao",
+        )):
+            return "testing"
+        if any(word in value for word in (
+            "documentacao", "readme", "manual", "tutorial", "guia", "escreva um texto",
+        )):
+            return "documentation"
+        if any(word in value for word in (
+            "implemente", "implementar", "corrija", "corrigir", "refatore", "refatorar",
+            "codigo", "bug", "funcao", "script", "pull request", "commit",
+        )):
+            return "coding"
+        return "general"
+
+    def _performance_ranking(self, found: dict[str, Any], category: str) -> list[dict[str, Any]]:
+        rows = self.store.agent_metrics(category) if category != "all" else []
+        eligible = [item for item in rows if item["agent_id"] in found and item["attempts"] >= 2]
+        scope = category
+        if len(eligible) < 2:
+            rows = self.store.agent_metrics("all")
+            eligible = [item for item in rows if item["agent_id"] in found and item["attempts"] >= 2]
+            scope = "all"
+        ranked = []
+        for item in eligible:
+            attempts = int(item["attempts"])
+            confidence = min(1.0, attempts / 5.0)
+            reliability = (int(item["verified"]) + 1) / (attempts + 2)
+            speed = 1.0 / (1.0 + float(item["average_ms"]) / 120000.0)
+            raw_score = 0.85 * reliability + 0.15 * speed
+            score = confidence * raw_score + (1.0 - confidence) * 0.5
+            ranked.append({
+                "agent_id": item["agent_id"], "attempts": attempts,
+                "verified_rate": item["verified_rate"],
+                "completion_rate": item["completion_rate"],
+                "average_ms": item["average_ms"],
+                "score": round(score, 4), "scope": scope,
+            })
+        return sorted(ranked, key=lambda item: (item["score"], item["attempts"]), reverse=True)
+
     def catalog(self):
         found = self._commands()
-        return [{"id":name,"installed":name in found,
-                 "protocol":"Codex App Server" if name=="codex" else "ACP",
-                 "command":list(found[name]) if name in found else []}
-                for name in ("codex","goose","copilot","kiro","antigravity")]
+        metric_rows = {item["agent_id"]: item for item in self.store.agent_metrics("all")}
+        result = []
+        for name in ("codex", "goose", "copilot", "kiro", "antigravity"):
+            metric = metric_rows.get(name)
+            result.append({
+                "id": name, "installed": name in found,
+                "protocol": "Codex App Server" if name == "codex" else "ACP",
+                "command": list(found[name]) if name in found else [],
+                "performance": metric,
+            })
+        return result
+
+    def _ollama_route(self, prompt: str, found: dict[str, Any]) -> str | None:
+        models = self.manager.ollama_models()
+        if not models:
+            return None
+        try:
+            capabilities = [
+                {
+                    "id": item.get("id"), "name": item.get("name"),
+                    "category": item.get("category"), "description": item.get("description"),
+                }
+                for item in self.manager.catalog()
+                if item.get("id") in found and item.get("installed")
+            ]
+        except Exception:
+            capabilities = [{"id": name} for name in sorted(found)]
+        instruction = (
+            'Escolha o agente mais adequado e retorne apenas JSON {"agent":"id"}. '
+            "Use somente IDs disponíveis; avalie a tarefa com base nas capacidades descritas. "
+            "Agentes: " + json.dumps(capabilities, ensure_ascii=False)[:1800]
+            + ". Tarefa: " + prompt[:2200]
+        )
+        try:
+            body = json.dumps({
+                "model": models[0],
+                "messages": [{"role": "user", "content": instruction}],
+                "stream": False, "format": "json", "options": {"num_predict": 80},
+            }).encode()
+            request = urllib.request.Request(
+                "http://127.0.0.1:11434/api/chat", data=body,
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(request, timeout=12) as response:
+                selected = json.loads(
+                    json.loads(response.read())["message"]["content"]
+                ).get("agent")
+            return selected if selected in found else None
+        except Exception:
+            return None
 
     def _route(self, prompt, requested="auto"):
         found = self._commands()
@@ -656,31 +821,43 @@ class BrainService:
             return requested
         if not found:
             raise ValueError("Nenhum agente com ACP ou Codex App Server foi detectado.")
-        models = self.manager.ollama_models()
-        if models:
-            choices = ",".join(sorted(found))
-            instruction = ('Escolha um agente e retorne apenas JSON {"agent":"id"}. '
-                'Opções: '+choices+'. Priorize Goose para tarefas locais e Codex para programação. Tarefa: '+prompt[:2500])
-            try:
-                body = json.dumps({"model":models[0],"messages":[{"role":"user","content":instruction}],
-                                   "stream":False,"format":"json","options":{"num_predict":80}}).encode()
-                request = urllib.request.Request("http://127.0.0.1:11434/api/chat",data=body,
-                    headers={"Content-Type":"application/json"})
-                with urllib.request.urlopen(request,timeout=12) as response:
-                    selected = json.loads(json.loads(response.read())["message"]["content"]).get("agent")
-                if selected in found:
-                    return selected
-            except Exception:
-                pass
-        for name in ("goose","codex","copilot","kiro","antigravity"):
+
+        category = self._task_category(prompt)
+        ranking = self._performance_ranking(found, category)
+        model_choice = self._ollama_route(prompt, found)
+        if ranking:
+            best = ranking[0]
+            if model_choice is None:
+                return best["agent_id"]
+            model_metrics = next(
+                (item for item in ranking if item["agent_id"] == model_choice), None
+            )
+            model_score = model_metrics["score"] if model_metrics else 0.5
+            # Historical data overrides the model only when the measured margin is meaningful.
+            if best["agent_id"] != model_choice and best["score"] >= model_score + 0.10:
+                return best["agent_id"]
+        if model_choice is not None:
+            return model_choice
+        for name in ("goose", "codex", "copilot", "kiro", "antigravity"):
             if name in found:
                 return name
         return sorted(found)[0]
 
     def route_preview(self, prompt):
+        found = self._commands()
+        category = self._task_category(prompt)
+        ranking = self._performance_ranking(found, category)
         selected = self._route(prompt)
-        return {"agent_id":selected,"catalog":self.catalog(),
-                "reason":"Roteamento local via Ollama quando disponível; fallback determinístico."}
+        reason = (
+            "Escolha ajustada por histórico medido de conclusão verificada e latência."
+            if ranking else
+            "Sem histórico comparável suficiente; usa Ollama e fallback determinístico."
+        )
+        return {
+            "agent_id": selected, "category": category,
+            "performance_ranking": ranking, "catalog": self.catalog(),
+            "reason": reason,
+        }
 
     def _repository(self, workspace):
         root = Path(self.manager._resolve_workspace(workspace)).resolve()
@@ -949,59 +1126,104 @@ class BrainService:
 
     async def _run_task(self, tid):
         async with self.semaphore:
-            task=self.store.task(tid)
-            self.store.update_task(tid,state="running")
-            self.store.event(tid,"started",{"agent":task["agent_id"]})
+            started = time.monotonic()
+            task = self.store.task(tid)
+            category = self._task_category(task.get("prompt", "") if task else "")
+            self.store.update_task(tid, state="running")
+            self.store.event(tid, "started", {"agent": task["agent_id"]})
             try:
-                args=self._commands()[task["agent_id"]]
-                client=AgentProtocol(args,Path(task["worktree"]),task["agent_id"],
-                    lambda kind,payload:self.store.event(tid,kind,payload),
-                    lambda provider,method,params:self._permission(tid,provider,method,params))
-                result=await client.run(self._task_prompt(task))
-                worktree=Path(task["worktree"])
+                args = self._commands()[task["agent_id"]]
+                client = AgentProtocol(
+                    args, Path(task["worktree"]), task["agent_id"],
+                    lambda kind, payload: self.store.event(tid, kind, payload),
+                    lambda provider, method, params: self._permission(tid, provider, method, params),
+                )
+                result = await client.run(self._task_prompt(task))
+                worktree = Path(task["worktree"])
                 prompt_marker = str(task.get("prompt", "")).lstrip()
                 is_research = prompt_marker.startswith("[EQUIPE DE PESQUISA — SOMENTE LEITURA]")
                 is_review = prompt_marker.startswith("[REVISÃO DE CÓDIGO — SOMENTE LEITURA]")
                 project_checks = None if (is_research or is_review) else self._run_ia_suprema_checks(worktree)
-                # Capture the original worktree after verification. Tests
-                # run only in a disposable copy and cannot mutate this branch.
-                subprocess.run(["git","-C",str(worktree),"add","-N","--","."],capture_output=True,timeout=20)
-                # Compare with the task's original base, not HEAD: agents may
-                # commit inside the worktree despite the no-commit instruction.
-                # Those committed edits must still be reviewed and verified.
+
+                # Test in a disposable copy, never in the agent's original worktree.
+                subprocess.run(
+                    ["git", "-C", str(worktree), "add", "-N", "--", "."],
+                    capture_output=True, timeout=20,
+                )
                 base_sha = str(task.get("base_sha") or "HEAD")
-                diff=_git(worktree,"diff","--no-ext-diff","--no-color",base_sha,timeout=40)[:80000]
-                check=subprocess.run(["git","-C",str(worktree),"diff","--check",base_sha],capture_output=True,text=True,timeout=20)
-                verification_parts=[]
-                if check.returncode==0:
-                    verification_parts.append("git diff --check: PASSOU")
-                else:
-                    verification_parts.append("git diff --check: FALHOU\\n"+(check.stderr or check.stdout)[-3000:])
+                diff = _git(
+                    worktree, "diff", "--no-ext-diff", "--no-color", base_sha, timeout=40
+                )[:80000]
+                check = subprocess.run(
+                    ["git", "-C", str(worktree), "diff", "--check", base_sha],
+                    capture_output=True, text=True, timeout=20,
+                )
+                verification_parts = [
+                    "git diff --check: PASSOU" if check.returncode == 0
+                    else "git diff --check: FALHOU\n" + (check.stderr or check.stdout)[-3000:]
+                ]
                 if project_checks is not None:
                     verification_parts.append(project_checks[1])
-                    result += "\\n\\nVERIFICAÇÃO INDEPENDENTE DA IA-SUPREMA:\\n"+project_checks[1]
-                if is_review:
-                    head_sha = _git(worktree,"rev-parse","HEAD")
-                    committed_changes = bool(task.get("base_sha")) and head_sha != str(task.get("base_sha"))
+                    result += "\n\nVERIFICAÇÃO INDEPENDENTE DA IA-SUPREMA:\n" + project_checks[1]
+
+                head_sha = _git(worktree, "rev-parse", "HEAD")
+                committed_changes = bool(task.get("base_sha")) and head_sha != str(task.get("base_sha"))
+                if is_review or is_research:
                     if diff.strip() or committed_changes:
                         verification_ok = False
-                        verification = "failed: revisor modificou arquivos ou criou commits; revisão não é somente leitura"
-                        result += "\\n\\nALERTA: o revisor alterou ou commitou arquivos no worktree; este relatório não pode validar a integração."
+                        role = "revisor" if is_review else "pesquisador"
+                        verification = (
+                            f"failed: {role} modificou arquivos ou criou commits; "
+                            "a tarefa deveria ser somente leitura"
+                        )
+                        result += (
+                            f"\n\nALERTA: o {role} alterou ou commitou arquivos no worktree; "
+                            "o resultado não pode ser validado como somente leitura."
+                        )
                     else:
                         verification_ok = check.returncode == 0
-                        verification = "review-only" if verification_ok else "failed: git diff --check"
+                        verification = (
+                            ("review-only" if is_review else "research-only")
+                            if verification_ok else "failed: git diff --check"
+                        )
                 else:
-                    verification_ok=check.returncode==0 and (project_checks is None or project_checks[0])
-                    verification="passed" if verification_ok else ("\\n\\n".join(verification_parts))[-12000:]
-                self.store.update_task(tid,state="completed",result=result[:30000],diff=diff,
-                    diff_check=verification)
-                self.store.event(tid,"completed",{
-                    "verification_passed":verification_ok,"project_tests_run":project_checks is not None,
-                    "diff_chars":len(diff),
+                    verification_ok = (
+                        check.returncode == 0
+                        and (project_checks is None or project_checks[0])
+                    )
+                    verification = (
+                        "passed" if verification_ok
+                        else ("\n\n".join(verification_parts))[-12000:]
+                    )
+
+                self.store.update_task(
+                    tid, state="completed", result=result[:30000],
+                    diff=diff, diff_check=verification,
+                )
+                duration_ms = (time.monotonic() - started) * 1000.0
+                self.store.record_agent_outcome(
+                    task["agent_id"], category, duration_ms,
+                    completed=True, verified=verification_ok,
+                )
+                self.store.event(tid, "completed", {
+                    "verification_passed": verification_ok,
+                    "project_tests_run": project_checks is not None,
+                    "diff_chars": len(diff),
+                    "duration_ms": round(duration_ms, 1),
+                    "category": category,
                 })
             except Exception as exc:
-                self.store.update_task(tid,state="failed",error=str(exc)[:3000])
-                self.store.event(tid,"failed",{"error":str(exc)[:3000]})
+                duration_ms = (time.monotonic() - started) * 1000.0
+                self.store.record_agent_outcome(
+                    task["agent_id"], category, duration_ms,
+                    completed=False, verified=False,
+                )
+                self.store.update_task(tid, state="failed", error=str(exc)[:3000])
+                self.store.event(tid, "failed", {
+                    "error": str(exc)[:3000],
+                    "duration_ms": round(duration_ms, 1),
+                    "category": category,
+                })
 
     def public_task(self, tid):
         task=self.store.task(tid)

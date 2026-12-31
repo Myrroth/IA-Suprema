@@ -134,6 +134,76 @@ class SharedMemoryTests(unittest.TestCase):
             self.assertEqual(SharedMemoryStore(db).task("t1")["state"], "failed")
 
 
+
+class AgentRoutingMetricsTests(unittest.TestCase):
+    def test_agent_outcomes_are_persisted_by_category_and_globally(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SharedMemoryStore(Path(tmp) / "brain.sqlite3")
+            store.record_agent_outcome(
+                "codex", "coding", 1200, completed=True, verified=True
+            )
+            store.record_agent_outcome(
+                "codex", "coding", 800, completed=True, verified=False
+            )
+            scoped = store.agent_metrics("coding")[0]
+            global_metric = store.agent_metrics("all")[0]
+            self.assertEqual(scoped["attempts"], 2)
+            self.assertEqual(scoped["completed"], 2)
+            self.assertEqual(scoped["verified"], 1)
+            self.assertEqual(scoped["failed"], 0)
+            self.assertEqual(scoped["average_ms"], 1000)
+            self.assertEqual(scoped["verified_rate"], 0.5)
+            self.assertEqual(global_metric["attempts"], 2)
+
+    def test_agent_routing_uses_verified_history_when_comparable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            service = BrainService(
+                FakeManager(root, commands=("goose", "codex")),
+                database=root / "brain.sqlite3",
+            )
+            for _ in range(5):
+                service.store.record_agent_outcome(
+                    "codex", "coding", 3000, completed=True, verified=True
+                )
+                service.store.record_agent_outcome(
+                    "goose", "coding", 3000, completed=True, verified=False
+                )
+            self.assertEqual(service._route("Implemente a correção do código"), "codex")
+            preview = service.route_preview("Implemente a correção do código")
+            self.assertEqual(preview["category"], "coding")
+            self.assertEqual(preview["performance_ranking"][0]["agent_id"], "codex")
+
+    def test_agent_routing_keeps_deterministic_fallback_without_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            service = BrainService(
+                FakeManager(root, commands=("goose", "codex")),
+                database=root / "brain.sqlite3",
+            )
+            self.assertEqual(service._route("Faça uma tarefa"), "goose")
+            self.assertEqual(service.route_preview("Faça uma tarefa")["performance_ranking"], [])
+
+    def test_explicit_agent_selection_is_not_overridden_by_metrics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            service = BrainService(
+                FakeManager(root, commands=("goose", "codex")),
+                database=root / "brain.sqlite3",
+            )
+            for _ in range(4):
+                service.store.record_agent_outcome(
+                    "goose", "coding", 1000, completed=True, verified=True
+                )
+            self.assertEqual(service._route("Implemente código", requested="codex"), "codex")
+
+    def test_task_category_normalizes_portuguese_accents(self):
+        self.assertEqual(BrainService._task_category("Pesquise fontes primárias"), "research")
+        self.assertEqual(BrainService._task_category("Execute os testes de regressão"), "testing")
+        self.assertEqual(BrainService._task_category("Escreva a documentação"), "documentation")
+        self.assertEqual(BrainService._task_category("Implemente esta função"), "coding")
+
+
 class TaskPublicationMergeTests(unittest.TestCase):
     def test_manual_merge_accepts_task_branch_already_committed_for_github(self):
         with tempfile.TemporaryDirectory() as tmp:
