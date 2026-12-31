@@ -1,10 +1,11 @@
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from fastapi.testclient import TestClient
+import httpx
 
 from ia_suprema.web.server import create_app
 
@@ -13,10 +14,7 @@ class EvolutionStaticDeliveryTests(unittest.TestCase):
     def test_evolution_page_loads_css_javascript_and_authenticates(self):
         with tempfile.TemporaryDirectory() as temporary:
             database = Path(temporary) / "shared.sqlite3"
-            manager = SimpleNamespace(
-                workspace=Path(temporary),
-                stop_all=AsyncMock(),
-            )
+            manager = SimpleNamespace(workspace=Path(temporary), stop_all=AsyncMock())
             brain = SimpleNamespace(shutdown=AsyncMock())
             luma = SimpleNamespace(runtime=SimpleNamespace(stop=Mock()))
 
@@ -26,31 +24,41 @@ class EvolutionStaticDeliveryTests(unittest.TestCase):
                  patch("ia_suprema.web.server.verify_password", return_value=True), \
                  patch("ia_suprema.web.luma.LumaWebService", return_value=luma):
                 app = create_app(manager=manager, mobile_store=object())
-                client = TestClient(app, base_url="https://127.0.0.1")
 
-                page = client.get("/evolution")
-                self.assertEqual(page.status_code, 200)
-                self.assertIn("/static/evolution.css?v=", page.text)
-                self.assertIn("/static/evolution.js?v=", page.text)
+            async def exercise():
+                transport = httpx.ASGITransport(
+                    app=app,
+                    client=("127.0.0.1", 43127),
+                )
+                async with httpx.AsyncClient(
+                    transport=transport,
+                    base_url="https://127.0.0.1",
+                ) as client:
+                    page = await client.get("/evolution")
+                    self.assertEqual(page.status_code, 200)
+                    self.assertIn("/static/evolution.css?v=", page.text)
+                    self.assertIn("/static/evolution.js?v=", page.text)
 
-                stylesheet = client.get("/static/evolution.css")
-                script = client.get("/static/evolution.js")
-                self.assertEqual(stylesheet.status_code, 200)
-                self.assertEqual(script.status_code, 200)
-                self.assertIn("grid-template-columns", stylesheet.text)
-                self.assertIn('api("/api/login"', script.text)
-                self.assertIn('addEventListener("submit",login)', script.text)
+                    stylesheet = await client.get("/static/evolution.css")
+                    script = await client.get("/static/evolution.js")
+                    self.assertEqual(stylesheet.status_code, 200)
+                    self.assertEqual(script.status_code, 200)
+                    self.assertIn("grid-template-columns", stylesheet.text)
+                    self.assertIn('api("/api/login"', script.text)
+                    self.assertIn('addEventListener("submit",login)', script.text)
 
-                unauthorized = client.get("/api/evolution/overview")
-                self.assertEqual(unauthorized.status_code, 401)
+                    unauthorized = await client.get("/api/evolution/overview")
+                    self.assertEqual(unauthorized.status_code, 401)
 
-                login = client.post("/api/login", json={"password": "test-password"})
-                self.assertEqual(login.status_code, 200)
-                self.assertIn("ia_suprema_session", login.headers.get("set-cookie", ""))
+                    login = await client.post("/api/login", json={"password": "test-password"})
+                    self.assertEqual(login.status_code, 200)
+                    self.assertIn("ia_suprema_session", login.headers.get("set-cookie", ""))
 
-                overview = client.get("/api/evolution/overview")
-                self.assertEqual(overview.status_code, 200)
-                self.assertEqual(overview.json()["target_cycles"], 1500)
+                    overview = await client.get("/api/evolution/overview")
+                    self.assertEqual(overview.status_code, 200)
+                    self.assertEqual(overview.json()["target_cycles"], 1500)
+
+            asyncio.run(exercise())
 
 
 if __name__ == "__main__":
