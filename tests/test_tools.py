@@ -1261,6 +1261,10 @@ class ToolSecurityTests(unittest.TestCase):
             self.tools.validate(
                 "list_trusted_sources", {"query": "x" * 121, "limit": "5"}
             )
+        with self.assertRaisesRegex(SafetyError, "filtro de fontes"):
+            self.tools.validate(
+                "list_trusted_sources", {"query": ["not", "text"], "limit": "5"}
+            )
 
 if __name__ == "__main__":
     unittest.main()
