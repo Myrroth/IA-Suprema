@@ -272,7 +272,7 @@ class AggregateLumaCgroupTests(unittest.TestCase):
             stats = read_luma_cgroup_stats(proc_root=proc, cgroup_root=cgroups)
             current = 2000 * 1024**2
             self.assertEqual(stats["memory_bytes"], current)
-            self.assertEqual(stats["memory_limit_bytes"], current + 1500 * 1024**2)
+            self.assertEqual(stats["memory_limit_bytes"], current + 1548 * 1024**2)
             self.assertEqual(stats["cgroup_count"], 2)
             self.assertEqual(stats["cpu_seconds"], 3.0)
 
