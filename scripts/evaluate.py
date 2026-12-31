@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from ia_suprema.memory_monitor import read_luma_cgroup_stats
 from ia_suprema.agent import RESPONSE_FORMAT, SYSTEM_PROMPT, parse_assistant_payload
 from ia_suprema.config import Settings
 from ia_suprema.tools import TOOL_CATALOG, SafetyError, ToolExecutor
@@ -285,25 +286,14 @@ def _read_model_processes() -> dict[str, dict[str, Any]]:
 
 
 def _read_cgroup_metrics() -> dict[str, float]:
-    metrics: dict[str, float] = {}
-    memory_file = Path("/sys/fs/cgroup/memory.current")
-    cpu_file = Path("/sys/fs/cgroup/cpu.stat")
-    try:
-        if memory_file.is_file():
-            metrics["memory_bytes"] = float(memory_file.read_text().strip())
-    except (OSError, ValueError):
-        pass
-    try:
-        if cpu_file.is_file():
-            for line in cpu_file.read_text().splitlines():
-                parts = line.split()
-                if len(parts) == 2 and parts[0] == "usage_usec":
-                    metrics["cpu_seconds"] = float(parts[1]) / 1_000_000
-                    break
-    except (OSError, ValueError):
-        pass
+    """Sample disjoint cgroups for the evaluator and local inference process."""
+    stats = read_luma_cgroup_stats()
+    if stats is None:
+        return {}
+    metrics = {"memory_bytes": float(stats["memory_bytes"])}
+    if "cpu_seconds" in stats:
+        metrics["cpu_seconds"] = float(stats["cpu_seconds"])
     return metrics
-
 
 class ResourceTracker:
     """Best-effort Linux resource sampling; unavailable counters stay null."""
