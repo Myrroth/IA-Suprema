@@ -109,6 +109,25 @@
           </div>
         </div>
 
+        <article class="panel progress-panel" id="autonomousRunnerPanel">
+          <div class="panel-heading">
+            <div><h2>Autopiloto de evolução</h2><p>A Luma formula uma hipótese, testa uma alteração isolada e só promove o que melhora as métricas.</p></div>
+            <span id="runnerStateLabel" class="connection-pill">AGUARDANDO</span>
+          </div>
+          <div class="heading-actions runner-controls">
+            <label for="runnerMaxCycles">Ciclos nesta execução</label>
+            <select id="runnerMaxCycles">
+              <option value="1">1 ciclo</option><option value="2">2 ciclos</option>
+              <option value="3">3 ciclos</option><option value="4">4 ciclos</option>
+              <option value="5">5 ciclos</option>
+            </select>
+            <button id="runAutonomousButton" class="button primary">Iniciar evolução autônoma</button>
+            <button id="stopAutonomousButton" class="button secondary" disabled>Parar</button>
+          </div>
+          <p id="runnerMessage" class="muted">Os experimentos são avaliados localmente. Mudanças de prompt são isoladas; o código-fonte e os pesos do modelo não são alterados.</p>
+          <p id="runnerProgress" class="muted"></p>
+        </article>
+
         <div class="metric-grid overview-metrics">
           <article class="metric-card generation-card">
             <div class="metric-card-top"><span>Total de ciclos concluídos</span><span class="metric-icon">
