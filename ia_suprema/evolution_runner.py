@@ -422,6 +422,14 @@ class EvolutionBenchmarkRunner:
         except Exception as exc:
             self._fail_run(run_id, self._safe_error(str(exc)))
         finally:
+            try:
+                finished = self._raw_run(run_id)
+                if finished is not None:
+                    shutil.rmtree(str(finished["workspace"]), ignore_errors=True)
+            except Exception:
+                # Keep the run record/report state intact; a later cleanup can
+                # remove any orphaned private workspace without losing evidence.
+                pass
             self._threads.pop(run_id, None)
 
     @staticmethod
