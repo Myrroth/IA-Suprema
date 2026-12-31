@@ -1,6 +1,6 @@
 (() => {
   const $ = (selector) => document.querySelector(selector);
-  const state = {overview:null,cycles:[],knowledge:[],baselines:[],mutations:[],graph:[],selectedCycle:null};
+  const state = {overview:null,cycles:[],knowledge:[],baselines:[],mutations:[],graph:[],selectedCycle:null,runner:null};
   const areaNames = {
     conversation:"Conversação e compreensão",reasoning:"Raciocínio e planejamento",
     tools:"Uso de ferramentas",memory:"Memória e aprendizagem",coding:"Programação, arquivos e Git",
@@ -96,6 +96,45 @@
       node.innerHTML=(selector==="#areaFilter"?'<option value="">Todas as áreas</option>':"")+options;
     });
   }
+  function renderRunner(){
+    const runner=state.runner||{};
+    const labels={starting:"INICIANDO",running:"EM EXECUÇÃO",stopping:"PARANDO",completed:"CONCLUÍDO",failed:"FALHA",stopped:"PARADO"};
+    const active=runner.active===true;
+    const label=labels[runner.state]||"AGUARDANDO";
+    const stateNode=$("#runnerStateLabel");
+    if(stateNode)stateNode.textContent=label;
+    const runButton=$("#runAutonomousButton"),stopButton=$("#stopAutonomousButton");
+    if(runButton)runButton.disabled=active;
+    if(stopButton)stopButton.disabled=!active;
+    const message=$("#runnerMessage"),progress=$("#runnerProgress");
+    if(message)message.textContent=runner.message||"A Luma está pronta para executar ciclos autônomos.";
+    if(progress){
+      const cycle=runner.current_cycle?"Ciclo atual: #"+String(runner.current_cycle).padStart(4,"0")+". ":"";
+      const done=Number(runner.cycles_completed||0),requested=Number(runner.cycles_requested||0);
+      const count=requested?"Concluídos nesta execução: "+done+"/"+requested+". ":"";
+      const score=typeof runner.best_accuracy_pct==="number"?"Melhor precisão: "+runner.best_accuracy_pct.toLocaleString("pt-BR")+"%. ":"";
+      const error=runner.last_error?"Detalhe: "+runner.last_error:"";
+      progress.textContent=cycle+count+score+error;
+    }
+  }
+  async function refreshRunner(){
+    try{state.runner=await api("/api/evolution/runner");renderRunner();}
+    catch(error){if(!/Sessão expirada/i.test(error.message))console.warn("Evolution runner:",error.message);}
+  }
+  async function startAutonomous(){
+    const button=$("#runAutonomousButton");
+    if(button)button.disabled=true;
+    try{
+      state.runner=await api("/api/evolution/runner/start",{method:"POST",body:JSON.stringify({max_cycles:Number($("#runnerMaxCycles").value)||1})});
+      toast("Executor autônomo iniciado.");renderRunner();await refreshRunner();
+    }catch(error){toast(error.message,true);if(button)button.disabled=false;}
+  }
+  async function stopAutonomous(){
+    const button=$("#stopAutonomousButton");
+    if(button)button.disabled=true;
+    try{state.runner=await api("/api/evolution/runner/stop",{method:"POST",body:"{}"});toast("Solicitação de parada enviada.");renderRunner();}
+    catch(error){toast(error.message,true);if(button)button.disabled=false;}
+  }
   function renderOverview(){
     const o=state.overview||{};
     $("#completedCycles").textContent=o.completed_cycles||0;
@@ -176,7 +215,7 @@
     const o=state.overview||{},done=(o.accepted||0)+(o.rejected||0)+(o.inconclusive||0);
     $("#approvalRate").textContent=done?((o.accepted||0)/done*100).toLocaleString("pt-BR",{maximumFractionDigits:1})+"%":"—";
     $("#inconclusiveRate").textContent=o.inconclusive||0;
-    const keys=["accuracy_pct","tool_accuracy_pct","factual_accuracy_pct","latency_p50_ms","latency_p95_ms","peak_memory_mib","wer_pct","cer_pct"];
+    const keys=["accuracy_pct","tool_accuracy_pct","tool_argument_accuracy_pct","factual_accuracy_pct","latency_p50_ms","latency_p95_ms","peak_memory_mib","wer_pct","cer_pct"];
     const samples=state.cycles.filter(c=>c.state==="accepted"||c.state==="rejected").map(c=>c.candidate_metrics||{});
     const rows=keys.map(key=>{const values=samples.map(x=>x[key]).filter(x=>typeof x==="number");if(!values.length)return null;return{key,avg:values.reduce((a,b)=>a+b,0)/values.length,n:values.length};}).filter(Boolean);
     $("#qualityMetrics").innerHTML=rows.length?rows.map(r=>'<div class="metric-line"><span>'+escapeHtml(r.key)+'</span><b>'+r.avg.toLocaleString("pt-BR",{maximumFractionDigits:2})+'</b><small>Média simples · '+r.n+' resultados no histórico carregado</small></div>').join(""):'<div class="empty-state">Nenhuma métrica registrada nos ciclos avaliados.</div>';
@@ -195,6 +234,7 @@
       state.baselines=results[3].baselines||[];state.mutations=results[4].mutations||[];state.graph=results[5].graph||[];
       renderOverview();renderCycles();renderKnowledge();renderGraph();renderMutations();renderHomeMutations();renderMetrics();renderBaselines();
     }catch(error){if(!/Sessão expirada/i.test(error.message))toast(error.message,true);}
+    await refreshRunner();
   }
   async function createNext(){
     try{const item=(await api("/api/evolution/cycles/next",{method:"POST",body:"{}"})).cycle;toast("Ciclo #"+item.cycle_number+" planejado.");await refresh();switchView("experiments");}
@@ -251,6 +291,7 @@
     if(event.target.id==="baselineForm")submitBaseline(event);
   });
   $("#refreshButton").addEventListener("click",refresh);$("#nextCycleButton").addEventListener("click",createNext);
+  $("#runAutonomousButton").addEventListener("click",startAutonomous);$("#stopAutonomousButton").addEventListener("click",stopAutonomous);
   $("#newCycleButton").addEventListener("click",()=>$("#cycleFormPanel").classList.remove("hidden"));
   $("#closeCycleForm").addEventListener("click",()=>$("#cycleFormPanel").classList.add("hidden"));
   $("#cancelCycleForm").addEventListener("click",()=>$("#cycleFormPanel").classList.add("hidden"));
@@ -261,4 +302,5 @@
   populateAreas();
   $("#loginForm").addEventListener("submit",login);
   api("/api/status").then(()=>{showApp();return refresh();}).catch(()=>showLogin());
+  window.setInterval(()=>{if(!$("#app").classList.contains("hidden"))refreshRunner();},5000);
 })();

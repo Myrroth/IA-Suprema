@@ -40,12 +40,12 @@ CHANGE_TYPES = {"prompt", "runtime", "tool", "memory", "research", "orchestratio
 CYCLE_STATES = {"planned", "running", "accepted", "rejected", "inconclusive"}
 DECISIONS = {"accepted", "rejected", "inconclusive"}
 METRIC_KEYS = {
-    "accuracy_pct", "tool_accuracy_pct", "factual_accuracy_pct",
+    "accuracy_pct", "tool_accuracy_pct", "tool_argument_accuracy_pct", "factual_accuracy_pct",
     "safety_regressions", "critical_failures", "latency_p50_ms", "latency_p95_ms",
     "peak_memory_mib", "wer_pct", "cer_pct", "cpu_seconds", "evaluations",
     "overall_score_pct",
 }
-HIGHER_IS_BETTER = {"accuracy_pct", "tool_accuracy_pct", "factual_accuracy_pct", "overall_score_pct"}
+HIGHER_IS_BETTER = {"accuracy_pct", "tool_accuracy_pct", "tool_argument_accuracy_pct", "factual_accuracy_pct", "overall_score_pct"}
 LOWER_IS_BETTER = {
     "safety_regressions", "critical_failures", "latency_p50_ms", "latency_p95_ms",
     "peak_memory_mib", "wer_pct", "cer_pct", "cpu_seconds",

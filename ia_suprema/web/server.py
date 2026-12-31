@@ -4,13 +4,17 @@ import argparse
 import asyncio
 import base64
 import binascii
+import fcntl
 import hashlib
 import hmac
 import ipaddress
 import json
 import os
 import secrets
+import signal
 import socket
+import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -25,7 +29,7 @@ from .brain import BrainService
 from ..evolution import EvolutionStore
 from ..tools import SafetyError
 from ..mobile_companion import MobileCompanionStore
-from ..config import DEFAULT_DB
+from ..config import APP_DATA_DIR, DEFAULT_DB
 
 
 CONFIG_DIR = Path.home() / ".config" / "ia-suprema"
@@ -116,6 +120,10 @@ class EvolutionBaselinePayload(BaseModel):
     commit_sha: str = Field(default="", max_length=64)
     environment: dict[str, Any] = Field(default_factory=dict)
     note: str = Field(default="", max_length=1000)
+
+
+class EvolutionRunnerPayload(BaseModel):
+    max_cycles: int = Field(default=1, ge=1, le=5)
 
 
 class LoginPayload(BaseModel):
@@ -323,6 +331,7 @@ def create_app(
     app.state.manager = manager or AgentManager()
     app.state.brain = BrainService(app.state.manager)
     app.state.evolution = EvolutionStore(DEFAULT_DB)
+    app.state.evolution_process = None
     app.state.internal_token = ensure_internal_token()
     app.state.mobile_companion = mobile_store or MobileCompanionStore()
     from .luma import LumaWebService
@@ -432,6 +441,46 @@ def create_app(
             "https": True,
         }
 
+    def evolution_runner_snapshot() -> dict[str, Any]:
+        status_path = APP_DATA_DIR / "evolution" / "runner_status.json"
+        try:
+            status = json.loads(status_path.read_text(encoding="utf-8"))
+            if not isinstance(status, dict):
+                status = {}
+        except (OSError, json.JSONDecodeError):
+            status = {}
+        pid = status.get("pid")
+        active = False
+        if status.get("state") in {"starting", "running", "stopping"} and isinstance(pid, int) and pid > 0:
+            process = app.state.evolution_process
+            if process is not None and process.pid == pid:
+                active = process.poll() is None
+            else:
+                try:
+                    os.kill(pid, 0)
+                    active = True
+                except OSError:
+                    active = False
+        if status.get("state") in {"starting", "running", "stopping"} and not active:
+            status["state"] = "stopped" if status.get("state") == "stopping" else "failed"
+            status["message"] = "O processo de evolução não está mais ativo."
+            status["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            status_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            temporary = status_path.with_name(status_path.name + ".tmp")
+            temporary.write_text(json.dumps(status, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            os.chmod(temporary, 0o600)
+            temporary.replace(status_path)
+        status["active"] = active
+        return status
+
+    def save_evolution_runner_status(status: dict[str, Any]) -> None:
+        status_path = APP_DATA_DIR / "evolution" / "runner_status.json"
+        status_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        temporary = status_path.with_name(status_path.name + ".tmp")
+        temporary.write_text(json.dumps(status, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.chmod(temporary, 0o600)
+        temporary.replace(status_path)
+
     @app.get("/api/agents", dependencies=[Depends(require_login)])
     async def agents():
         return {"agents": app.state.manager.catalog()}
@@ -443,6 +492,73 @@ def create_app(
     @app.get("/evolution")
     async def evolution_page():
         return FileResponse(Path(__file__).parent / "static" / "evolution.html", media_type="text/html")
+
+    @app.get("/api/evolution/runner", dependencies=[Depends(require_login)])
+    async def evolution_runner_status():
+        return evolution_runner_snapshot()
+
+    @app.post("/api/evolution/runner/start", dependencies=[Depends(require_login)])
+    async def evolution_runner_start(payload: EvolutionRunnerPayload):
+        evolution_dir = APP_DATA_DIR / "evolution"
+        evolution_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(evolution_dir, 0o700)
+        # Serialize concurrent start requests before creating the worker process.
+        with (evolution_dir / "runner-start.lock").open("a+b") as start_lock:
+            try:
+                fcntl.flock(start_lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise HTTPException(status_code=409, detail="A inicialização do executor já está em andamento.") from exc
+            try:
+                current = evolution_runner_snapshot()
+                if current.get("active"):
+                    raise HTTPException(status_code=409, detail="O executor autônomo já está em execução.")
+                repository_root = Path(__file__).resolve().parents[2]
+                runner_script = repository_root / "scripts" / "run_evolution.py"
+                if not runner_script.is_file():
+                    raise HTTPException(status_code=503, detail="Executor autônomo não encontrado nesta instalação. Atualize o repositório.")
+                log_path = evolution_dir / "runner.log"
+                log_handle = log_path.open("ab")
+                try:
+                    process = subprocess.Popen(
+                        [sys.executable, str(runner_script), "--max-cycles", str(payload.max_cycles)],
+                        cwd=repository_root, stdin=subprocess.DEVNULL,
+                        stdout=log_handle, stderr=subprocess.STDOUT,
+                        close_fds=True, start_new_session=True,
+                    )
+                except OSError as exc:
+                    raise HTTPException(status_code=503, detail=f"Não foi possível iniciar o executor: {exc}") from exc
+                finally:
+                    log_handle.close()
+                app.state.evolution_process = process
+                status = evolution_runner_snapshot()
+                previous_pid = status.get("pid")
+                status.update({
+                    "pid": process.pid,
+                    "cycles_requested": payload.max_cycles,
+                    "log_path": str(log_path),
+                })
+                if previous_pid != process.pid:
+                    status["state"] = "starting"
+                    status["message"] = "Iniciando executor autônomo."
+                save_evolution_runner_status(status)
+                return {**status, "active": process.poll() is None}
+            finally:
+                fcntl.flock(start_lock.fileno(), fcntl.LOCK_UN)
+
+    @app.post("/api/evolution/runner/stop", dependencies=[Depends(require_login)])
+    async def evolution_runner_stop():
+        status = evolution_runner_snapshot()
+        if not status.get("active"):
+            raise HTTPException(status_code=409, detail="Não há executor autônomo em execução.")
+        pid = int(status["pid"])
+        status["state"] = "stopping"
+        status["message"] = "Solicitação de parada enviada."
+        save_evolution_runner_status(status)
+        try:
+            os.killpg(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            status = evolution_runner_snapshot()
+        return status
 
     @app.get("/api/evolution/overview", dependencies=[Depends(require_login)])
     async def evolution_overview():

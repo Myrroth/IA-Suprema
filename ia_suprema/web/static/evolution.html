@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/evolution.css?v=20261231-2">
+  <link rel="stylesheet" href="/static/evolution.css?v=20261231-3">
 </head>
 <body>
   <section id="loginScreen" class="login-screen hidden">
@@ -108,6 +108,25 @@
             <button id="nextCycleButton" class="button primary"><span class="button-plus">＋</span> Planejar ciclo</button>
           </div>
         </div>
+
+        <article class="panel progress-panel" id="autonomousRunnerPanel">
+          <div class="panel-heading">
+            <div><h2>Autopiloto de evolução</h2><p>A Luma formula uma hipótese, testa uma alteração isolada e só promove o que melhora as métricas.</p></div>
+            <span id="runnerStateLabel" class="connection-pill">AGUARDANDO</span>
+          </div>
+          <div class="heading-actions runner-controls">
+            <label for="runnerMaxCycles">Ciclos nesta execução</label>
+            <select id="runnerMaxCycles">
+              <option value="1">1 ciclo</option><option value="2">2 ciclos</option>
+              <option value="3">3 ciclos</option><option value="4">4 ciclos</option>
+              <option value="5">5 ciclos</option>
+            </select>
+            <button id="runAutonomousButton" class="button primary">Iniciar evolução autônoma</button>
+            <button id="stopAutonomousButton" class="button secondary" disabled>Parar</button>
+          </div>
+          <p id="runnerMessage" class="muted">Os experimentos são avaliados localmente. Mudanças de prompt são isoladas; o código-fonte e os pesos do modelo não são alterados.</p>
+          <p id="runnerProgress" class="muted"></p>
+        </article>
 
         <div class="metric-grid overview-metrics">
           <article class="metric-card generation-card">
@@ -258,6 +277,6 @@
     </form>
   </div>
   <div id="toastRegion" class="toast-region" aria-live="polite"></div>
-  <script src="/static/evolution.js?v=20261231-2"></script>
+  <script src="/static/evolution.js?v=20261231-3"></script>
 </body>
 </html>

@@ -71,7 +71,9 @@ O campo `baseline_comparison` mostra deltas de precisão, latência e recursos d
 
 ## Integração com o Evolution Engine
 
-O painel e o ledger dos experimentos estão descritos em [docs/EVOLUTION_ENGINE.md](EVOLUTION_ENGINE.md). A primeira entrega registra ciclos e resultados manualmente; ela ainda não inicia `scripts/evaluate.py` nem delega automaticamente aos agentes. Use os mesmos critérios de hardware, modelo, commit e conjunto de casos ao registrar baseline e candidato. Aprovação no ledger não significa que um patch foi integrado ou que os pesos mudaram.
+O painel e o ledger dos experimentos estão descritos em [docs/EVOLUTION_ENGINE.md](EVOLUTION_ENGINE.md). O runner autônomo da primeira etapa executa ciclos reais de otimização de instruções: cria uma baseline quando necessário, pede uma proposta estruturada ao modelo local, avalia o complemento no benchmark completo e só o promove quando as métricas demonstram melhoria. A execução é acionada no painel e pode ser parada.
+
+Essa etapa não é fine-tuning: o modelo GGUF e seus pesos permanecem intactos. O runner não altera código-fonte nem delega automaticamente a CLIs/agentes; ele cobre apenas mudanças de prompt, enquanto executores específicos para ferramentas, runtime, voz e LoRA ainda precisam ser construídos. A aprovação do prompt não representa treinamento de pesos nem integração de código.
 
 ## Como interpretar 1.500 ciclos
 
