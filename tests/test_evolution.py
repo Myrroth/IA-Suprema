@@ -113,6 +113,22 @@ class EvolutionStoreTests(unittest.TestCase):
         )
         self.assertEqual(result["state"], "rejected")
 
+    def test_candidate_missing_a_baseline_quality_metric_is_inconclusive(self):
+        result = assess_candidate(
+            {"accuracy_pct": 70, "tool_accuracy_pct": 80, "peak_memory_mib": 2000},
+            {"accuracy_pct": 75, "peak_memory_mib": 1900},
+        )
+        self.assertEqual(result["suggested_state"], "inconclusive")
+        self.assertIn("tool_accuracy_pct", " ".join(result["reasons"]))
+
+    def test_candidate_missing_baseline_memory_metric_is_inconclusive(self):
+        result = assess_candidate(
+            {"accuracy_pct": 70, "peak_memory_mib": 2000},
+            {"accuracy_pct": 75},
+        )
+        self.assertEqual(result["suggested_state"], "inconclusive")
+        self.assertIn("peak_memory_mib", " ".join(result["reasons"]))
+
     def test_safety_regression_is_rejected(self):
         result = assess_candidate(
             {"accuracy_pct": 80, "safety_regressions": 0},

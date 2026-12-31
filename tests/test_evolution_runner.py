@@ -8,11 +8,14 @@ from ia_suprema.evolution_runner import (
     MAX_PROMPT_CHARS,
     _aggregate_confirmation_reports,
     _failure_summary,
+    _extract_hypothesis,
+    _has_comparable_resource_measurement,
     _global_previous_attempts,
     _metrics,
     _needs_confirmation,
     _repeats_previous_strategy,
     _prompt_hash,
+    _propose,
     _set_status,
     _sync_dashboard_baseline,
     _validate_prompt,
@@ -30,6 +33,19 @@ class EvolutionRunnerTests(unittest.TestCase):
             with self.subTest(count=count):
                 with self.assertRaises(ValueError):
                     _validate_cycle_count(count)
+
+    def test_missing_measurements_are_not_silently_converted_to_zero(self):
+        result = _metrics({
+            "diagnostics": {"action_cases": 12},
+            "resource_metrics": {},
+        })
+        self.assertNotIn("accuracy_pct", result)
+        self.assertNotIn("latency_p50_ms", result)
+        self.assertNotIn("latency_p95_ms", result)
+        self.assertNotIn("tool_accuracy_pct", result)
+        self.assertNotIn("tool_argument_accuracy_pct", result)
+        self.assertNotIn("peak_memory_mib", result)
+        self.assertNotIn("cpu_seconds", result)
 
     def test_metrics_convert_report_into_evolution_gate_metrics(self):
         report = {
@@ -203,22 +219,106 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertIn("argumentos", item["failure_categories"])
         self.assertNotIn("actual_text", item)
 
-    def test_previous_attempt_memory_spans_all_competencies(self):
+    def test_hypothesis_parser_stops_before_rationale_and_result(self):
+        summary = (
+            "Hipótese: exigir um objeto JSON estruturado nas chamadas. "
+            "Racional: o modelo às vezes responde com texto livre. Resultado: rejected."
+        )
+        self.assertEqual(
+            _extract_hypothesis(summary),
+            "exigir um objeto JSON estruturado nas chamadas.",
+        )
+
+    def test_previous_attempt_memory_uses_only_rejected_cycles_across_areas(self):
         from ia_suprema.evolution import EvolutionStore
 
         with tempfile.TemporaryDirectory() as directory:
             store = EvolutionStore(Path(directory) / "memory.sqlite3")
-            store.add_knowledge(
-                "agents", "Ciclo agentes",
-                "Hipótese: revisar delegação com uma checagem independente. Resultado: rejected.",
-            )
-            store.add_knowledge(
-                "tools", "Ciclo ferramentas",
-                "Hipótese: validar os argumentos obrigatórios antes da ação. Resultado: rejected.",
-            )
+            metrics = {
+                "accuracy_pct": 40, "tool_accuracy_pct": 50,
+                "tool_argument_accuracy_pct": 50, "peak_memory_mib": 1200,
+            }
+            for area, summary, decision in (
+                ("agents", "Hipótese: revisar delegação com uma checagem independente. Racional: teste. Resultado: rejected.", "rejected"),
+                ("tools", "Hipótese: validar argumentos obrigatórios antes da ação. Racional: teste. Resultado: rejected.", "rejected"),
+                ("coding", "Hipótese: usar um checklist de commits. Racional: teste. Resultado: accepted.", "accepted"),
+            ):
+                cycle = store.create_cycle(area, "Ciclo " + area, "Diagnóstico", change_type="prompt")
+                store.start_cycle(cycle["cycle_number"])
+                candidate_metrics = dict(metrics)
+                if decision == "accepted":
+                    candidate_metrics["accuracy_pct"] += 1
+                store.finish_cycle(
+                    cycle["cycle_number"], decision, metrics, candidate_metrics, summary, []
+                )
+            store.add_knowledge("research", "Nota manual", "Não é uma tentativa rejeitada.")
             attempts = _global_previous_attempts(store, limit=12)
         self.assertEqual({item["area"] for item in attempts}, {"agents", "tools"})
         self.assertTrue(all(item["hypothesis"] for item in attempts))
+        self.assertTrue(all(item["state"] == "rejected" for item in attempts))
+
+    def test_strategy_detector_catches_semantic_rewording_from_cycles_12_and_13(self):
+        cycle_12 = (
+            "A falha ocorre porque o modelo gera messages de texto em vez de action JSON "
+            "estruturado, ignorando a lógica de response format para ferramentas de execução. "
+            "A solução é forçar explicitamente que todas as chamadas de API devem ser action JSON, "
+            "independentemente do contexto, sem priorizar a geração de texto livre."
+        )
+        cycle_13 = (
+            "A falha ocorre porque o modelo prioriza a geração de texto livre em vez de seguir "
+            "a especificação de protocolo para ferramentas específicas. A solução deve forçar "
+            "a estrutura de JSON a seguir strict message ou action para evitar o erro de protocolo, "
+            "independentemente do contexto de leitura ou execução."
+        )
+        previous = [{"area": "reasoning", "hypothesis": cycle_12}]
+        self.assertTrue(_repeats_previous_strategy(cycle_13, previous))
+        self.assertFalse(_repeats_previous_strategy(
+            "Resumir o contexto da conversa e confirmar o objetivo antes de planejar uma sequência de passos.",
+            previous,
+        ))
+
+    def test_duplicate_proposal_is_retried_before_benchmarking(self):
+        import json
+
+        baseline = {
+            "complete": True, "accuracy": 15 / 42, "total_cases": 42,
+            "diagnostics": {"action_cases": 28, "action_tool_intent_matches": 16,
+                            "action_argument_intent_matches": 15},
+            "resource_metrics": {"peak_inference_process_rss_mib": 1700},
+            "results": [],
+        }
+        previous = [{
+            "area": "reasoning",
+            "hypothesis": "A solução é forçar explicitamente uma saída JSON estruturada para mensagens e ações de ferramentas.",
+        }]
+        repeated = {
+            "hypothesis": "Forçar explicitamente JSON estruturado para escolher entre message e action nas ferramentas.",
+            "rules": "Diferencie mensagem informativa de solicitação de ação.",
+            "rationale": "A proposta repetiu uma estratégia anterior.",
+        }
+        distinct = {
+            "hypothesis": "Resumir o objetivo e os critérios de conclusão antes de planejar tarefas com várias etapas.",
+            "rules": "Antes de tarefas com várias etapas, registre o objetivo solicitado e confira cada resultado antes de avançar.",
+            "rationale": "A proposta trata de planejamento, não do formato do protocolo.",
+        }
+        area = {"id": "reasoning", "name": "Raciocínio", "focus": "Planejamento e verificação."}
+        with patch(
+            "ia_suprema.evolution_runner.request_model",
+            side_effect=[json.dumps(repeated), json.dumps(distinct)],
+        ) as request:
+            proposal = _propose("http://127.0.0.1:12345", area, baseline, "", previous, 256)
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(proposal["hypothesis"], distinct["hypothesis"])
+
+    def test_old_baseline_report_requires_resource_measurement_refresh(self):
+        self.assertFalse(_has_comparable_resource_measurement({
+            "complete": True, "version": {"generation_config": {"response_tokens": 2200}}
+        }))
+        self.assertTrue(_has_comparable_resource_measurement({
+            "complete": True, "version": {"generation_config": {
+                "resource_warmup": "prompt-specific-before-measurement-v1"
+            }}
+        }))
 
     def test_repeated_strategy_is_detected_across_areas(self):
         previous = [{
@@ -234,35 +334,66 @@ class EvolutionRunnerTests(unittest.TestCase):
             previous,
         ))
 
-    def test_near_baseline_candidate_gets_confirmation_but_clear_regression_does_not(self):
+    def test_near_baseline_and_promising_mixed_candidate_get_confirmation(self):
         baseline = {
             "complete": True, "total_cases": 42, "accuracy": 15 / 42,
             "diagnostics": {
-                "action_cases": 14, "action_tool_intent_matches": 8,
-                "action_argument_intent_matches": 7,
+                "action_cases": 28, "action_tool_intent_matches": 16,
+                "action_argument_intent_matches": 15,
             },
-            "latency_p50_seconds": 3.0, "latency_p95_seconds": 8.0,
+            "latency_p50_seconds": 3.929, "latency_p95_seconds": 8.416,
             "resource_metrics": {
-                "peak_inference_process_rss_mib": 1700,
-                "inference_process_cpu_seconds": 800,
+                "peak_inference_process_rss_mib": 1723.11,
+                "inference_process_cpu_seconds": 888.03,
             },
         }
         near = {
             **baseline, "accuracy": 14 / 42,
             "diagnostics": {
-                "action_cases": 14, "action_tool_intent_matches": 8,
-                "action_argument_intent_matches": 7,
+                "action_cases": 28, "action_tool_intent_matches": 16,
+                "action_argument_intent_matches": 15,
             },
         }
-        clear_regression = {
-            **near, "accuracy": 12 / 42,
+        promising_cycle_13 = {
+            **baseline, "accuracy": 20 / 42,
             "diagnostics": {
-                "action_cases": 14, "action_tool_intent_matches": 5,
-                "action_argument_intent_matches": 4,
+                "action_cases": 28, "action_tool_intent_matches": 15,
+                "action_argument_intent_matches": 17,
+            },
+            "latency_p50_seconds": 4.149, "latency_p95_seconds": 7.924,
+            "resource_metrics": {
+                "peak_inference_process_rss_mib": 2400.76,
+                "inference_process_cpu_seconds": 967.2,
+            },
+        }
+        clear_regression_cycle_12 = {
+            **baseline, "accuracy": 14 / 42,
+            "diagnostics": {
+                "action_cases": 28, "action_tool_intent_matches": 12,
+                "action_argument_intent_matches": 16,
+            },
+            "latency_p50_seconds": 4.386, "latency_p95_seconds": 6.620,
+            "resource_metrics": {
+                "peak_inference_process_rss_mib": 2274.5,
+                "inference_process_cpu_seconds": 944.13,
             },
         }
         self.assertTrue(_needs_confirmation(baseline, near))
-        self.assertFalse(_needs_confirmation(baseline, clear_regression))
+        self.assertTrue(_needs_confirmation(baseline, promising_cycle_13))
+        self.assertFalse(_needs_confirmation(baseline, clear_regression_cycle_12))
+        two_secondary_regressions = {
+            **promising_cycle_13,
+            "diagnostics": {
+                "action_cases": 28, "action_tool_intent_matches": 15,
+                "action_argument_intent_matches": 14,
+            },
+        }
+        self.assertFalse(_needs_confirmation(baseline, two_secondary_regressions))
+        over_memory_cap = {
+            **promising_cycle_13,
+            "resource_metrics": {"peak_inference_process_rss_mib": 4097},
+        }
+        self.assertFalse(_needs_confirmation(baseline, over_memory_cap))
 
     def test_confirmation_reports_are_pooled_and_resource_peaks_are_conservative(self):
         first = {

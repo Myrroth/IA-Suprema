@@ -599,6 +599,27 @@ def write_checkpoint(path: Path, report: dict[str, Any]) -> None:
     temporary.replace(path)
 
 
+
+def warm_up_model(
+    base_url: str,
+    system_prompt: str,
+    response_format: dict[str, Any],
+    thinking_budget: int,
+    response_tokens: int,
+    reasoning_supported: bool,
+) -> None:
+    """Warm the exact model/prompt context before resource sampling begins."""
+    request_model(
+        base_url,
+        system_prompt,
+        "Esta chamada é apenas um aquecimento de inferência. Responda somente: PRONTO.",
+        thinking_budget_tokens=thinking_budget,
+        response_tokens=min(512, response_tokens),
+        reasoning_supported=reasoning_supported,
+        response_format=response_format,
+    )
+
+
 def run(args: argparse.Namespace) -> dict[str, Any]:
     workspace = Path(args.workspace).expanduser().resolve(strict=True)
     if not workspace.is_dir():
@@ -610,9 +631,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     if not isinstance(tasks, list) or not tasks:
         raise ValueError("evals/tasks.json precisa conter uma lista não vazia.")
     results: list[dict[str, Any]] = []
-    started = time.perf_counter()
     completed_cycles = 0
-    tracker = ResourceTracker()
     version = version_metadata(args.base_url, workspace, getattr(args, "label", ""))
     reasoning_mode = getattr(args, "reasoning_support", "auto")
     reasoning_supported = (
@@ -620,13 +639,27 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         else False if reasoning_mode == "no"
         else supports_bounded_reasoning()
     )
+    response_tokens = getattr(args, "response_tokens", 2200)
     version["generation_config"] = {
-        "response_tokens": getattr(args, "response_tokens", 2200),
+        "response_tokens": response_tokens,
         "reasoning_controls_supported": reasoning_supported,
         "reasoning_control_source": reasoning_mode,
         "tool_count": len(response_format["schema"]["properties"]["tool"]["enum"]) - 1,
         "prompt_mode": "production_compact_catalog_sandboxed_empty_memory",
     }
+    warmup_started = time.perf_counter()
+    warm_up_model(
+        args.base_url, system_prompt, response_format, args.thinking_budget,
+        response_tokens, reasoning_supported,
+    )
+    version["generation_config"]["resource_warmup"] = "prompt-specific-before-measurement-v1"
+    version["generation_config"]["resource_warmup_seconds"] = round(
+        time.perf_counter() - warmup_started, 3
+    )
+    # Every benchmark warms the exact active/candidate prompt before sampling.
+    # This avoids comparing a cold model process with a later already-warmed run.
+    tracker = ResourceTracker()
+    started = time.perf_counter()
     baseline = load_baseline(getattr(args, "baseline_report", None))
 
     for cycle in range(1, args.repeat + 1):

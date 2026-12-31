@@ -18,14 +18,17 @@ O painel oferece **Iniciar evolução autônoma** e **Parar**. A execução é i
 
 Para cada ciclo, o executor:
 
-1. Carrega a melhor versão de prompt aprovada e seu relatório de benchmark. Se ainda não houver baseline, mede primeiro a versão ativa com `scripts/evaluate.py`.
+1. Carrega a melhor versão de prompt aprovada e seu relatório de benchmark. Se o relatório não usar o protocolo de aquecimento atual, mede novamente a versão ativa para criar uma baseline comparável.
 2. Seleciona a competência com menor progresso relativo no currículo de dez áreas.
-3. Analisa somente IDs e categorias das falhas; não envia as respostas brutas do modelo para o gerador de propostas.
-4. Solicita ao modelo local uma hipótese e um pequeno complemento de instruções em JSON estruturado.
-5. Valida tamanho, conteúdo perigoso e padrões de credenciais; grava o candidato em uma pasta privada e temporária.
-6. Executa o benchmark completo em um subprocesso isolado, usando o mesmo modelo, conjunto fixo de tarefas e orçamento de geração.
-7. Compara precisão, intenção de ferramenta, latência e memória. Sem medição de memória, a aprovação é bloqueada. Regressões de qualidade, falhas de segurança, consumo acima de 4.096 MiB ou degradação excessiva são rejeitados.
-8. Promove atomicamente o complemento somente quando existe melhoria mensurável e nenhuma regressão comparável. Caso contrário, mantém a melhor versão anterior. O resultado e as evidências são gravados no SQLite.
+3. Extrai hipóteses somente de ciclos rejeitados ou inconclusivos, em ordem decrescente de número. Conhecimento manual e ciclos aprovados não são tratados como estratégias fracassadas.
+4. Analisa diferenças sintéticas entre campos esperados e produzidos, com segredos redigidos; nunca envia respostas brutas do modelo ao gerador.
+5. Solicita ao modelo local uma hipótese e um pequeno complemento de instruções em JSON estruturado. Hipóteses semanticamente repetidas são recusadas; o modelo recebe até três tentativas para propor uma estratégia diferente.
+6. Valida tamanho, conteúdo perigoso e padrões de credenciais; grava o candidato em uma pasta privada.
+7. Aquece o modelo com o mesmo prompt do candidato antes de iniciar a medição de recursos, para reduzir viés de inicialização e cache.
+8. Executa o benchmark completo em um subprocesso isolado, usando o mesmo modelo, conjunto fixo de tarefas e orçamento de geração.
+9. Confirma resultados próximos da baseline e ganhos gerais fortes com regressão secundária de no máximo um caso, desde que o consumo permaneça abaixo do teto absoluto.
+10. Compara precisão, intenção de ferramenta, latência e memória. Sem medição de memória, a aprovação é bloqueada. Regressões de qualidade, falhas de segurança, consumo acima de 4.096 MiB ou degradação excessiva são rejeitados.
+11. Promove atomicamente o complemento somente quando existe melhoria mensurável e nenhuma regressão comparável. Caso contrário, mantém a melhor versão anterior. O resultado e as evidências são gravados no SQLite.
 
 O prompt ativo fica em `~/.local/share/ia-suprema/evolution/active_prompt.md`; o melhor relatório fica em `best_report.json`, os relatórios de experimentos em `reports/` e a saída do processo em `runner.log`. A baseline usada pelo Autopiloto também é sincronizada automaticamente com o registro de baselines do dashboard, inclusive quando um candidato é promovido. O complemento ativo é carregado pelo `SupremaAgent` tanto na produção quanto no avaliador. Os arquivos são privados (permissões restritas) e o usuário pode parar a execução pelo painel.
 

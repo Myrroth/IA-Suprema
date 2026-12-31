@@ -21,6 +21,7 @@ import statistics
 import sys
 import tempfile
 import time
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -125,28 +126,47 @@ def _prompt_hash(content: str) -> str:
 
 
 def _metrics(report: dict[str, Any]) -> dict[str, float]:
-    diagnostics = report.get("diagnostics") or {}
-    resources = report.get("resource_metrics") or {}
-    action_cases = int(diagnostics.get("action_cases") or 0)
-    metrics: dict[str, float] = {
-        "accuracy_pct": float(report.get("accuracy", 0.0)) * 100.0,
-        "latency_p50_ms": float(report.get("latency_p50_seconds", 0.0)) * 1000.0,
-        "latency_p95_ms": float(report.get("latency_p95_seconds", 0.0)) * 1000.0,
-        "evaluations": float(report.get("total_cases", 0)),
-    }
-    if action_cases:
-        tool_matches = float(diagnostics.get("action_tool_intent_matches") or 0)
-        argument_matches = float(diagnostics.get("action_argument_intent_matches") or 0)
-        metrics["tool_accuracy_pct"] = tool_matches / action_cases * 100.0
-        metrics["tool_argument_accuracy_pct"] = argument_matches / action_cases * 100.0
+    """Convert only measured fields; a missing value must never become a fake zero."""
+    if not isinstance(report, dict):
+        return {}
+    diagnostics = report.get("diagnostics")
+    diagnostics = diagnostics if isinstance(diagnostics, dict) else {}
+    resources = report.get("resource_metrics")
+    resources = resources if isinstance(resources, dict) else {}
+    metrics: dict[str, float] = {}
+
+    def add_number(target: str, source: dict[str, Any], key: str, multiplier: float = 1.0) -> None:
+        value = source.get(key)
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(float(value))
+            and float(value) >= 0
+        ):
+            metrics[target] = float(value) * multiplier
+
+    add_number("accuracy_pct", report, "accuracy", 100.0)
+    add_number("latency_p50_ms", report, "latency_p50_seconds", 1000.0)
+    add_number("latency_p95_ms", report, "latency_p95_seconds", 1000.0)
+    add_number("evaluations", report, "total_cases")
+
+    action_cases = diagnostics.get("action_cases")
+    if (
+        isinstance(action_cases, int)
+        and not isinstance(action_cases, bool)
+        and action_cases > 0
+    ):
+        add_number("tool_accuracy_pct", {
+            "value": diagnostics.get("action_tool_intent_matches")
+        }, "value", 100.0 / action_cases)
+        add_number("tool_argument_accuracy_pct", {
+            "value": diagnostics.get("action_argument_intent_matches")
+        }, "value", 100.0 / action_cases)
+
     # The 4 GiB limit applies to inference RSS, not an unrelated web cgroup.
-    # Missing /proc measurements must remain unknown and block approval.
-    memory = resources.get("peak_inference_process_rss_mib")
-    if isinstance(memory, (int, float)):
-        metrics["peak_memory_mib"] = float(memory)
-    cpu = resources.get("inference_process_cpu_seconds")
-    if isinstance(cpu, (int, float)):
-        metrics["cpu_seconds"] = float(cpu)
+    # Missing /proc measurements remain unknown and block approval.
+    add_number("peak_memory_mib", resources, "peak_inference_process_rss_mib")
+    add_number("cpu_seconds", resources, "inference_process_cpu_seconds")
     return metrics
 
 
@@ -230,30 +250,87 @@ def _failure_summary(report: dict[str, Any]) -> list[dict[str, Any]]:
     return summary
 
 
+def _extract_hypothesis(content: str) -> str:
+    """Extract only the generated hypothesis, not its rationale or final metrics."""
+    match = re.search(
+        r"(?is)(?:Hip[oó]tese|Hypothesis)\s*:\s*(.*?)(?=\s+(?:Racional|Rationale|Resultado|Result)\s*:|$)",
+        str(content or ""),
+    )
+    return match.group(1).strip()[:500] if match else ""
+
+
 def _global_previous_attempts(store: EvolutionStore, limit: int = 12) -> list[dict[str, str]]:
-    """Return recent learning across all competencies, not only the current area."""
-    items = store.knowledge(limit=min(250, max(limit * 3, limit)))
-    attempts = []
-    for item in items:
-        content = str(item.get("content") or "")
-        match = re.search(r"Hipótese:\\s*(.*?)\\s+Resultado:", content, re.I | re.S)
-        hypothesis = match.group(1).strip()[:400] if match else content[:350]
+    """Return recent rejected/inconclusive hypotheses across all competencies."""
+    cycles = (
+        store.cycles(state="rejected", limit=250)
+        + store.cycles(state="inconclusive", limit=250)
+    )
+    cycles.sort(key=lambda item: int(item.get("cycle_number") or 0), reverse=True)
+    attempts: list[dict[str, str]] = []
+    for cycle in cycles:
+        content = str(cycle.get("result_summary") or "")
+        hypothesis = _extract_hypothesis(content)
+        if not hypothesis:
+            continue
         attempts.append({
-            "area": str(item.get("area") or "unknown")[:40],
-            "title": str(item.get("title") or "")[:150],
+            "area": str(cycle.get("area") or "unknown")[:40],
+            "title": str(cycle.get("title") or "")[:150],
             "hypothesis": hypothesis,
             "result": content[:850],
+            "state": str(cycle.get("state") or "rejected"),
         })
-        if len(attempts) >= limit:
+        if len(attempts) >= max(1, limit):
             break
     return attempts
 
 
+_STRATEGY_STOP_WORDS = {
+    "a", "as", "o", "os", "um", "uma", "uns", "umas", "de", "da", "do",
+    "das", "dos", "em", "no", "na", "nos", "nas", "por", "para", "com",
+    "sem", "sobre", "entre", "que", "porque", "como", "quando", "onde",
+    "qual", "quais", "se", "e", "ou", "mas", "ao", "aos", "à", "às",
+    "the", "a", "an", "and", "or", "of", "to", "for", "from", "with",
+    "without", "by", "is", "are", "be", "been", "being", "this", "that",
+    "these", "those", "it", "its", "as", "into", "on", "in", "than",
+    "because", "while", "before", "after",
+}
+_STRATEGY_ALIASES = {
+    "messages": "message", "mensagem": "message", "mensagens": "message",
+    "actions": "action", "acao": "action", "acoes": "action",
+    "tools": "tool", "ferramenta": "tool", "ferramentas": "tool",
+    "protocolo": "protocol", "protocols": "protocol",
+    "json": "json_schema", "schema": "json_schema", "format": "json_schema",
+    "formato": "json_schema", "estrutura": "json_schema",
+    "estruturado": "json_schema", "estruturada": "json_schema",
+    "structured": "json_schema", "struct": "json_schema",
+    "free": "free_text", "freeform": "free_text", "text": "free_text",
+    "texto": "free_text", "livre": "free_text",
+    "force": "enforce", "forcing": "enforce", "strict": "enforce",
+    "forcar": "enforce", "exigir": "enforce", "impor": "enforce",
+    "chamadas": "tool_call", "chamada": "tool_call", "calls": "tool_call",
+    "call": "tool_call", "api": "tool_call",
+    "responses": "response", "resposta": "response", "respostas": "response",
+    "geracao": "generation", "gera": "generation", "gerar": "generation",
+    "generate": "generation", "generating": "generation",
+    "modelo": "model", "contexto": "context", "execucao": "execution",
+    "execucoes": "execution", "execution": "execution",
+}
+
+
 def _strategy_tokens(value: str) -> set[str]:
-    return set(re.findall(r"[a-z0-9áéíóúâêôãõç]{4,}", str(value).casefold()))
+    normalized = unicodedata.normalize("NFKD", str(value).casefold())
+    normalized = "".join(char for char in normalized if not unicodedata.combining(char))
+    words = re.findall(r"[a-z0-9]+", normalized)
+    tokens = set()
+    for word in words:
+        token = _STRATEGY_ALIASES.get(word, word)
+        if token not in _STRATEGY_STOP_WORDS and len(token) >= 4:
+            tokens.add(token)
+    return tokens
 
 
 def _repeats_previous_strategy(hypothesis: str, previous_attempts: list[dict[str, str]]) -> bool:
+    """Detect paraphrased strategies using normalized concept overlap, not exact wording."""
     proposed = _strategy_tokens(hypothesis)
     if len(proposed) < 5:
         return False
@@ -261,44 +338,61 @@ def _repeats_previous_strategy(hypothesis: str, previous_attempts: list[dict[str
         previous = _strategy_tokens(attempt.get("hypothesis", ""))
         if len(previous) < 5:
             continue
-        similarity = len(proposed & previous) / max(1, len(proposed | previous))
-        if similarity >= 0.78:
+        shared = len(proposed & previous)
+        jaccard = shared / max(1, len(proposed | previous))
+        containment = shared / max(1, min(len(proposed), len(previous)))
+        if jaccard >= 0.44 or (shared >= 10 and containment >= 0.62):
             return True
     return False
 
 
+def _case_delta(baseline: dict[str, Any], candidate: dict[str, Any], metric: str, count_key: str) -> float | None:
+    before = _metrics(baseline).get(metric)
+    after = _metrics(candidate).get(metric)
+    if before is None or after is None:
+        return None
+    baseline_count = int((baseline.get("diagnostics") or {}).get(count_key) or baseline.get("total_cases") or 0)
+    candidate_count = int((candidate.get("diagnostics") or {}).get(count_key) or candidate.get("total_cases") or 0)
+    common_count = min(baseline_count, candidate_count)
+    if common_count <= 0:
+        return None
+    return (after - before) / 100.0 * common_count
+
+
 def _needs_confirmation(baseline: dict[str, Any], candidate: dict[str, Any]) -> bool:
-    """Repeat only candidates within one benchmark case of baseline quality."""
+    """Repeat borderline results and strong overall gains with at most one secondary-case regression."""
     if baseline.get("complete") is not True or candidate.get("complete") is not True:
         return False
-    baseline_total = int(baseline.get("total_cases") or 0)
-    candidate_total = int(candidate.get("total_cases") or 0)
-    if not baseline_total or not candidate_total:
-        return False
-    baseline_accuracy = float(baseline.get("accuracy") or 0) * 100
-    candidate_accuracy = float(candidate.get("accuracy") or 0) * 100
-    accuracy_resolution = 100.0 / max(baseline_total, candidate_total)
-    if abs(candidate_accuracy - baseline_accuracy) > accuracy_resolution + 0.01:
+    if not int(baseline.get("total_cases") or 0) or not int(candidate.get("total_cases") or 0):
         return False
 
-    baseline_diagnostics = baseline.get("diagnostics") or {}
-    candidate_diagnostics = candidate.get("diagnostics") or {}
-    action_cases = max(
-        int(baseline_diagnostics.get("action_cases") or 0),
-        int(candidate_diagnostics.get("action_cases") or 0),
-    )
-    if action_cases:
-        resolution = 100.0 / action_cases
-        for key in ("tool_accuracy_pct", "tool_argument_accuracy_pct"):
-            before = _metrics(baseline).get(key)
-            after = _metrics(candidate).get(key)
-            if before is not None and after is not None and abs(after - before) > resolution + 0.01:
-                return False
+    overall_delta = _case_delta(baseline, candidate, "accuracy_pct", "total_cases")
+    if overall_delta is None:
+        return False
+    secondary_deltas = [
+        delta for delta in (
+            _case_delta(baseline, candidate, "tool_accuracy_pct", "action_cases"),
+            _case_delta(baseline, candidate, "tool_argument_accuracy_pct", "action_cases"),
+        ) if delta is not None
+    ]
+    near_baseline = abs(overall_delta) <= 1.01 and all(abs(delta) <= 1.01 for delta in secondary_deltas)
+    secondary_regression_cases = sum(abs(delta) for delta in secondary_deltas if delta < 0)
+    promising_mixed_gain = overall_delta >= 2.0 and secondary_regression_cases <= 1.01
+    if not (near_baseline or promising_mixed_gain):
+        return False
 
-    before_metrics, after_metrics = _metrics(baseline), _metrics(candidate)
-    for key in ("latency_p50_ms", "latency_p95_ms", "peak_memory_mib", "cpu_seconds"):
-        before, after = before_metrics.get(key), after_metrics.get(key)
-        if before is not None and after is not None and before > 0 and after > before * 1.10:
+    metrics_before, metrics_after = _metrics(baseline), _metrics(candidate)
+    candidate_memory = metrics_after.get("peak_memory_mib")
+    if candidate_memory is None or candidate_memory >= MAX_MEMORY_MIB:
+        return False
+    baseline_memory = metrics_before.get("peak_memory_mib")
+    if baseline_memory is not None and baseline_memory > 0 and candidate_memory > baseline_memory * 1.50:
+        return False
+    # Large resource spikes are not worth an extra run; moderate increases should
+    # be measured again rather than used to skip confirmation.
+    for key in ("latency_p50_ms", "latency_p95_ms", "cpu_seconds"):
+        before, after = metrics_before.get(key), metrics_after.get(key)
+        if before is not None and after is not None and before > 0 and after > before * 1.50:
             return False
     return True
 
@@ -372,44 +466,69 @@ def _propose(
         "Não alegue alterar código, runtime, memória, ferramentas, agentes, voz, modelo ou integrações. "
         "Não sugira shell, código executável, credenciais ou acesso a arquivos."
     )
-    user = (
+    base_user = (
         "Competência-alvo: " + str(area["name"]) + "\n"
         "Foco: " + str(area["focus"]) + "\n"
         "Métricas da melhor versão atual: " + json.dumps(_metrics(baseline), ensure_ascii=False) + "\n"
         "Falhas observadas (comparação sintética de campos esperados e produzidos; segredos são ocultados): "
         + json.dumps(_failure_summary(baseline), ensure_ascii=False) + "\n"
         "Instruções adicionais já aprovadas: " + (active_prompt or "(nenhuma)") + "\n"
-        "Histórico global de tentativas em todas as competências (não repita estratégias rejeitadas): "
-        + json.dumps(previous_attempts[:12], ensure_ascii=False) + "\n\n"
-        "Crie uma hipótese nova, distinta das estratégias no histórico, que possa ser testada no benchmark fixo e um sufixo cumulativo "
-        "com no máximo 900 caracteres. rules deve conter somente instruções em português "
-        "para melhorar as tarefas da competência-alvo. Não inclua cabeçalhos, markdown "
-        "decorativo ou explicações. Se não houver melhoria plausível, proponha uma mudança "
-        "mínima e verificável, não invente resultados."
     )
-    raw = request_model(
-        base_url, system, user,
-        thinking_budget_tokens=thinking_budget,
-        response_tokens=1200,
-        response_format=PROPOSAL_FORMAT,
-    )
-    try:
-        proposal = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise ValueError("O modelo não retornou a proposta JSON exigida.") from exc
-    if not isinstance(proposal, dict):
-        raise ValueError("A proposta do modelo não é um objeto JSON.")
-    hypothesis = str(proposal.get("hypothesis", "")).strip()
-    rules = str(proposal.get("rules", "")).strip()
-    rationale = str(proposal.get("rationale", "")).strip()
-    if not hypothesis or len(hypothesis) > 500 or not rules or len(rules) > 900:
-        raise ValueError("A proposta não contém hipótese/regras válidas ou excede os limites.")
-    _validate_prompt(rules)
-    combined = (active_prompt + "\n\n" + rules).strip() if active_prompt else rules
-    _validate_prompt(combined)
-    if _repeats_previous_strategy(hypothesis, previous_attempts):
-        raise ValueError("A hipótese repete uma estratégia já tentada em outra competência; proposta descartada.")
-    return {"hypothesis": hypothesis, "rules": combined, "rationale": rationale[:700]}
+    rejected_this_round: list[dict[str, str]] = []
+    for attempt_number in range(1, 4):
+        history = (previous_attempts + rejected_this_round)[:15]
+        retry_note = ""
+        if rejected_this_round:
+            retry_note = (
+                "\nA proposta anterior foi descartada por repetir uma estratégia já testada. "
+                "Não reutilize a mesma ideia mudando apenas palavras; escolha outro mecanismo de melhoria. "
+                "Propostas repetidas nesta execução: "
+                + json.dumps([item["hypothesis"] for item in rejected_this_round], ensure_ascii=False)
+                + "\n"
+            )
+        user = (
+            base_user
+            + "Histórico de hipóteses rejeitadas/inconclusivas em todas as competências: "
+            + json.dumps(history, ensure_ascii=False)
+            + retry_note
+            + "\nCrie uma hipótese nova, realmente distinta das estratégias no histórico, "
+            "que possa ser testada no benchmark fixo e um sufixo cumulativo com no máximo "
+            "900 caracteres. rules deve conter somente instruções em português para melhorar "
+            "as tarefas da competência-alvo. Não inclua cabeçalhos, markdown decorativo ou "
+            "explicações. Se não houver melhoria plausível, proponha uma mudança mínima e "
+            "verificável, não invente resultados."
+        )
+        raw = request_model(
+            base_url, system, user,
+            thinking_budget_tokens=thinking_budget,
+            response_tokens=1200,
+            response_format=PROPOSAL_FORMAT,
+        )
+        try:
+            proposal = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError("O modelo não retornou a proposta JSON exigida.") from exc
+        if not isinstance(proposal, dict):
+            raise ValueError("A proposta do modelo não é um objeto JSON.")
+        hypothesis = str(proposal.get("hypothesis", "")).strip()
+        rules = str(proposal.get("rules", "")).strip()
+        rationale = str(proposal.get("rationale", "")).strip()
+        if not hypothesis or len(hypothesis) > 500 or not rules or len(rules) > 900:
+            raise ValueError("A proposta não contém hipótese/regras válidas ou excede os limites.")
+        _validate_prompt(rules)
+        combined = (active_prompt + "\n\n" + rules).strip() if active_prompt else rules
+        _validate_prompt(combined)
+        if _repeats_previous_strategy(hypothesis, history):
+            rejected_this_round.append({
+                "area": str(area["id"]),
+                "title": f"Proposta repetida {attempt_number}",
+                "hypothesis": hypothesis,
+                "result": "Descartada pelo detector de estratégias repetidas.",
+                "state": "rejected",
+            })
+            continue
+        return {"hypothesis": hypothesis, "rules": combined, "rationale": rationale[:700]}
+    raise ValueError("O modelo repetiu estratégias anteriores em três tentativas; nenhum benchmark foi executado.")
 
 
 def _run_benchmark(
@@ -529,6 +648,18 @@ def sync_saved_best_baseline(store: EvolutionStore) -> dict[str, Any] | None:
     return store.overview().get("active_baseline")
 
 
+def _has_comparable_resource_measurement(report: dict[str, Any] | None) -> bool:
+    """Old reports lack prompt-specific warmup and cannot be used for RSS comparisons."""
+    version = (report or {}).get("version") or {}
+    if not isinstance(version, dict):
+        return False
+    generation = version.get("generation_config") or {}
+    return (
+        isinstance(generation, dict)
+        and generation.get("resource_warmup") == "prompt-specific-before-measurement-v1"
+    )
+
+
 def _set_status(**changes: Any) -> None:
     status = _read_json(STATUS_FILE) or {}
     status.update(changes)
@@ -582,12 +713,16 @@ def run(
         store = EvolutionStore(DEFAULT_DB)
         active_prompt = _read_active_prompt()
         best_report = _load_best(active_prompt)
-        if best_report is None:
-            _set_status(state="running", stage="baseline", message="Medindo a versão ativa antes de propor mudanças.")
-            baseline_path = EVOLUTION_DIR / "reports" / "baseline.json"
+        if best_report is None or not _has_comparable_resource_measurement(best_report):
+            _set_status(
+                state="running", stage="baseline",
+                message="Medindo a versão ativa com aquecimento padronizado antes de propor mudanças.",
+            )
+            baseline_path = EVOLUTION_DIR / "reports" / "baseline-warmed.json"
             baseline_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             best_report = _run_benchmark(
-                base_url, None, "Luma-evolution-baseline", thinking_budget, baseline_path
+                base_url, None, "Luma-evolution-baseline-warmed",
+                thinking_budget, baseline_path,
             )
             _save_best(active_prompt, best_report)
         _sync_dashboard_baseline(store, best_report)
@@ -618,10 +753,32 @@ def run(
             report_path = EVOLUTION_DIR / "reports" / f"cycle-{number:04d}.json"
             try:
                 previous_attempts = _global_previous_attempts(store, limit=12)
-                proposal = _propose(
-                    base_url, area, best_report, active_prompt,
-                    previous_attempts, min(768, max(256, thinking_budget or 256)),
-                )
+                try:
+                    proposal = _propose(
+                        base_url, area, best_report, active_prompt,
+                        previous_attempts, min(768, max(256, thinking_budget or 256)),
+                    )
+                except ValueError as exc:
+                    # An invalid or repeated model proposal is a cycle-level
+                    # inconclusive result, not a reason to abort a 50/100 batch.
+                    summary = (
+                        "Proposta descartada antes do benchmark; ciclo inconclusivo. "
+                        "Nenhuma alteração foi promovida. Motivo: " + str(exc)
+                    )[:1950]
+                    store.finish_cycle(
+                        number, "inconclusive", _metrics(best_report), {},
+                        summary,
+                        ["Nenhum benchmark executado; prompt ativo preservado."],
+                    )
+                    completed += 1
+                    _set_status(
+                        state="running", stage="cycle_complete", current_cycle=number,
+                        last_decision="inconclusive",
+                        message="Proposta descartada; ciclo inconclusivo. Continuando a sequência.",
+                        cycles_completed=completed, cycles_requested=max_cycles,
+                        best_accuracy_pct=round(float(best_report.get("accuracy", 0)) * 100, 2),
+                    )
+                    continue
                 _atomic_text(candidate_path, proposal["rules"])
                 _set_status(stage="evaluating", message="Executando benchmark isolado do candidato.", current_cycle=number)
                 candidate_report = _run_benchmark(
@@ -635,7 +792,7 @@ def run(
                     confirmation_path = EVOLUTION_DIR / "reports" / f"cycle-{number:04d}-confirmation.json"
                     _set_status(
                         stage="confirming",
-                        message="Candidato próximo da baseline; repetindo o benchmark para confirmar o resultado.",
+                        message="Resultado promissor ou próximo da baseline; repetindo o benchmark antes de decidir.",
                         current_cycle=number,
                     )
                     confirmation_report = _run_benchmark(
