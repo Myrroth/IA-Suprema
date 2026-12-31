@@ -894,5 +894,54 @@ class TerminalInterfaceTests(unittest.TestCase):
             self.assertIn("/conversas", app.messages[-1].text)
             self.assertNotIn(memory.conversations()[0]["id"], app.messages[-1].text)
 
+    def test_command_palette_arrows_move_highlight_down_before_scrolling(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.input_buffer = "/"
+        app.command_palette_index = 0
+        app._paste_active = False
+        app.conversation_browser = False
+        items = app._command_palette_items()
+
+        # The highlight should descend through the six visible rows first.
+        for expected_index in range(6):
+            start, visible = app._command_palette_window(items)
+            self.assertEqual(start, 0)
+            self.assertEqual(
+                visible[app.command_palette_index][0],
+                items[expected_index][0],
+            )
+            if expected_index < 5:
+                app._handle_key(curses.KEY_DOWN)
+                self.assertEqual(app.command_palette_index, expected_index + 1)
+
+        # Only after reaching the bottom row should the list scroll.
+        app._handle_key(curses.KEY_DOWN)
+        self.assertEqual(app.command_palette_index, 6)
+        start, visible = app._command_palette_window(items)
+        self.assertEqual(start, 1)
+        self.assertEqual(visible[-1][0], items[6][0])
+
+        # Moving upward returns the highlight into the previous visible row.
+        app._handle_key(curses.KEY_UP)
+        self.assertEqual(app.command_palette_index, 5)
+        start, visible = app._command_palette_window(items)
+        self.assertEqual(start, 0)
+        self.assertEqual(visible[5][0], items[5][0])
+
+    def test_command_palette_window_keeps_short_lists_stationary(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.input_buffer = "/tel"
+        app.command_palette_index = 0
+        items = app._command_palette_items()
+
+        app.command_palette_index = len(items) - 1
+        start, visible = app._command_palette_window(items)
+
+        self.assertEqual(start, 0)
+        self.assertEqual([item[0] for item in visible], ["/tela"])
+
+
+if __name__ == "__main__":
+    unittest.main()
 if __name__ == "__main__":
     unittest.main()
