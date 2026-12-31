@@ -85,6 +85,10 @@ O PyAudio é fornecido pelo pacote oficial `python-pyaudio` do Arch e depende do
 
 Mensagens nativas de sondagem do ALSA/JACK/PortAudio são retiradas da tela para não corromper a TUI. Os diagnósticos permanecem em `~/.local/state/ia-suprema/audio-backend.log` (ou `$XDG_STATE_HOME/ia-suprema/audio-backend.log`), com tamanho limitado; falhas reais de abertura/captura continuam sendo reportadas pela Luma.
 
+## Luma Evolution Engine
+
+O painel local de evolução fica em `https://127.0.0.1:8443/evolution`. Ele mantém o currículo de 1.500 ciclos, experimentos, métricas, baselines e aprendizados no SQLite compartilhado. Os dados começam vazios: nenhuma geração, pontuação ou avaliação é inventada. A primeira entrega registra e compara experimentos; não executa agentes, aplica patches, faz merge ou treina pesos automaticamente. Veja [docs/EVOLUTION_ENGINE.md](docs/EVOLUTION_ENGINE.md) para o fluxo e os gates de aprovação.
+
 ## Os 1.500 ciclos
 
 A meta é melhoria supervisionada e mensurável, não repetir o benchmark cegamente. O avaliador atual executa a matriz de casos e mede comportamento; ele não treina os pesos. O protocolo, os comandos e a distinção entre avaliação e fine-tuning estão em [docs/TRAINING.md](docs/TRAINING.md). A inferência final continuará limitada a 4 GiB.

@@ -69,6 +69,10 @@ python scripts/evaluate.py --workspace "$HOME/Projetos/luma-eval-sandbox" --thin
 
 O campo `baseline_comparison` mostra deltas de precisão, latência e recursos disponíveis. Uma queda superior a 1 ponto percentual na precisão ou aumento superior a 10% no p95 marca `rollback_candidate`; melhoria exige precisão não inferior e redução de pelo menos 5% no p95. Resultados mistos/inconclusivos pedem revisão. O laboratório não troca modelos, reverte arquivos nem faz checkout automaticamente: usa evidências para orientar uma reversão manual e segura. Repita a avaliação em condições equivalentes; uma comparação com temperatura, modelo, hardware ou tarefas diferentes não é conclusiva.
 
+## Integração com o Evolution Engine
+
+O painel e o ledger dos experimentos estão descritos em [docs/EVOLUTION_ENGINE.md](EVOLUTION_ENGINE.md). A primeira entrega registra ciclos e resultados manualmente; ela ainda não inicia `scripts/evaluate.py` nem delega automaticamente aos agentes. Use os mesmos critérios de hardware, modelo, commit e conjunto de casos ao registrar baseline e candidato. Aprovação no ledger não significa que um patch foi integrado ou que os pesos mudaram.
+
 ## Como interpretar 1.500 ciclos
 
 A meta é um processo de melhoria controlada, não executar o mesmo prompt 1.500 vezes. Cada ciclo supervisionado deve:

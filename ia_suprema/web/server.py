@@ -21,8 +21,10 @@ from pydantic import BaseModel, Field
 
 from .agents import AgentManager, is_lan_or_local
 from .brain import BrainService
+from ..evolution import EvolutionStore
 from ..tools import SafetyError
 from ..mobile_companion import MobileCompanionStore
+from ..config import DEFAULT_DB
 
 
 CONFIG_DIR = Path.home() / ".config" / "ia-suprema"
@@ -83,6 +85,36 @@ def verify_password(password: str) -> bool:
         return hmac.compare_digest(actual, expected)
     except (OSError, ValueError, TypeError, KeyError):
         return False
+
+
+class EvolutionCycleCreatePayload(BaseModel):
+    area: str = Field(min_length=1, max_length=40)
+    title: str = Field(min_length=1, max_length=180)
+    hypothesis: str = Field(min_length=1, max_length=2000)
+    change_type: str | None = Field(default=None, max_length=32)
+
+
+class EvolutionResultPayload(BaseModel):
+    decision: str = Field(min_length=1, max_length=20)
+    baseline_metrics: dict[str, Any] = Field(default_factory=dict)
+    candidate_metrics: dict[str, Any] = Field(default_factory=dict)
+    summary: str = Field(min_length=1, max_length=2000)
+    evidence: list[str] = Field(default_factory=list, max_length=8)
+
+
+class EvolutionKnowledgePayload(BaseModel):
+    area: str = Field(min_length=1, max_length=40)
+    title: str = Field(min_length=1, max_length=180)
+    content: str = Field(min_length=1, max_length=4000)
+    cycle_number: int | None = None
+
+
+class EvolutionBaselinePayload(BaseModel):
+    metrics: dict[str, Any]
+    model_id: str = Field(default="", max_length=160)
+    commit_sha: str = Field(default="", max_length=64)
+    environment: dict[str, Any] = Field(default_factory=dict)
+    note: str = Field(default="", max_length=1000)
 
 
 class LoginPayload(BaseModel):
@@ -287,6 +319,7 @@ def create_app(
     app = FastAPI(title="IA-Suprema Web", docs_url=None, redoc_url=None)
     app.state.manager = manager or AgentManager()
     app.state.brain = BrainService(app.state.manager)
+    app.state.evolution = EvolutionStore(DEFAULT_DB)
     app.state.internal_token = ensure_internal_token()
     app.state.mobile_companion = mobile_store or MobileCompanionStore()
     from .luma import LumaWebService
@@ -403,6 +436,107 @@ def create_app(
     @app.get("/api/sessions", dependencies=[Depends(require_login)])
     async def sessions():
         return {"sessions": app.state.manager.public_sessions()}
+
+    @app.get("/evolution")
+    async def evolution_page():
+        return FileResponse(Path(__file__).parent / "static" / "evolution.html", media_type="text/html")
+
+    @app.get("/api/evolution/overview", dependencies=[Depends(require_login)])
+    async def evolution_overview():
+        return app.state.evolution.overview()
+
+    @app.get("/api/evolution/cycles", dependencies=[Depends(require_login)])
+    async def evolution_cycles(state: str = "", area: str = "", limit: int = 100):
+        try:
+            return {"cycles": app.state.evolution.cycles(state=state, area=area, limit=limit)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/evolution/cycles/next", dependencies=[Depends(require_login)])
+    async def evolution_create_next_cycle():
+        try:
+            return {"cycle": app.state.evolution.create_next_cycle()}
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/evolution/cycles", dependencies=[Depends(require_login)])
+    async def evolution_create_cycle(payload: EvolutionCycleCreatePayload):
+        try:
+            return {"cycle": app.state.evolution.create_cycle(
+                payload.area, payload.title, payload.hypothesis, payload.change_type
+            )}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/evolution/cycles/{cycle_number}", dependencies=[Depends(require_login)])
+    async def evolution_cycle(cycle_number: int):
+        cycle = app.state.evolution.cycle(cycle_number)
+        if cycle is None:
+            raise HTTPException(status_code=404, detail="Ciclo não encontrado.")
+        return {"cycle": cycle}
+
+    @app.post("/api/evolution/cycles/{cycle_number}/start", dependencies=[Depends(require_login)])
+    async def evolution_start_cycle(cycle_number: int):
+        try:
+            cycle = app.state.evolution.start_cycle(cycle_number)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if cycle is None:
+            raise HTTPException(status_code=409, detail="O ciclo não existe ou não está planejado.")
+        return {"cycle": cycle}
+
+    @app.post("/api/evolution/cycles/{cycle_number}/result", dependencies=[Depends(require_login)])
+    async def evolution_finish_cycle(cycle_number: int, payload: EvolutionResultPayload):
+        try:
+            cycle = app.state.evolution.finish_cycle(
+                cycle_number, payload.decision, payload.baseline_metrics,
+                payload.candidate_metrics, payload.summary, payload.evidence,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if cycle is None:
+            raise HTTPException(status_code=404, detail="Ciclo não encontrado.")
+        return {"cycle": cycle}
+
+    @app.get("/api/evolution/knowledge", dependencies=[Depends(require_login)])
+    async def evolution_knowledge(area: str = "", limit: int = 100):
+        try:
+            return {"knowledge": app.state.evolution.knowledge(area=area, limit=limit)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/evolution/knowledge", dependencies=[Depends(require_login)])
+    async def evolution_add_knowledge(payload: EvolutionKnowledgePayload):
+        try:
+            item = app.state.evolution.add_knowledge(
+                payload.area, payload.title, payload.content, payload.cycle_number
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"knowledge": item}
+
+    @app.get("/api/evolution/baselines", dependencies=[Depends(require_login)])
+    async def evolution_baselines():
+        return {"baselines": app.state.evolution.baselines()}
+
+    @app.post("/api/evolution/baselines", dependencies=[Depends(require_login)])
+    async def evolution_create_baseline(payload: EvolutionBaselinePayload):
+        try:
+            baseline = app.state.evolution.create_baseline(
+                payload.metrics, payload.model_id, payload.commit_sha,
+                payload.environment, payload.note,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"baseline": baseline}
+
+    @app.get("/api/evolution/mutations", dependencies=[Depends(require_login)])
+    async def evolution_mutations():
+        return {"mutations": app.state.evolution.mutation_effectiveness()}
+
+    @app.get("/api/evolution/graph", dependencies=[Depends(require_login)])
+    async def evolution_graph(limit: int = 60):
+        return {"graph": app.state.evolution.graph(limit)}
 
     @app.get("/luma")
     async def luma_page():

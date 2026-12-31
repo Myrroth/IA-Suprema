@@ -1,0 +1,211 @@
+(() => {
+  const $ = (selector) => document.querySelector(selector);
+  const state = {overview:null,cycles:[],knowledge:[],baselines:[],mutations:[],graph:[],selectedCycle:null};
+  const areaNames = {
+    conversation:"Conversação e compreensão",reasoning:"Raciocínio e planejamento",
+    tools:"Uso de ferramentas",memory:"Memória e aprendizagem",coding:"Programação, arquivos e Git",
+    research:"Pesquisa e conhecimento",agents:"Agentes e missões",control:"Computador e Android",
+    multimodal:"Voz e multimodalidade",safety:"Segurança e confiabilidade"
+  };
+  const stateNames={planned:"Planejado",running:"Em execução",accepted:"Aprovado",rejected:"Rejeitado",inconclusive:"Inconclusivo"};
+  const viewNames={home:"Visão geral",experiments:"Experimentos",knowledge:"Base de conhecimento",graph:"EvoGraph",mutations:"Mutações",metrics:"Métricas",models:"Modelos e baselines"};
+  function escapeHtml(value){
+    return String(value==null?"":value).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  }
+  function toast(message,error){
+    const node=document.createElement("div");node.className="toast"+(error?" error":"");node.textContent=message;
+    $("#toastRegion").appendChild(node);setTimeout(()=>node.remove(),4200);
+  }
+  async function api(url,options){
+    options=options||{};
+    const config={credentials:"same-origin",method:options.method||"GET",headers:Object.assign({"Content-Type":"application/json"},options.headers||{})};
+    if(options.body!==undefined)config.body=options.body;
+    const response=await fetch(url,config);
+    const data=await response.json().catch(()=>({}));
+    if(response.status===401&&url!=="/api/login"){showLogin();throw new Error("Sessão expirada. Entre novamente.");}
+    if(!response.ok)throw new Error(data.detail||"Não foi possível concluir a operação.");
+    return data;
+  }
+  function showLogin(){$("#app").classList.add("hidden");$("#loginScreen").classList.remove("hidden");$("#passwordInput").focus();}
+  function showApp(){$("#loginScreen").classList.add("hidden");$("#app").classList.remove("hidden");}
+  async function login(event){
+    event.preventDefault();$("#loginError").textContent="";
+    try{
+      await api("/api/login",{method:"POST",body:JSON.stringify({password:$("#passwordInput").value})});
+      $("#passwordInput").value="";showApp();await refresh();toast("Acesso ao laboratório autorizado.");
+    }catch(error){$("#loginError").textContent=error.message;}
+  }
+  function switchView(view){
+    if(!viewNames[view])return;
+    document.querySelectorAll(".view").forEach(node=>node.classList.add("hidden"));
+    $("#view-"+view).classList.remove("hidden");
+    document.querySelectorAll("[data-view]").forEach(node=>node.classList.toggle("active",node.dataset.view===view));
+    $("#crumb").textContent=viewNames[view];
+    if(view==="experiments")renderCycles();
+    if(view==="knowledge")renderKnowledge();
+    if(view==="graph")renderGraph();
+    if(view==="mutations")renderMutations();
+    if(view==="metrics")renderMetrics();
+  }
+  function populateAreas(){
+    const options=Object.keys(areaNames).map(id=>'<option value="'+id+'">'+escapeHtml(areaNames[id])+'</option>').join("");
+    ["#cycleArea","#areaFilter","#knowledgeArea"].forEach(selector=>{
+      const node=$(selector);if(!node)return;
+      node.innerHTML=(selector==="#areaFilter"?'<option value="">Todas as áreas</option>':"")+options;
+    });
+  }
+  function renderOverview(){
+    const o=state.overview||{};
+    $("#completedCycles").textContent=o.completed_cycles||0;
+    $("#targetCycles").textContent=(o.target_cycles||1500).toLocaleString("pt-BR");
+    $("#completionPct").textContent=(o.completion_pct||0).toLocaleString("pt-BR")+"%";
+    $("#bestFitness").textContent=o.best_fitness_pct==null?"—":Number(o.best_fitness_pct).toLocaleString("pt-BR",{maximumFractionDigits:1})+"%";
+    $("#evaluationsTotal").textContent=(o.evaluations_total||0).toLocaleString("pt-BR");
+    $("#knowledgeItems").textContent=o.knowledge_items||0;
+    $("#progressLabel").textContent=(o.completed_cycles||0)+" / "+(o.target_cycles||1500).toLocaleString("pt-BR");
+    $("#mainProgress").style.width=Math.min(100,o.completion_pct||0)+"%";
+    $("#acceptedCount").textContent=o.accepted||0;$("#rejectedCount").textContent=o.rejected||0;
+    $("#inconclusiveCount").textContent=o.inconclusive||0;$("#plannedCount").textContent=(o.planned||0)+(o.running||0);
+    $("#areaGrid").innerHTML=(o.areas||[]).map(area=>{
+      const pct=area.target?Math.min(100,area.created/area.target*100):0;
+      return '<article class="area-card"><div class="area-top"><span>'+escapeHtml(area.name)+'</span><b>'+area.created+'/'+area.target+'</b></div><div class="area-track"><span style="width:'+pct+'%"></span></div><div class="area-sub">'+area.remaining+' ciclos restantes na distribuição planejada</div></article>';
+    }).join("")||'<div class="empty-state">Nenhuma competência definida.</div>';
+    const recent=state.cycles.slice(0,5);
+    $("#recentCycles").innerHTML=recent.length?recent.map(c=>'<div class="recent-row"><div><b>#'+String(c.cycle_number).padStart(4,"0")+' · '+escapeHtml(c.title)+'</b><small>'+escapeHtml(areaNames[c.area]||c.area)+'</small></div><span class="state-pill '+c.state+'">'+(stateNames[c.state]||c.state)+'</span></div>').join(""):'<div class="empty-state">Nenhum ciclo registrado ainda. Planeje o primeiro ciclo para começar.</div>';
+    const baseline=o.active_baseline;
+    $("#activeBaseline").innerHTML=baseline?'<b>'+escapeHtml(baseline.model_id||"Modelo não informado")+'</b><small>Commit: '+escapeHtml(baseline.commit_sha||"não informado")+'<br>Registrada em '+escapeHtml(baseline.created_at)+'<br>Métricas: '+escapeHtml(JSON.stringify(baseline.metrics))+'</small>':'<div class="empty-state">Nenhuma baseline registrada. Salve uma referência antes de comparar resultados.</div>';
+  }
+  function renderCycles(){
+    const sf=$("#stateFilter").value,af=$("#areaFilter").value;
+    const rows=state.cycles.filter(c=>(!sf||c.state===sf)&&(!af||c.area===af));
+    $("#cycleCountLabel").textContent=rows.length+" ciclos listados";
+    $("#cyclesTable").innerHTML=rows.length?rows.map(c=>{
+      let actions='<button class="table-action" data-detail="'+c.cycle_number+'">Detalhes</button>';
+      if(c.state==="planned")actions+='<button class="table-action" data-start="'+c.cycle_number+'">Iniciar</button>';
+      if(c.state==="running")actions+='<button class="table-action" data-result="'+c.cycle_number+'">Registrar resultado</button>';
+      const metricText=c.candidate_metrics&&Object.keys(c.candidate_metrics).length?escapeHtml(JSON.stringify(c.candidate_metrics)):"—";
+      return '<tr><td><b>#'+String(c.cycle_number).padStart(4,"0")+'</b></td><td><b>'+escapeHtml(c.title)+'</b><small>'+escapeHtml(c.change_type)+'</small></td><td>'+escapeHtml(areaNames[c.area]||c.area)+'</td><td><span class="state-pill '+c.state+'">'+(stateNames[c.state]||c.state)+'</span></td><td>'+metricText+'</td><td>'+actions+'</td></tr>';
+    }).join(""):'<tr><td colspan="6" class="empty-state">Nenhum ciclo corresponde aos filtros.</td></tr>';
+  }
+  async function openDetail(number){
+    try{
+      const c=(await api("/api/evolution/cycles/"+number)).cycle;
+      $("#detailTitle").textContent="Ciclo #"+String(c.cycle_number).padStart(4,"0")+" · "+c.title;
+      $("#detailMeta").textContent=(areaNames[c.area]||c.area)+" · "+(stateNames[c.state]||c.state)+" · "+c.change_type;
+      $("#detailHypothesis").textContent=c.hypothesis;
+      const metrics=Object.entries(c.candidate_metrics||{});
+      $("#detailMetrics").innerHTML=metrics.length?metrics.map(pair=>'<span class="metric-chip">'+escapeHtml(pair[0])+': '+escapeHtml(pair[1])+'</span>').join(""):'<span class="muted">Sem métricas registradas.</span>';
+      $("#detailEvidence").innerHTML=(c.evidence||[]).map(item=>'<li>'+escapeHtml(item)+'</li>').join("")||"<li>Sem evidências registradas.</li>";
+      $("#detailSummary").textContent=c.result_summary||"Sem resumo.";
+      $("#cycleDetailPanel").classList.remove("hidden");
+    }catch(error){toast(error.message,true);}
+  }
+  async function openResult(number){
+    state.selectedCycle=number;$("#resultHeading").textContent="Registrar resultado · ciclo #"+String(number).padStart(4,"0");
+    $("#resultDialog").classList.remove("hidden");
+    try{
+      const c=(await api("/api/evolution/cycles/"+number)).cycle;
+      if(c.baseline_metrics&&Object.keys(c.baseline_metrics).length)$("#resultBaseline").value=JSON.stringify(c.baseline_metrics,null,2);
+      else if(state.overview&&state.overview.active_baseline)$("#resultBaseline").value=JSON.stringify(state.overview.active_baseline.metrics,null,2);
+      if(c.candidate_metrics&&Object.keys(c.candidate_metrics).length)$("#resultCandidate").value=JSON.stringify(c.candidate_metrics,null,2);
+    }catch(error){toast(error.message,true);}
+  }
+  function renderKnowledge(){
+    $("#knowledgeList").innerHTML=state.knowledge.length?state.knowledge.map(k=>'<div class="knowledge-row"><b>'+escapeHtml(k.title)+'</b><small>'+escapeHtml(areaNames[k.area]||k.area)+' · '+escapeHtml(k.source)+' · '+escapeHtml(k.created_at)+'</small><p>'+escapeHtml(k.content)+'</p></div>').join(""):'<div class="empty-state">Nenhum conhecimento registrado. Conclusões de ciclos são adicionadas aqui automaticamente.</div>';
+  }
+  function renderGraph(){
+    $("#graphList").innerHTML=state.graph.length?state.graph.slice().reverse().map(item=>'<div class="graph-row"><b>#'+String(item.cycle_number).padStart(4,"0")+'</b><span>'+escapeHtml(areaNames[item.area]||item.area)+' <small>· '+escapeHtml(stateNames[item.state]||item.state)+'</small></span><span class="graph-score">'+(item.score_pct==null?"sem score":Number(item.score_pct).toLocaleString("pt-BR")+"%")+'</span></div>').join(""):'<div class="empty-state">O EvoGraph será preenchido conforme os ciclos receberem evidências.</div>';
+  }
+  function renderMutations(){
+    $("#mutationGrid").innerHTML=state.mutations.length?state.mutations.map(m=>'<article class="mutation-card"><h3>'+escapeHtml(m.change_type)+'</h3><p>'+m.attempts+' tentativas · '+m.accepted+' aprovadas · '+m.rejected+' rejeitadas · '+m.inconclusive+' inconclusivas</p><div class="mutation-track"><span style="width:'+m.success_rate_pct+'%"></span></div><div class="mutation-meta"><span>Taxa de aprovação</span><b>'+m.success_rate_pct+'%</b></div></article>').join(""):'<div class="empty-state">Os operadores aparecerão depois que os primeiros resultados forem registrados.</div>';
+  }
+  function renderMetrics(){
+    const o=state.overview||{},done=(o.accepted||0)+(o.rejected||0)+(o.inconclusive||0);
+    $("#approvalRate").textContent=done?((o.accepted||0)/done*100).toLocaleString("pt-BR",{maximumFractionDigits:1})+"%":"—";
+    $("#inconclusiveRate").textContent=o.inconclusive||0;
+    const keys=["accuracy_pct","tool_accuracy_pct","factual_accuracy_pct","latency_p50_ms","latency_p95_ms","peak_memory_mib","wer_pct","cer_pct"];
+    const samples=state.cycles.filter(c=>c.state==="accepted"||c.state==="rejected").map(c=>c.candidate_metrics||{});
+    const rows=keys.map(key=>{const values=samples.map(x=>x[key]).filter(x=>typeof x==="number");if(!values.length)return null;return{key,avg:values.reduce((a,b)=>a+b,0)/values.length,n:values.length};}).filter(Boolean);
+    $("#qualityMetrics").innerHTML=rows.length?rows.map(r=>'<div class="metric-line"><span>'+escapeHtml(r.key)+'</span><b>'+r.avg.toLocaleString("pt-BR",{maximumFractionDigits:2})+'</b><small>Média simples · '+r.n+' resultados no histórico carregado</small></div>').join(""):'<div class="empty-state">Nenhuma métrica registrada nos ciclos avaliados.</div>';
+  }
+  function renderBaselines(){
+    $("#baselineHistory").innerHTML=state.baselines.length?state.baselines.map(b=>'<div class="knowledge-row"><b>'+escapeHtml(b.model_id||"Modelo não informado")+' '+(b.active?'<span class="state-pill accepted">Ativa</span>':'')+'</b><small>'+escapeHtml(b.created_at)+' · commit '+escapeHtml(b.commit_sha||"não informado")+'</small><p>'+escapeHtml(JSON.stringify(b.metrics))+'</p></div>').join(""):'<div class="empty-state">Nenhuma baseline salva.</div>';
+  }
+  async function refresh(){
+    try{
+      const results=await Promise.all([
+        api("/api/evolution/overview"),api("/api/evolution/cycles?limit=250"),
+        api("/api/evolution/knowledge?limit=100"),api("/api/evolution/baselines"),
+        api("/api/evolution/mutations"),api("/api/evolution/graph?limit=60")
+      ]);
+      state.overview=results[0];state.cycles=results[1].cycles||[];state.knowledge=results[2].knowledge||[];
+      state.baselines=results[3].baselines||[];state.mutations=results[4].mutations||[];state.graph=results[5].graph||[];
+      renderOverview();renderCycles();renderKnowledge();renderGraph();renderMutations();renderMetrics();renderBaselines();
+    }catch(error){if(!/Sessão expirada/i.test(error.message))toast(error.message,true);}
+  }
+  async function createNext(){
+    try{const item=(await api("/api/evolution/cycles/next",{method:"POST",body:"{}"})).cycle;toast("Ciclo #"+item.cycle_number+" planejado.");await refresh();switchView("experiments");}
+    catch(error){toast(error.message,true);}
+  }
+  async function startCycle(number){
+    try{await api("/api/evolution/cycles/"+number+"/start",{method:"POST",body:"{}"});toast("Ciclo #"+number+" iniciado. Execute e registre o experimento antes de concluir.");await refresh();}
+    catch(error){toast(error.message,true);}
+  }
+  async function submitCycle(event){
+    event.preventDefault();
+    try{
+      const body={area:$("#cycleArea").value,title:$("#cycleTitle").value,hypothesis:$("#cycleHypothesis").value,change_type:$("#cycleType").value||null};
+      const item=(await api("/api/evolution/cycles",{method:"POST",body:JSON.stringify(body)})).cycle;
+      $("#cycleForm").reset();$("#cycleFormPanel").classList.add("hidden");toast("Ciclo #"+item.cycle_number+" criado.");await refresh();
+    }catch(error){toast(error.message,true);}
+  }
+  async function submitResult(event){
+    event.preventDefault();
+    try{
+      const baseline=JSON.parse($("#resultBaseline").value),candidate=JSON.parse($("#resultCandidate").value);
+      const evidence=$("#resultEvidence").value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).slice(0,8);
+      const body={decision:$("#resultDecision").value,baseline_metrics:baseline,candidate_metrics:candidate,summary:$("#resultSummary").value,evidence:evidence};
+      const result=(await api("/api/evolution/cycles/"+state.selectedCycle+"/result",{method:"POST",body:JSON.stringify(body)})).cycle;
+      $("#resultDialog").classList.add("hidden");toast("Resultado registrado: "+(stateNames[result.state]||result.state)+".",result.state==="rejected");
+      $("#resultForm").reset();await refresh();await openDetail(state.selectedCycle);
+    }catch(error){toast(error instanceof SyntaxError?"JSON inválido. Confira as caixas de métricas.":error.message,true);}
+  }
+  async function submitKnowledge(event){
+    event.preventDefault();
+    try{await api("/api/evolution/knowledge",{method:"POST",body:JSON.stringify({area:$("#knowledgeArea").value,title:$("#knowledgeTitle").value,content:$("#knowledgeContent").value})});$("#knowledgeForm").reset();toast("Aprendizado registrado.");await refresh();}
+    catch(error){toast(error.message,true);}
+  }
+  async function submitBaseline(event){
+    event.preventDefault();
+    try{
+      const metrics=JSON.parse($("#baselineMetrics").value);
+      const environment=$("#baselineEnvironment").value.trim()?JSON.parse($("#baselineEnvironment").value):{};
+      await api("/api/evolution/baselines",{method:"POST",body:JSON.stringify({model_id:$("#baselineModel").value,commit_sha:$("#baselineCommit").value,metrics:metrics,environment:environment,note:$("#baselineNote").value})});
+      toast("Baseline salva e definida como ativa.");await refresh();
+    }catch(error){toast(error instanceof SyntaxError?"JSON inválido na baseline ou no ambiente.":error.message,true);}
+  }
+  document.addEventListener("click",event=>{
+    const nav=event.target.closest("[data-view]");if(nav){switchView(nav.dataset.view);return;}
+    const goto=event.target.closest("[data-goto]");if(goto){switchView(goto.dataset.goto);return;}
+    const start=event.target.closest("[data-start]");if(start){startCycle(Number(start.dataset.start));return;}
+    const result=event.target.closest("[data-result]");if(result){openResult(Number(result.dataset.result));return;}
+    const detail=event.target.closest("[data-detail]");if(detail){openDetail(Number(detail.dataset.detail));return;}
+  });
+  document.addEventListener("submit",event=>{
+    if(event.target.id==="loginForm")login(event);
+    if(event.target.id==="cycleForm")submitCycle(event);
+    if(event.target.id==="resultForm")submitResult(event);
+    if(event.target.id==="knowledgeForm")submitKnowledge(event);
+    if(event.target.id==="baselineForm")submitBaseline(event);
+  });
+  $("#refreshButton").addEventListener("click",refresh);$("#nextCycleButton").addEventListener("click",createNext);
+  $("#newCycleButton").addEventListener("click",()=>$("#cycleFormPanel").classList.remove("hidden"));
+  $("#closeCycleForm").addEventListener("click",()=>$("#cycleFormPanel").classList.add("hidden"));
+  $("#cancelCycleForm").addEventListener("click",()=>$("#cycleFormPanel").classList.add("hidden"));
+  $("#stateFilter").addEventListener("change",renderCycles);$("#areaFilter").addEventListener("change",renderCycles);
+  $("#closeDetail").addEventListener("click",()=>$("#cycleDetailPanel").classList.add("hidden"));
+  $("#closeResult").addEventListener("click",()=>$("#resultDialog").classList.add("hidden"));
+  $("#cancelResult").addEventListener("click",()=>$("#resultDialog").classList.add("hidden"));
+  populateAreas();
+  api("/api/evolution/overview").then(()=>{showApp();refresh();}).catch(()=>showLogin());
+})();
