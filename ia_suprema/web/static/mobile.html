@@ -28,6 +28,16 @@ textarea{resize:none;min-height:48px;max-height:130px;padding:12px;background:#0
 #send{align-self:end;min-height:48px}
 #logout{margin-left:auto;padding:8px 10px;font-size:12px;background:transparent;border-color:var(--line)}
 #loginError{color:#ffaaa8;min-height:20px}
+form#composer{display:grid;grid-template-columns:1fr;gap:8px;padding-top:10px;border-top:1px solid var(--line)}
+.attach-row{display:flex;align-items:center;gap:10px;min-height:34px;color:var(--muted);font-size:12px}
+.attach-button{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:9px;padding:7px 11px;color:var(--text);background:#101c29;font-weight:600}
+#imageInput{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+#attachmentName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#imagePreview{display:none;margin:0 0 8px;padding:8px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+#imagePreview img{display:block;max-width:100%;max-height:190px;object-fit:contain;border-radius:8px}
+#imagePreview button{margin-top:7px;padding:6px 10px;font-size:12px}
+.composer-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+@media(max-width:420px){.composer-row{grid-template-columns:minmax(0,1fr) auto}#send{padding:10px 12px}}
 </style>
 </head>
 <body>
@@ -42,7 +52,11 @@ textarea{resize:none;min-height:48px;max-height:130px;padding:12px;background:#0
 <section id="chat">
 <div id="log" aria-live="polite"></div>
 <div class="notice" id="notice" role="status"></div>
-<form id="composer"><textarea id="message" rows="1" maxlength="3000" placeholder="Converse com a Luma…" required></textarea><button id="send" type="submit">Enviar</button></form>
+<form id="composer">
+<div id="imagePreview" aria-live="polite"></div>
+<div class="attach-row"><label class="attach-button" for="imageInput">＋ Enviar imagem</label><input id="imageInput" type="file" accept="image/png,image/jpeg,image/webp"><span id="attachmentName">PNG, JPEG ou WebP · até 8 MiB</span></div>
+<div class="composer-row"><textarea id="message" rows="1" maxlength="3000" placeholder="Converse com a Luma…"></textarea><button id="send" type="submit">Enviar</button></div>
+</form>
 </section>
 </main>
 <script>
@@ -51,14 +65,19 @@ const api=async(path,options={})=>{const r=await fetch(path,{credentials:"same-o
 let busy=false;
 let lastHistorySignature="";
 let syncTimer=null;
+let previewUrl=null;
 function add(role,text,scroll=true){const el=document.createElement("div");el.className="msg "+role;el.textContent=text;$("log").append(el);if(scroll)$("log").scrollTop=$("log").scrollHeight}
 function renderHistory(messages){const signature=JSON.stringify(messages||[]);if(signature===lastHistorySignature)return false;const nearBottom=$("log").scrollHeight-$("log").scrollTop-$("log").clientHeight<90;$("log").replaceChildren();for(const m of messages||[])add(m.role==="user"?"user":"assistant",m.content,false);lastHistorySignature=signature;if(nearBottom)$("log").scrollTop=$("log").scrollHeight;return true;}
 async function refreshHistory(force=false){if(busy&&!force)return;const d=await api("/api/luma/history");const changed=renderHistory(d.messages||[]);if(changed&&!busy&&($("notice").textContent.startsWith("Ação aguardando")||$("notice").textContent.startsWith("Reconectando")))$("notice").textContent="";}
 function startSync(){if(syncTimer!==null)clearInterval(syncTimer);syncTimer=setInterval(()=>{if(document.hidden||busy)return;refreshHistory().catch(()=>{$("notice").textContent="Reconectando à Luma…";});},1500);}
-function connected(){ $("login").style.display="none";$("chat").style.display="flex";$("logout").hidden=false; }
+function connected(){$("login").style.display="none";$("chat").style.display="flex";$("logout").hidden=false;}
 async function load(){const d=await api("/api/luma/history");renderHistory(d.messages||[]);connected();startSync();}
+function clearImage(){if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}$("imageInput").value="";$("imagePreview").replaceChildren();$("imagePreview").style.display="none";$("attachmentName").textContent="PNG, JPEG ou WebP · até 8 MiB";}
+function selectedImage(){return $("imageInput").files&&$("imageInput").files[0]||null;}
+$("imageInput").addEventListener("change",()=>{const file=selectedImage();if(!file){clearImage();return;}if(!["image/png","image/jpeg","image/webp"].includes(file.type)){clearImage();$("notice").textContent="Formato não aceito. Escolha PNG, JPEG ou WebP.";return;}if(file.size>8*1024*1024){clearImage();$("notice").textContent="A imagem ultrapassa o limite de 8 MiB.";return;}if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=URL.createObjectURL(file);const img=document.createElement("img");img.src=previewUrl;img.alt="Prévia da imagem anexada";const remove=document.createElement("button");remove.type="button";remove.textContent="Remover imagem";remove.addEventListener("click",clearImage);$("imagePreview").replaceChildren(img,remove);$("imagePreview").style.display="block";$("attachmentName").textContent=file.name;});
+function readImage(file){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(new Error("Não consegui ler a imagem do celular."));reader.onload=()=>{const result=String(reader.result||"");const comma=result.indexOf(",");if(comma<0)return reject(new Error("Imagem inválida."));resolve(result.slice(comma+1));};reader.readAsDataURL(file);});}
 $("loginForm").addEventListener("submit",async e=>{e.preventDefault();$("loginError").textContent="Conectando…";try{await api("/api/login",{method:"POST",body:JSON.stringify({password:$("password").value})});await load();$("password").value="";}catch(err){$("loginError").textContent=err.message;}});
-$("composer").addEventListener("submit",async e=>{e.preventDefault();const message=$("message").value.trim();if(!message||busy)return;busy=true;$("send").disabled=true;$("message").disabled=true;$("message").value="";add("user",message);$("notice").textContent="Luma está processando…";try{const result=await api("/api/luma/chat",{method:"POST",body:JSON.stringify({message})});await refreshHistory(true);$("notice").textContent=result.kind==="action"?"Ação aguardando autorização no notebook.":"Conversa sincronizada.";}catch(err){await refreshHistory(true).catch(()=>{});$("notice").textContent="Não consegui concluir: "+err.message;}finally{busy=false;$("send").disabled=false;$("message").disabled=false;$("message").focus();}});
+$("composer").addEventListener("submit",async e=>{e.preventDefault();const message=$("message").value.trim();const file=selectedImage();if((!message&&!file)||busy)return;busy=true;$("send").disabled=true;$("message").disabled=true;$("imageInput").disabled=true;const oldMessage=$("message").value;$("message").value="";$("notice").textContent="Enviando para a Luma…";try{const payload={message};let visible=message||"Analise a imagem anexada.";if(file){payload.image_base64=await readImage(file);payload.image_mime=file.type;payload.image_name=file.name;visible+="\n[Imagem anexada: "+file.name+"]";}add("user",visible);$("notice").textContent="Luma está analisando…";const result=await api("/api/luma/chat",{method:"POST",body:JSON.stringify(payload)});clearImage();await refreshHistory(true);$("notice").textContent=result.kind==="action"?"Ação aguardando autorização no notebook.":"Conversa sincronizada.";}catch(err){if($("message").value==="")$("message").value=oldMessage;await refreshHistory(true).catch(()=>{});$("notice").textContent="Não consegui concluir: "+err.message;}finally{busy=false;$("send").disabled=false;$("message").disabled=false;$("imageInput").disabled=false;$("message").focus();}});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)refreshHistory().catch(()=>{});});
 $("logout").addEventListener("click",async()=>{if(syncTimer!==null)clearInterval(syncTimer);try{await api("/api/logout",{method:"POST",body:"{}"});}finally{location.reload();}});
 </script>
