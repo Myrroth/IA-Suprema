@@ -104,6 +104,39 @@ def normalize_key(value: str) -> tuple[tuple[int, ...], int]:
     )
 
 
+
+def check_gstreamer_elements() -> None:
+    """Fail early with the exact Arch package when a required GStreamer element is missing."""
+    inspector = shutil.which("gst-inspect-1.0")
+    if not inspector:
+        raise RuntimeError(
+            "O GStreamer está incompleto: não encontrei gst-inspect-1.0. "
+            "Instale o pacote 'gstreamer' com 'sudo pacman -S --needed gstreamer'."
+        )
+
+    for element, package in (
+        ("pipewiresrc", "gst-plugin-pipewire"),
+        ("jpegenc", "gst-plugins-good"),
+    ):
+        try:
+            result = subprocess.run(
+                [inspector, element], capture_output=True, text=True,
+                timeout=8, check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(
+                f"A verificação do elemento GStreamer '{element}' excedeu o tempo limite."
+            ) from exc
+        if result.returncode != 0:
+            raise RuntimeError(
+                f"O GStreamer não encontrou o elemento obrigatório '{element}'. "
+                f"No CachyOS/Arch, instale o pacote '{package}' e reconstrua o registro "
+                "de plugins com:\n"
+                f"sudo pacman -S --needed {package}\n"
+                "rm -f ~/.cache/gstreamer-1.0/registry.*.bin\n"
+                f"gst-inspect-1.0 {element}"
+            )
+
 class DesktopPortal:
     """On-demand Wayland screen capture and explicitly granted desktop input.
 
@@ -372,9 +405,10 @@ class DesktopPortal:
         gst = shutil.which("gst-launch-1.0")
         if not gst:
             raise RuntimeError(
-                "O GStreamer não está instalado. No CachyOS/Arch, instale gst-plugin-pipewire "
-                "e gst-plugins-base."
+                "O GStreamer não está instalado. No CachyOS/Arch, instale os pacotes "
+                "'gstreamer', 'gst-plugins-base', 'gst-plugins-good' e 'gst-plugin-pipewire'."
             )
+        check_gstreamer_elements()
         if self._pipewire_fd is None or self._stream_id is None or self._image_size is None:
             raise RuntimeError("A sessão de captura não está pronta.")
         width, height = self._image_size
