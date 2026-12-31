@@ -503,7 +503,7 @@ class TerminalInterfaceTests(unittest.TestCase):
             self.assertEqual(memory.chat_history(), [])
             self.assertEqual(len(memory.conversations()), 1)
             self.assertEqual(memory.recall("preferência"), "respostas diretas")
-            self.assertIn("preservada", app.messages[-1].text)
+            self.assertIn("preservados", app.messages[-1].text)
 
     def test_conversations_command_lists_and_restores_an_archive(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -517,7 +517,8 @@ class TerminalInterfaceTests(unittest.TestCase):
             app.status = "PRONTA"
 
             app._handle_local_command("/conversas")
-            self.assertIn(archived["id"], app.messages[-1].text)
+            self.assertTrue(app.conversation_browser)
+            self.assertEqual(app.conversation_items[0]["title"], "Como funciona o Git?")
             app._handle_local_command("/resume " + archived["id"])
             self.assertEqual(len(memory.chat_history()), 2)
             self.assertIn("restaurada", app.messages[-1].text)
