@@ -72,6 +72,18 @@ class SharedMemoryStore:
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
                 CREATE INDEX IF NOT EXISTS events_task_idx ON task_events(task_id,id);
+                CREATE TABLE IF NOT EXISTS agent_outcomes(
+                    agent_id TEXT NOT NULL, category TEXT NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    completed INTEGER NOT NULL DEFAULT 0,
+                    verified INTEGER NOT NULL DEFAULT 0,
+                    failed INTEGER NOT NULL DEFAULT 0,
+                    total_ms REAL NOT NULL DEFAULT 0,
+                    last_duration_ms REAL NOT NULL DEFAULT 0,
+                    last_outcome TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY(agent_id,category)
+                );
                 CREATE TABLE IF NOT EXISTS missions(
                     id TEXT PRIMARY KEY, goal TEXT NOT NULL, state TEXT NOT NULL,
                     plan_json TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '',
@@ -439,8 +451,66 @@ class SharedMemoryStore:
             )
         return self.mission(mission_id)
 
+    def record_agent_outcome(
+        self, agent_id: str, category: str, duration_ms: float,
+        *, completed: bool, verified: bool,
+    ) -> None:
+        agent = str(agent_id).strip().casefold()
+        kind = str(category).strip().casefold()
+        if not agent or len(agent) > 40 or kind not in {
+            "coding", "research", "testing", "documentation", "general"
+        }:
+            return
+        try:
+            elapsed = min(1_800_000.0, max(0.0, float(duration_ms)))
+        except (TypeError, ValueError):
+            return
+        outcome = "verified" if verified else ("completed" if completed else "failed")
+        for scope in {kind, "all"}:
+            with self._connect() as db:
+                db.execute(
+                    """INSERT INTO agent_outcomes(
+                        agent_id,category,attempts,completed,verified,failed,
+                        total_ms,last_duration_ms,last_outcome
+                    ) VALUES(?,?,1,?,?,?,?,?,?)
+                    ON CONFLICT(agent_id,category) DO UPDATE SET
+                        attempts=agent_outcomes.attempts+1,
+                        completed=agent_outcomes.completed+excluded.completed,
+                        verified=agent_outcomes.verified+excluded.verified,
+                        failed=agent_outcomes.failed+excluded.failed,
+                        total_ms=agent_outcomes.total_ms+excluded.total_ms,
+                        last_duration_ms=excluded.last_duration_ms,
+                        last_outcome=excluded.last_outcome,
+                        updated_at=CURRENT_TIMESTAMP""",
+                    (
+                        agent, scope, int(completed), int(verified),
+                        int(not completed), elapsed, elapsed, outcome,
+                    ),
+                )
+
+    def agent_metrics(self, category: str = "all") -> list[dict[str, Any]]:
+        if category not in {"all", "coding", "research", "testing", "documentation", "general"}:
+            raise ValueError("Categoria de métricas inválida.")
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT agent_id,category,attempts,completed,verified,failed,
+                          total_ms,last_duration_ms,last_outcome,updated_at
+                   FROM agent_outcomes WHERE category=?
+                   ORDER BY agent_id""",
+                (category,),
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            attempts = max(1, int(item["attempts"]))
+            item["verified_rate"] = round(item["verified"] / attempts, 4)
+            item["completion_rate"] = round(item["completed"] / attempts, 4)
+            item["average_ms"] = round(item["total_ms"] / attempts, 1)
+            result.append(item)
+        return result
+
     def add_permission(self, pid: str, task_id: str, provider: str, method: str,
-                       payload: dict[str, Any]) -> None:
+                       payload: dict[str, Any]) -> None
         with self._connect() as db:
             db.execute("INSERT INTO permissions(id,task_id,provider,method,payload) VALUES(?,?,?,?,?)",
                        (pid, task_id, provider, method, json.dumps(payload, ensure_ascii=False)))
