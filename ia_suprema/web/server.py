@@ -466,7 +466,7 @@ def create_app(
             status["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             status_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             temporary = status_path.with_name(status_path.name + ".tmp")
-            temporary.write_text(json.dumps(status, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+            temporary.write_text(json.dumps(status, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             os.chmod(temporary, 0o600)
             temporary.replace(status_path)
         status["active"] = active
@@ -476,7 +476,7 @@ def create_app(
         status_path = APP_DATA_DIR / "evolution" / "runner_status.json"
         status_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         temporary = status_path.with_name(status_path.name + ".tmp")
-        temporary.write_text(json.dumps(status, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+        temporary.write_text(json.dumps(status, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         os.chmod(temporary, 0o600)
         temporary.replace(status_path)
 
@@ -523,12 +523,13 @@ def create_app(
             log_handle.close()
         app.state.evolution_process = process
         status = evolution_runner_snapshot()
+        previous_pid = status.get("pid")
         status.update({
             "pid": process.pid,
             "cycles_requested": payload.max_cycles,
             "log_path": str(log_path),
         })
-        if status.get("state") not in {"running", "completed", "failed"}:
+        if previous_pid != process.pid:
             status["state"] = "starting"
             status["message"] = "Iniciando executor autônomo."
         save_evolution_runner_status(status)
