@@ -99,6 +99,9 @@ def load_restore_token() -> str | None:
 
 def store_restore_token(token: str) -> None:
     safe_token = _validate_token(token)
+    # The XDG token is single-use. Remove the consumed token first so duplicate
+    # Secret Service items cannot make a later lookup return stale credentials.
+    clear_restore_token()
     result = _run_secret_tool("store", token=safe_token)
     if result.returncode != 0:
         raise RuntimeError(
