@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import base64
 import curses
 import queue
