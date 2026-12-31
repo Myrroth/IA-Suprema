@@ -45,3 +45,10 @@ O lançador exige cgroup v2 e systemd do usuário, aplicando MemoryHigh=3584M, M
 
 ## Limites da primeira versão
 As ferramentas são validadas por allowlist; autonomia contínua executa um subconjunto local sem confirmação por etapa. Shell genérico, sudo, exclusão permanente, compras e envio externo não são concedidos. Ações que removem dados ou não pertencem à allowlist autônoma continuam protegidas.
+
+
+## Anexos enviados pelo celular
+
+A página HTTPS `/mobile` aceita um arquivo por mensagem. O servidor valida MIME, extensão, assinatura e tamanho antes de processar: até 16 MiB no total e 8 MiB para imagens. Imagens são encaminhadas ao modelo visual local; documentos TXT/Markdown/CSV/JSON, DOCX e PDFs são extraídos para texto (PDF até 25 páginas); áudio é convertido e transcrito com Whisper local até 120 segundos, desde que haja pelo menos 1 GiB livre no cgroup; vídeo é limitado a 90 segundos e gera apenas um quadro de amostra, não análise integral de movimento nem transcrição da trilha sonora. A extração de PDF exige poppler; áudio/vídeo exigem ffmpeg.
+
+O arquivo original é processado em diretório temporário com modo 0700, arquivo modo 0600 e removido ao fim da requisição. O conteúdo extraído é identificado como dado de arquivo não confiável. O histórico pode guardar o texto extraído/transcrição, mas não mantém uma cópia persistente do arquivo binário. Use HTTPS e a senha do servidor; não exponha o serviço à internet pública.
