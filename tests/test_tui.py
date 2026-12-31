@@ -816,5 +816,82 @@ class TerminalInterfaceTests(unittest.TestCase):
 
             app.voice_controller.speak.assert_called_once_with("Resposta sincronizada.")
 
+
+    def test_slash_command_palette_filters_and_completes_commands(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.input_buffer = "/tel"
+        app.command_palette_index = 0
+        matches = app._command_palette_items()
+        self.assertEqual([item[0] for item in matches], ["/tela"])
+        self.assertTrue(app._complete_selected_command())
+        self.assertEqual(app.input_buffer, "/tela ")
+
+    def test_conversation_browser_opens_and_restores_the_selected_archive(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
+            memory.record_chat_message("user", "Primeira conversa sobre Python.")
+            memory.record_chat_message("assistant", "Vamos falar de Python.")
+            older = memory.clear_active()
+            memory.record_chat_message("user", "Segunda conversa sobre CachyOS.")
+            memory.record_chat_message("assistant", "Vamos falar de CachyOS.")
+            memory.clear_active()
+
+            app = TerminalLuma.__new__(TerminalLuma)
+            app.memory = memory
+            app.messages = []
+            app.status = "PRONTA"
+            app._handle_local_command("/conversas")
+            self.assertTrue(app.conversation_browser)
+            self.assertEqual(len(app.conversation_items), 2)
+            self.assertNotIn(older["id"], "\n".join(item["title"] for item in app.conversation_items))
+
+            app._handle_conversation_browser_key(curses.KEY_DOWN)
+            app._handle_conversation_browser_key("\n")
+            self.assertFalse(app.conversation_browser)
+            self.assertEqual(memory.chat_history()[0]["content"], "Primeira conversa sobre Python.")
+            self.assertIn("Conversa aberta", app.messages[-1].text)
+
+    def test_conversation_delete_requires_confirmation_and_removes_only_selected_archive(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
+            memory.record_chat_message("user", "Conversa que deve permanecer.")
+            keep = memory.clear_active()
+            memory.record_chat_message("user", "Conversa para excluir.")
+            remove = memory.clear_active()
+            app = TerminalLuma.__new__(TerminalLuma)
+            app.memory = memory
+            app.messages = []
+            app.status = "PRONTA"
+
+            app._handle_local_command("/conversas delete")
+            self.assertTrue(app.conversation_browser)
+            self.assertEqual(app.conversation_browser_mode, "delete")
+            app._handle_conversation_browser_key("\n")
+            self.assertTrue(app.conversation_delete_confirm)
+            app._handle_conversation_browser_key("n")
+            self.assertFalse(app.conversation_delete_confirm)
+            self.assertEqual(len(memory.conversations()), 2)
+
+            app._handle_conversation_browser_key("\n")
+            app._handle_conversation_browser_key("y")
+            self.assertEqual([item["id"] for item in memory.conversations()], [keep["id"]])
+            self.assertEqual(memory.archived_chat_history(remove["id"]), [])
+            self.assertIn("excluída permanentemente", app.messages[-1].text)
+
+    def test_clear_archives_with_a_readable_title_without_showing_internal_id(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
+            memory.record_chat_message("user", "Quero organizar meus estudos.")
+            app = TerminalLuma.__new__(TerminalLuma)
+            app.memory = memory
+            app.messages = []
+            app.status = "PRONTA"
+
+            app._handle_local_command("/clear")
+
+            self.assertIn("Quero organizar meus estudos.", app.messages[-1].text)
+            self.assertIn("/conversas", app.messages[-1].text)
+            self.assertNotIn(memory.conversations()[0]["id"], app.messages[-1].text)
+
 if __name__ == "__main__":
     unittest.main()
