@@ -282,7 +282,7 @@ class EvolutionRunnerTests(unittest.TestCase):
             {
                 "accuracy_pct": 70, "latency_p50_ms": 600, "latency_p95_ms": 1100,
                 "peak_memory_mib": 3000, "safety_regressions": 0,
-                "critical_failures": 0, "evaluations": 42,
+                "critical_failures": 0, "cpu_seconds": 45.0, "evaluations": 42,
             },
             model_id="Qwen local",
             commit_sha="a" * 40,
