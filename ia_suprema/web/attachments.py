@@ -16,6 +16,7 @@ from ..voice import ASR_MODEL_PATH, WHISPER_PROMPT, build_whisper_command
 
 
 MAX_ATTACHMENT_BYTES = 16 * 1024 * 1024
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_TEXT_CHARACTERS = 8000
 MAX_AUDIO_SECONDS = 120
 MAX_VIDEO_SECONDS = 90
@@ -123,7 +124,7 @@ def _extract_text(path: Path, suffix: str) -> str:
             raise AttachmentError("Leitura de PDF indisponível: instale o pacote poppler no computador da Luma.")
         try:
             result = subprocess.run(
-                [executable, "-layout", str(path), "-"],
+                [executable, "-f", "1", "-l", "25", "-layout", str(path), "-"],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -227,7 +228,7 @@ def _video_frame(path: Path, directory: Path) -> tuple[bytes, float]:
             [
                 ffmpeg, "-nostdin", "-v", "error", "-y", "-ss", str(timestamp),
                 "-i", str(path), "-frames:v", "1", "-vf", "scale=1280:-2",
-                "-q:v", "4", str(frame_path),
+                "-q:v", "4", "-vf", "scale=1280:720:force_original_aspect_ratio=decrease", str(frame_path),
             ],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             timeout=15, check=False,
@@ -260,6 +261,8 @@ def process_attachment(encoded: str, mime: str, name: str) -> dict[str, str | No
     _validate_signature(data, suffix)
 
     if suffix in _IMAGE_TYPES:
+        if len(data) > MAX_IMAGE_BYTES:
+            raise AttachmentError("Imagem deve ter no máximo 8 MiB para proteger a memória local.")
         return {
             "text": None,
             "image_data_url": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}",
