@@ -1105,7 +1105,7 @@ class TerminalLuma:
             if action.get("tool") == "delegate_code_task" else "Argumentos:"
         )
         user_summary = str(action.get("user_summary", "")).strip()
-        summary_prefix = f"{user_summary}\\n\\n" if user_summary else ""
+        summary_prefix = f"{user_summary}\n\n" if user_summary else ""
         self.messages.append(ChatLine(
             "action",
             summary_prefix
