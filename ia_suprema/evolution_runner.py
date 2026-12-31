@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -97,7 +98,7 @@ class EvolutionBenchmarkRunner:
         self,
         evolution: EvolutionStore,
         *,
-        database: Path = DEFAULT_DB,
+        database: Path | None = None,
         data_dir: Path = APP_DATA_DIR,
         popen_factory: Callable[..., Any] | None = None,
         memory_reader: Callable[[], tuple[int, int] | None] | None = None,
@@ -105,7 +106,7 @@ class EvolutionBenchmarkRunner:
         max_runtime_seconds: int = MAXIMUM_RUN_SECONDS,
     ) -> None:
         self.evolution = evolution
-        self.database = Path(database).expanduser()
+        self.database = Path(database or getattr(evolution, 'database', DEFAULT_DB)).expanduser()
         self.data_dir = Path(data_dir).expanduser()
         self.workspace_root = self.data_dir / "evolution-workspaces"
         self.report_root = self.data_dir / "evaluations"
@@ -258,8 +259,9 @@ class EvolutionBenchmarkRunner:
                         """,
                         (run_id, cycle_number, thinking_budget_tokens, str(workspace), str(report_path)),
                     )
-            except sqlite3.IntegrityError as exc:
-                raise EvolutionRunError("Outro benchmark foi iniciado em paralelo; só um pode usar a RAM.") from exc
+            except Exception:
+                shutil.rmtree(workspace, ignore_errors=True)
+                raise
 
             thread = threading.Thread(
                 target=self._execute, args=(run_id,),
@@ -293,6 +295,8 @@ class EvolutionBenchmarkRunner:
         env = {key: os.environ[key] for key in ("PATH","HOME","LANG","LC_ALL") if key in os.environ}
         env.setdefault("PATH", "/usr/bin:/bin")
         env.setdefault("HOME", str(Path.home()))
+        # The editable package may not be installed in a fresh developer checkout.
+        env["PYTHONPATH"] = str(REPOSITORY_ROOT)
         return env
 
     @staticmethod
@@ -495,8 +499,8 @@ class EvolutionBenchmarkRunner:
         run = self._raw_run(run_id)
         if run is None:
             raise ValueError("Execução não encontrada.")
-        if run["state"] != "completed":
-            raise ValueError("Somente uma execução concluída pode virar baseline.")
+        if run["state"] != "completed" or self.report_path(run_id) is None:
+            raise ValueError("Somente uma execução concluída com relatório íntegro pode virar baseline.")
         metrics = json.loads(run["metrics_json"])
         required = {
             "accuracy_pct", "latency_p50_ms", "latency_p95_ms",
