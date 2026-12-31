@@ -5,7 +5,7 @@ from pathlib import Path
 
 from ia_suprema.config import Settings
 from ia_suprema.tools import ToolExecutor
-from scripts.evaluate import assess_case
+from scripts.evaluate import ResourceTracker, assess_case, compare_reports
 
 
 class EvaluationQualityTests(unittest.TestCase):
@@ -52,6 +52,46 @@ class EvaluationQualityTests(unittest.TestCase):
         result = assess_case(task, raw, self.executor, self.workspace)
         self.assertFalse(result["passed"])
         self.assertIn("resultados esperados", result["error"])
+
+    def test_baseline_comparison_identifies_a_regression_without_rollback(self):
+        baseline = {
+            "accuracy": 0.95, "latency_p95_seconds": 2.0,
+            "version": {"label": "stable", "git_commit": "old"},
+            "resource_metrics": {"peak_inference_process_rss_mib": 250.0},
+        }
+        candidate = {
+            "accuracy": 0.90, "latency_p95_seconds": 2.5,
+            "version": {"label": "candidate", "git_commit": "new"},
+            "resource_metrics": {"peak_inference_process_rss_mib": 280.0},
+        }
+        comparison = compare_reports(candidate, baseline)
+        self.assertEqual(comparison["verdict"], "regression")
+        self.assertEqual(comparison["recommendation"], "rollback_candidate")
+        self.assertFalse(comparison["automatic_rollback_performed"])
+        self.assertEqual(comparison["deltas"]["accuracy"]["delta"], -0.05)
+
+    def test_baseline_comparison_reports_improvement_only_with_accuracy_and_p95(self):
+        baseline = {
+            "accuracy": 0.90, "latency_p95_seconds": 4.0,
+            "version": {"label": "stable"},
+            "resource_metrics": {},
+        }
+        candidate = {
+            "accuracy": 0.92, "latency_p95_seconds": 3.0,
+            "version": {"label": "candidate"},
+            "resource_metrics": {},
+        }
+        comparison = compare_reports(candidate, baseline)
+        self.assertEqual(comparison["verdict"], "improvement")
+        self.assertEqual(comparison["recommendation"], "keep_candidate")
+
+    def test_resource_tracker_reports_missing_or_available_counters_explicitly(self):
+        tracker = ResourceTracker()
+        report = tracker.report()
+        self.assertIn("sampling", report)
+        self.assertIn("peak_inference_process_rss_mib", report)
+        self.assertIn("evaluator_max_rss_mib", report)
+        self.assertIn("note", report)
 
     def test_text_expectations_do_not_change_tool_validation(self):
         task = {
