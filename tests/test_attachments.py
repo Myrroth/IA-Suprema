@@ -171,7 +171,7 @@ class AttachmentProcessingTests(unittest.TestCase):
                 result = attachments.process_attachment(self.encode(video), "video/webm", "com-audio.webm")
         self.assertIn("Transcrição local da faixa de áudio", str(result["text"]))
         self.assertIn("fala identificada no vídeo", str(result["text"]))
-        self.assertNotIn("audio", str(result["note"]).casefold())
+        self.assertIn("Montagem de até quatro quadros", str(result["note"]))
         self.assertEqual([call[0] for call in calls], [
             "/usr/bin/ffprobe", "/usr/bin/ffmpeg", "/usr/bin/ffprobe",
             "/usr/bin/ffmpeg", "/usr/bin/whisper-cli",
@@ -194,7 +194,7 @@ class AttachmentProcessingTests(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 0, b"", b"")
             with patch.object(attachments, "ASR_MODEL_PATH", model), \
                  patch.object(attachments.shutil, "which", side_effect=lambda name: "/usr/bin/" + name), \
-                 patch("ia_suprema.memory_monitor.read_memory_stats", return_value=(3 * 1024**3, 4 * 1024**3)), \
+                 patch("ia_suprema.memory_monitor.read_memory_stats", return_value=(int(3.5 * 1024**3), 4 * 1024**3)), \
                  patch.object(attachments.subprocess, "run", side_effect=fake_run) as run:
                 result = attachments.process_attachment(self.encode(video), "video/webm", "video.webm")
         self.assertIn("faixa de áudio não foi transcrita", str(result["text"]))
