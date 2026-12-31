@@ -118,6 +118,7 @@ O primeiro núcleo está implementado na branch do protótipo web: memória expl
 - [x] Expor consulta autenticada de missões para terminal e interface móvel.
 - [x] Permitir que o celular solicite retomada de missão; a TUI confirma Y/N e mantém aprovações dos agentes no notebook.
 - [x] Permitir que o celular envie novo objetivo; o modelo local gera 2–8 etapas, a TUI apresenta o plano e só cria/executa após Y, com associação atômica do pedido à missão.
+- [x] Exibir resultados/erros/IDs de implementação e revisão no painel móvel, consultar relatórios autenticados e baixar os diffs registrados sem expor caminhos de worktree.
 - [ ] Executar missão real no Acer/CachyOS com Codex/Goose e revisar o fluxo de permissões no terminal.
 - [ ] Validar retomada após interromper o serviço durante uma tarefa real.
 - [ ] Permitir compartilhamento explícito de artefatos entre etapas de implementação sem remover o isolamento de worktrees.

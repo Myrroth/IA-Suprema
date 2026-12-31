@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -271,6 +272,54 @@ class LumaWebServiceTests(unittest.TestCase):
         self.assertIn(
             ("/api/internal/luma/mission-start-requests/{request_id}", frozenset({"PATCH"})),
             routes,
+        )
+
+
+    def test_mobile_task_report_omits_private_worktree_paths_and_bounds_evidence(self):
+        from ia_suprema.web.server import _safe_public_task_report
+        task = {
+            "id": "a" * 12,
+            "agent_id": "codex",
+            "requested_agent": "auto",
+            "state": "completed",
+            "diff_check": "passed",
+            "result": "resultado verificável",
+            "error": "",
+            "workspace": "/home/private/IA-Suprema",
+            "worktree": "/home/private/IA-Suprema/.suprema-worktrees/secret",
+            "diff": "diff --git a/app.py b/app.py",
+            "events": [
+                {
+                    "kind": "completed",
+                    "payload": {"verification_passed": True, "authorization": "secret-token"},
+                    "created_at": "now",
+                },
+            ],
+        }
+        report = _safe_public_task_report(task)
+        self.assertEqual(report["task_id"], "a" * 12)
+        self.assertEqual(report["diff_check"], "passed")
+        self.assertTrue(report["has_patch"])
+        self.assertNotIn("workspace", report)
+        self.assertNotIn("worktree", report)
+        self.assertNotIn("/home/private", json.dumps(report))
+        self.assertNotIn("secret-token", json.dumps(report))
+
+    def test_task_evidence_and_patch_download_routes_are_registered(self):
+        from unittest.mock import MagicMock
+        with patch("ia_suprema.web.server.ensure_internal_token", return_value="internal-token"), \
+             patch("ia_suprema.web.server.BrainService", return_value=MagicMock()), \
+             patch("ia_suprema.web.luma.LumaWebService", return_value=MagicMock()):
+            app = create_app(manager=FakeManager("."), mobile_store=MagicMock())
+        routes = {
+            (route.path, frozenset(getattr(route, "methods", set()) or set()))
+            for route in app.routes
+        }
+        self.assertIn(
+            ("/api/brain/tasks/{task_id}/report", frozenset({"GET"})), routes
+        )
+        self.assertIn(
+            ("/api/brain/tasks/{task_id}/patch", frozenset({"GET"})), routes
         )
 
 if __name__ == "__main__":

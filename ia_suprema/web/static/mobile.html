@@ -40,6 +40,11 @@ textarea{resize:none;min-height:48px;max-height:130px;padding:12px;background:#0
 .missionCard strong{display:block;font-size:12px;overflow-wrap:anywhere}
 .missionMeta{font-size:11px;color:var(--muted);margin-top:3px}
 .missionStep{font-size:11px;color:var(--muted);padding-top:4px;overflow-wrap:anywhere}
+.missionEvidence{margin-top:8px;padding:8px;border:1px solid var(--line);border-radius:9px;background:#0b1521}
+.missionEvidence summary{font-size:11px;color:var(--accent);cursor:pointer}
+.missionEvidence pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;margin:7px 0;font:11px/1.45 ui-monospace,monospace;color:var(--text)}
+.taskEvidence{margin-top:8px;padding-top:7px;border-top:1px solid var(--line)}
+.taskEvidence button,.taskEvidence a{display:inline-block;margin:4px 6px 2px 0;padding:6px 8px;font-size:10px;border:1px solid var(--line);border-radius:8px;background:#101c29;color:var(--text);text-decoration:none}
 .missionAction{margin-top:9px;padding:7px 10px;font-size:11px;border-color:#39717a;background:#142b38}
 .missionAction:disabled{opacity:.65;cursor:default}
 .missionEmpty{font-size:12px;color:var(--muted)}
@@ -139,7 +144,64 @@ async function refreshMissions(){
   card.append(meta);
   for(const step of (mission.steps||[]).slice(0,8)){
    const line=document.createElement("div");line.className="missionStep";
-   line.textContent=(step.position+1)+". ["+step.state+"] "+step.title;card.append(line);
+   line.textContent=(step.position+1)+". ["+step.state+"] "+step.title
+    +(step.kind?" · "+step.kind:"");card.append(line);
+   if(step.error){
+    const error=document.createElement("div");error.className="missionStep";
+    error.textContent="Pendência: "+String(step.error).slice(0,1200);card.append(error);
+   }
+   if(step.result){
+    const evidence=document.createElement("details");evidence.className="missionEvidence";
+    const summary=document.createElement("summary");summary.textContent="Ver resultado da etapa";evidence.append(summary);
+    const output=document.createElement("pre");
+    let resultText=String(step.result);
+    try{resultText=JSON.stringify(JSON.parse(resultText),null,2);}catch(_){}
+    output.textContent=resultText.slice(0,5000)+(resultText.length>5000?"\n… resultado truncado no painel; consulte o relatório completo.":"");
+    evidence.append(output);card.append(evidence);
+   }
+   const linkedTasks=[
+    ["implementation_task_id","Implementação"],
+    ["review_task_id","Revisão independente"]
+   ];
+   for(const [field,label] of linkedTasks){
+    const taskId=String(step[field]||"");
+    if(!/^[0-9a-f]{12}$/i.test(taskId))continue;
+    const taskBox=document.createElement("section");taskBox.className="taskEvidence";
+    const taskLabel=document.createElement("div");taskLabel.className="missionMeta";
+    taskLabel.textContent=label+" · "+taskId;taskBox.append(taskLabel);
+    const load=document.createElement("button");load.type="button";load.textContent="Ver evidências";
+    const details=document.createElement("pre");details.hidden=true;
+    load.addEventListener("click",async()=>{
+     if(load.disabled)return;
+     if(!details.hidden){details.hidden=true;return;}
+     load.disabled=true;load.textContent="Carregando…";
+     try{
+      const response=await api("/api/brain/tasks/"+encodeURIComponent(taskId)+"/report");
+      const task=response.task||{};
+      const report=[
+       "Agente: "+(task.agent_id||"não informado"),
+       "Estado: "+(task.state||"desconhecido"),
+       "Verificação: "+(task.diff_check||"não informada"),
+       task.error?"Erro: "+task.error:"",
+       "",
+       task.result||"Sem relatório textual.",
+       ...(task.events||[]).slice(-6).map(event=>"\n["+event.kind+"] "+JSON.stringify(event.payload||{}))
+      ].filter(Boolean).join("\n");
+      details.textContent=report.slice(0,9000)+(report.length>9000?"\n… relatório truncado.":"");
+      details.hidden=false;
+      if(task.has_patch&&!taskBox.querySelector("a")){
+       const download=document.createElement("a");
+       download.href="/api/brain/tasks/"+encodeURIComponent(taskId)+"/patch";
+       download.download="luma-task-"+taskId+".patch";
+       download.textContent="Baixar diff .patch";
+       taskBox.append(download);
+      }
+     }catch(err){
+      details.textContent="Falha ao consultar evidências: "+err.message;details.hidden=false;
+     }finally{load.disabled=false;load.textContent="Ver evidências";}
+    });
+    taskBox.append(load,details);card.append(taskBox);
+   }
   }
   if(mission.summary){const summary=document.createElement("div");summary.className="missionStep";summary.textContent=mission.summary;card.append(summary);}
   if(["paused","failed","queued"].includes(mission.state)){

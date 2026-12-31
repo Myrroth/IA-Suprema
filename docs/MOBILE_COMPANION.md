@@ -32,6 +32,10 @@ O painel de missões em `/mobile` pode solicitar a retomada de missões pausadas
 
 O formulário **Nova missão** aceita um objetivo de até 4.000 caracteres e o registra no Cérebro. A TUI local chama o planejador do modelo local, gera entre duas e oito etapas com dependências válidas e exibe o plano completo para revisão. Nenhum agente auxiliar é iniciado durante o planejamento. Somente ao pressionar **Y** no terminal, a ferramenta `start_mission` cria a missão e inicia os agentes; a criação é associada ao pedido móvel na mesma transação SQLite, evitando duplicação se o serviço reiniciar após a confirmação. **N** registra a recusa. A lista no celular mostra o estado do pedido e o ID da missão criada. A aprovação de permissões dos agentes continua exclusivamente na TUI. Se o terminal fechar antes da criação, um pedido sem missão associada é recuperado após cinco minutos sem atualização; depois da criação, o vínculo e o ID da missão permanecem registrados e não voltam à fila de criação.
 
+## Resultados de missões e downloads
+
+No painel móvel, cada etapa exibe seu resultado e erro quando disponíveis. Os IDs de implementação e revisão abrem um relatório autenticado com agente, estado, verificação, resultado e eventos recentes. Quando a tarefa produziu um diff, o botão **Baixar diff .patch** baixa somente o patch registrado pelo Cérebro; ele não concede acesso a caminhos ou arquivos arbitrários do worktree. O diff pode ser aberto em um editor ou aplicado/revisado no notebook, mas não é integrado automaticamente.
+
 ## Anexos pelo companion nativo
 
 O botão **Anexar** usa `ACTION_OPEN_DOCUMENT` e permite ao usuário escolher um arquivo sem conceder acesso amplo ao armazenamento. O app lê o URI selecionado em uma única operação, aplica os limites locais (16 MiB por arquivo; 8 MiB para imagens) e envia o conteúdo pela conexão HTTPS autenticada para o mesmo endpoint de chat usado pelo navegador. O backend valida novamente extensão, MIME, assinatura e tamanho antes de processar o arquivo. Áudios são transcritos localmente; vídeos continuam limitados a um único quadro de amostra, sem alegação de compreensão temporal.
