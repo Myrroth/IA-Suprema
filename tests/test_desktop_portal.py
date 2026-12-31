@@ -76,8 +76,8 @@ class DesktopPortalHelpersTests(unittest.TestCase):
         self.assertIn("(10, 20) para (110, 120)", result)
         calls = portal._notify.await_args_list
         self.assertEqual(calls[0].args[0], "NotifyPointerMotionAbsolute")
-        self.assertEqual(calls[1].args, ("NotifyPointerButton", "iu", [1, 1]))
-        self.assertEqual(calls[-1].args, ("NotifyPointerButton", "iu", [1, 0]))
+        self.assertEqual(calls[1].args, ("NotifyPointerButton", "iu", [272, 1]))
+        self.assertEqual(calls[-1].args, ("NotifyPointerButton", "iu", [272, 0]))
         self.assertEqual(
             sum(1 for call in calls if call.args[0] == "NotifyPointerMotionAbsolute"),
             9,
