@@ -130,16 +130,16 @@ def _decode_luma_image(payload: LumaChatPayload) -> tuple[str | None, str | None
     if not raw or len(raw) > 8 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="A imagem deve ter no máximo 8 MiB.")
     detected = None
-    if raw.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
         detected = "image/png"
-    elif raw.startswith(b"\\xff\\xd8\\xff"):
+    elif raw.startswith(b"\xff\xd8\xff"):
         detected = "image/jpeg"
     elif len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
         detected = "image/webp"
     if detected != payload.image_mime:
         raise HTTPException(status_code=400, detail="O conteúdo da imagem não corresponde ao formato declarado.")
     name = Path(payload.image_name or "imagem").name
-    name = "".join(char for char in name if char.isprintable() and char not in "\\\\/")
+    name = "".join(char for char in name if char.isprintable() and char not in "\\/")
     name = name[:80] or "imagem"
     encoded = base64.b64encode(raw).decode("ascii")
     return f"data:{detected};base64,{encoded}", name
