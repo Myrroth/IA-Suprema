@@ -415,7 +415,6 @@ class TerminalLuma:
             "Esta ação veio do chat móvel. Revise e autorize ou recuse neste notebook.",
         ))
 
-    def _handle_local_command(self, prompt: str) -> bool:
     def _command_palette_items(self) -> list[tuple[str, str, str, bool]]:
         """Return command suggestions matching the slash command being typed."""
         if not self.input_buffer.startswith("/"):
@@ -524,7 +523,7 @@ class TerminalLuma:
                 self._confirm_delete_selected_conversation(True)
             elif isinstance(key, str) and key.casefold() == "n":
                 self._confirm_delete_selected_conversation(False)
-            elif key in ("\\n", "\\r", curses.KEY_ENTER):
+            elif key in ("\n", "\r", curses.KEY_ENTER):
                 self._confirm_delete_selected_conversation(True)
             return
         items = getattr(self, "conversation_items", [])
@@ -541,9 +540,10 @@ class TerminalLuma:
             self._ask_delete_selected_conversation()
         elif isinstance(key, str) and key.casefold() == "q":
             self._close_conversation_browser("Navegador de conversas fechado.")
-        elif key in ("\\x7f", "\\b") or key == curses.KEY_BACKSPACE:
+        elif key in ("\x7f", "\b") or key == curses.KEY_BACKSPACE:
             self._close_conversation_browser("Navegador de conversas fechado.")
 
+    def _handle_local_command(self, prompt: str) -> bool:
         """Handle terminal-only commands without sending them to the language model."""
         command, _, argument = prompt.strip().partition(" ")
         command = command.casefold()
@@ -784,7 +784,7 @@ class TerminalLuma:
             for name, usage, description, _expects_argument in COMMAND_DEFINITIONS:
                 suffix = f" {usage}" if usage else ""
                 lines.append(f"{name}{suffix} — {description}")
-            self.messages.append(ChatLine("system", "\\n".join(lines)))
+            self.messages.append(ChatLine("system", "\n".join(lines)))
             self.status = "PRONTA"
             return True
         self.messages.append(ChatLine("error", "Comando desconhecido. Digite /ajuda."))
@@ -813,7 +813,7 @@ class TerminalLuma:
         if self._escape_buffer:
             pending = self._escape_buffer
             self._escape_buffer = ""
-            if pending.startswith("\\x1b["):
+            if pending.startswith("\x1b["):
                 return
             if getattr(self, "conversation_browser", False):
                 self._close_conversation_browser("Navegador de conversas fechado.")
@@ -915,7 +915,7 @@ class TerminalLuma:
                     len(palette_items) - 1, self.command_palette_index + 1
                 )
             return
-        if palette_items and key == "\\t":
+        if palette_items and key == "\t":
             self._complete_selected_command()
             return
 
@@ -1300,7 +1300,7 @@ class TerminalLuma:
         self._safe_add(screen, 0, max(2, width - len(self.status) - 3), self.status,
                        green if self.status == "PRONTA" else muted)
         self._safe_add(screen, 1, 2, "─" * (width - 4), muted)
-        input_lines = (self.input_buffer.split("\\n") or [""])[-3:]
+        input_lines = (self.input_buffer.split("\n") or [""])[-3:]
         input_start = height - 1 - len(input_lines)
         hint_y = input_start - 1
         separator_y = hint_y - 1
