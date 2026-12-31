@@ -17,6 +17,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .agents import AgentManager, is_lan_or_local
@@ -317,6 +318,8 @@ def create_app(
     mobile_store: MobileCompanionStore | None = None,
 ) -> FastAPI:
     app = FastAPI(title="IA-Suprema Web", docs_url=None, redoc_url=None)
+    static_dir = Path(__file__).parent / "static"
+    app.mount("/static", StaticFiles(directory=static_dir), name="static")
     app.state.manager = manager or AgentManager()
     app.state.brain = BrainService(app.state.manager)
     app.state.evolution = EvolutionStore(DEFAULT_DB)
