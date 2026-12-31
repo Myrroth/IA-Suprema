@@ -12,17 +12,28 @@ class DesktopSecretStoreTests(unittest.TestCase):
         ), patch.object(
             desktop_secrets.subprocess,
             "run",
-            return_value=subprocess.CompletedProcess([], 0, "", ""),
+            side_effect=[
+                subprocess.CompletedProcess([], 0, "", ""),
+                subprocess.CompletedProcess([], 0, "", ""),
+            ],
         ) as run:
             desktop_secrets.store_restore_token("opaque-restore-token-123456")
 
-        args, kwargs = run.call_args
-        self.assertEqual(args[0][0:2], ["/usr/bin/secret-tool", "store"])
-        self.assertNotIn("opaque-restore-token-123456", " ".join(args[0]))
-        self.assertEqual(kwargs["input"], "opaque-restore-token-123456")
-        self.assertNotIn("stdin", kwargs)
-        self.assertIn("purpose", args[0])
-        self.assertIn("desktop-restore-token", args[0])
+        self.assertEqual(run.call_count, 2)
+        clear_args, clear_kwargs = run.call_args_list[0]
+        store_args, store_kwargs = run.call_args_list[1]
+        self.assertEqual(clear_args[0][0:2], ["/usr/bin/secret-tool", "clear"])
+        self.assertEqual(store_args[0][0:2], ["/usr/bin/secret-tool", "store"])
+        self.assertNotIn("opaque-restore-token-123456", " ".join(store_args[0]))
+        self.assertEqual(store_kwargs["input"], "opaque-restore-token-123456")
+        self.assertNotIn("stdin", store_kwargs)
+        self.assertNotIn("input", clear_kwargs)
+        self.assertEqual(
+            clear_args[0][clear_args[0].index("session") + 1],
+            store_args[0][store_args[0].index("session") + 1],
+        )
+        self.assertIn("purpose", store_args[0])
+        self.assertIn("desktop-restore-token", store_args[0])
 
     def test_lookup_returns_only_nonempty_valid_token(self):
         with patch.object(
