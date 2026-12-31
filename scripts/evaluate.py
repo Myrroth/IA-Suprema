@@ -7,9 +7,9 @@ import math
 import os
 import platform
 import resource
+import shutil
 import statistics
 import subprocess
-import shutil
 import sys
 import time
 from datetime import datetime, timezone
@@ -606,6 +606,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                     "expected_arguments": expand_expected(task.get("expected_arguments", {}), workspace),
                     "actual_arguments": {},
                     "expected_text_contains": task.get("expected_text_contains", []),
+                    "expected_text_not_contains": task.get("expected_text_not_contains", []),
                     "actual_text": "",
                     "thinking_budget_tokens": args.thinking_budget,
                     "seconds": round(time.perf_counter() - case_started, 3),
@@ -701,7 +702,7 @@ def main() -> int:
     try:
         report = run(args)
     except (OSError, RuntimeError, ValueError, urllib.error.URLError) as exc:
-        parser.exit(2, f"Erro antes/durante a avaliação: {exc}\\n")
+        parser.exit(2, f"Erro antes/durante a avaliação: {exc}\n")
     serialized = json.dumps(report, ensure_ascii=False, indent=2)
     print(serialized)
     if args.output:
