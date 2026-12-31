@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ia_suprema.research_audit import ResearchEvidenceStore
-from ia_suprema.research import open_trusted_source
+from ia_suprema.research import list_trusted_sources, open_trusted_source
 
 
 class ResearchEvidenceStoreTests(unittest.TestCase):
@@ -91,6 +91,11 @@ class ResearchEvidenceStoreTests(unittest.TestCase):
             self.store.record_discovery(
                 "bad", url="file:///etc/passwd", domain="localhost", title="bad"
             )
+        with self.assertRaisesRegex(ValueError, "não corresponde"):
+            self.store.record_discovery(
+                "mismatch", url="https://docs.python.org/sqlite",
+                domain="localhost", title="bad",
+            )
         with self.assertRaises(ValueError):
             self.store.record_fetch(
                 url="https://docs.python.org/x", domain="docs.python.org",
@@ -102,6 +107,30 @@ class ResearchEvidenceStoreTests(unittest.TestCase):
             self.skipTest("Permissões POSIX não disponíveis.")
         self.assertEqual(self.database.parent.stat().st_mode & 0o777, 0o700)
         self.assertEqual(self.database.stat().st_mode & 0o777, 0o600)
+
+    def test_requested_source_list_exposes_provenance_excerpt_and_hash(self):
+        source_id = self.store.record_discovery(
+            "Python security", url="https://docs.python.org/security",
+            domain="docs.python.org", title="Security guide",
+            snippet="Search engine excerpt.",
+        )
+        self.store.record_fetch(
+            url="https://docs.python.org/security",
+            domain="docs.python.org",
+            title="Security guide",
+            author="Python Docs",
+            published_at="2026-12-01",
+            excerpt="Stored evidence excerpt.",
+            content_sha256=hashlib.sha256(b"Stored evidence excerpt.").hexdigest(),
+        )
+        with patch("ia_suprema.research._research_audit_store", return_value=self.store):
+            listing = list_trusted_sources("Python security", "5")
+        self.assertIn(source_id, listing)
+        self.assertIn("docs.python.org", listing)
+        self.assertIn("Python Docs", listing)
+        self.assertIn("2026-12-01", listing)
+        self.assertIn("Stored evidence excerpt.", listing)
+        self.assertIn(hashlib.sha256(b"Stored evidence excerpt.").hexdigest(), listing)
 
     def test_open_source_rechecks_current_allowlist_and_launches_brave_without_shell(self):
         source_id = self.store.record_discovery(
