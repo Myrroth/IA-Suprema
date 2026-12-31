@@ -258,6 +258,36 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertTrue(all(item["hypothesis"] for item in attempts))
         self.assertTrue(all(item["state"] == "rejected" for item in attempts))
 
+    def test_strategy_detector_catches_cycle_15_as_same_protocol_strategy(self):
+        cycle_12 = (
+            "O modelo gera messages de texto em vez de action JSON estruturado, "
+            "ignorando response format para ferramentas; a solução força JSON para message ou action "
+            "e remove texto livre."
+        )
+        cycle_15 = (
+            "O modelo falha em distinguir message de action porque prioriza texto conversacional; "
+            "a solução instrui explicitamente um JSON válido com campo protocolo igual a action ou message, "
+            "ignorando texto livre."
+        )
+        previous = [{"area": "reasoning", "hypothesis": cycle_12}]
+        self.assertTrue(_repeats_previous_strategy(cycle_15, previous))
+
+    def test_candidate_cannot_invent_protocol_field(self):
+        with self.assertRaisesRegex(ValueError, "protocolo"):
+            _validate_proposal_text(
+                "Exigir JSON válido contendo o campo 'protocolo' igual a action ou message.",
+                "Use o campo 'protocolo' para decidir entre mensagem e comando.",
+                "O campo protocolo determina a execução.",
+            )
+        _validate_proposal_text(
+            "Usar o campo 'kind' para distinguir respostas.",
+            "Para mensagem, usar kind=message; para ferramenta, kind=action.",
+            "O campo kind faz parte do esquema real.",
+        )
+
+    def test_negated_unknown_field_is_not_rejected_as_a_schema_claim(self):
+        _validate_schema_claims("O campo 'protocolo' não existe; use somente kind.")
+
     def test_strategy_detector_catches_semantic_rewording_from_cycles_12_and_13(self):
         cycle_12 = (
             "A falha ocorre porque o modelo gera messages de texto em vez de action JSON "
