@@ -41,11 +41,13 @@ WER e CER são taxas de erro, não taxas de acerto. A comparação só mede o mi
 
 ## Inspeção visual do desktop
 Ative **Acesso visual ao desktop** no painel ou diga “Luma, ative acesso visual ao desktop”.
-Depois, pergunte “Luma, olhe minha tela e diga o que está aberto”. A primeira etapa usa
-AT-SPI em modo somente-leitura: identifica nomes de janelas e controles, funções e estados,
-mas não coleta valores digitados, texto corrido de páginas ou senhas. Para revogar a permissão,
-desmarque o controle ou diga “Luma, revogue acesso visual ao desktop”. Captura de tela,
-cliques e digitação ainda não estão implementados.
+A inspeção AT-SPI identifica janelas e controles, funções e estados, sem coletar valores digitados,
+texto corrido de páginas ou senhas. No KDE Wayland, captura por pixels e entrada remota são
+recursos separados do portal XDG: use `/tela on` para solicitar a captura e `/controle-visual on`
+para solicitar mouse/teclado. Cada ação visual exige confirmação individual e é verificada por
+uma nova captura; não é controle autônomo. As permissões do portal valem somente na sessão atual.
+Para revogar, use `/tela off`, `/controle-visual off` ou diga “Luma, revogue acesso visual ao desktop”.
+Consulte `docs/VISION.md` para dependências, comandos e limites.
 
 ## Fala de saída
 A voz neural tiny-voca pt-BR oferece uma voz feminina e uma masculina em um modelo ONNX de aproximadamente 21,4 MB. A Luma usa a voz feminina por padrão. ONNX Runtime executa em CPU, sem PyTorch ou GPU. eSpeak NG continua disponível como alternativa quando o modelo neural ou suas dependências não estão disponíveis.
