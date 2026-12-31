@@ -5,7 +5,7 @@ from pathlib import Path
 
 from ia_suprema.config import Settings
 from ia_suprema.tools import ToolExecutor
-from scripts.evaluate import ResourceTracker, assess_case, build_evaluation_context, compare_reports, request_model
+from scripts.evaluate import ResourceTracker, assess_case, build_evaluation_context, compare_reports, request_model, warm_up_model
 
 
 class EvaluationQualityTests(unittest.TestCase):
@@ -211,6 +211,24 @@ class EvaluationQualityTests(unittest.TestCase):
         comparison = compare_reports(candidate, baseline)
         self.assertEqual(comparison["verdict"], "improvement")
         self.assertEqual(comparison["recommendation"], "keep_candidate")
+
+    def test_warmup_uses_the_exact_prompt_and_schema_before_resource_sampling(self):
+        from unittest.mock import patch
+
+        schema = {"type": "json_schema", "schema": {"type": "object"}}
+        with patch("scripts.evaluate.request_model", return_value='{"kind":"message"}') as request:
+            warm_up_model(
+                "http://127.0.0.1:12345", "candidate system prompt",
+                schema, 0, 2200, False,
+            )
+
+        args, kwargs = request.call_args
+        self.assertEqual(args[0], "http://127.0.0.1:12345")
+        self.assertEqual(args[1], "candidate system prompt")
+        self.assertIn("aquecimento", args[2])
+        self.assertEqual(kwargs["response_format"], schema)
+        self.assertEqual(kwargs["response_tokens"], 512)
+        self.assertFalse(kwargs["reasoning_supported"])
 
     def test_resource_tracker_reports_missing_or_available_counters_explicitly(self):
         tracker = ResourceTracker()
