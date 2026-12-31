@@ -1035,7 +1035,7 @@ Pronto: uma lista simples, sem precisar definir preços."""
             and bool(str(review.get("task_id", "")).strip())
             and "aprovado" in review_text
             and "reprovado" not in review_text
-            and "ressalv" not in review_text
+            and "com ressalva" not in review_text
         )
         if not implementation_ok or not review_ok:
             implementation_state = str(implementation.get("state", "desconhecido"))
