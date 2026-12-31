@@ -534,7 +534,7 @@ class SupremaAgent:
             context_normalized = unicodedata.normalize("NFKD", project_context.casefold())
             context_normalized = "".join(char for char in context_normalized if not unicodedata.combining(char))
             default_match = re.search(
-                r"repositorio github padrao:\s*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)",
+            r"reposit[oó]rio github padr[aã]o:\s*([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)",
                 context_normalized,
             )
             repo = default_match.group(1) if default_match else ""
@@ -896,6 +896,241 @@ Pronto: uma lista simples, sem precisar definir preços."""
     def _normalize_intent(text: str) -> str:
         normalized = unicodedata.normalize("NFKD", text.casefold())
         return " ".join("".join(char for char in normalized if not unicodedata.combining(char)).split())
+
+    @classmethod
+    def _is_self_improvement_request(cls, text: str) -> bool:
+        """Recognize explicit requests to audit and improve Luma's own repository."""
+        normalized = cls._normalize_intent(text)
+        self_repository = any(phrase in normalized for phrase in (
+            "seu repositorio", "seu proprio repositorio", "repositorio da luma",
+            "repositorio da suprema ia", "repositorio onde a suprema ia",
+            "repositorio onde voce", "codigo da luma", "proprio codigo",
+            "seu projeto", "proprio projeto", "projeto da luma",
+        ))
+        improvement = any(term in normalized for term in (
+            "melhorar", "melhore", "melhoria", "melhorias", "aperfeicoar",
+            "aperfeicoe", "sugerir ideias", "novas ideias", "aplicar ideias",
+            "aplicar melhorias", "implementar melhorias",
+        ))
+        return self_repository and improvement
+
+    def _request_self_improvement(self, user_request: str) -> dict[str, Any]:
+        """Start the implementation/review team for an explicitly requested self-audit."""
+        context = self.tools.project_context()
+        repo_match = re.search(
+            r"reposit[oó]rio github padr[aã]o:\s*([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)",
+            context,
+            re.IGNORECASE,
+        )
+        branch_match = re.search(
+            r"branch git local atual:\s*([a-zA-Z0-9_./-]+)",
+            context,
+            re.IGNORECASE,
+        )
+        if not repo_match or not branch_match:
+            answer = (
+                "Não iniciei alterações: não consegui confirmar o repositório GitHub e a branch "
+                "de destino a partir do estado local. Verifique a origem e a branch do checkout."
+            )
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
+
+        repo = repo_match.group(1)
+        base_branch = branch_match.group(1)
+        prompt = (
+            "AUTOAPERFEIÇOAMENTO DO REPOSITÓRIO PRÓPRIO DA LUMA\n"
+            f"Repositório confirmado: {repo}. Branch de destino da PR: {base_branch}.\n\n"
+            "Faça uma auditoria real do repositório inteiro antes de propor alterações. Leia README, "
+            "documentação, configuração, módulos principais, interface web/móvel, controles de segurança, "
+            "fluxos de agentes, instalação e testes. Não afirme que inspecionou arquivos que não leu.\n\n"
+            "ENTREGA OBRIGATÓRIA:\n"
+            "1. Apresente um inventário conciso da arquitetura e dos módulos relevantes, com caminhos reais.\n"
+            "2. Liste de 3 a 5 oportunidades de melhoria priorizadas por impacto, risco e esforço, "
+            "com evidência concreta no código.\n"
+            "3. Escolha e implemente a melhoria de maior valor que seja segura, delimitada e verificável; "
+            "não faça mudanças cosméticas sem benefício comprovável. Se nenhuma melhoria segura for "
+            "justificável, não force uma alteração e explique por quê.\n"
+            "4. Acrescente testes de regressão e execute a suíte oficial do projeto no sandbox definido "
+            "pelo Cérebro. Não alegue sucesso se qualquer verificação falhar ou for ignorada sem explicação.\n"
+            "5. Informe arquivos alterados, comportamento antes/depois, comandos executados, resultados "
+            "reais e limitações. O revisor independente deve avaliar o diff e as evidências sem modificar arquivos.\n\n"
+            "RESTRIÇÕES: não altere segredos, tokens, credenciais, permissões, gates de segurança ou "
+            "limites de sandbox; não faça commit, push, publique branch, abra PR nem faça merge. "
+            "A publicação será uma etapa separada que exigirá confirmação explícita do usuário. "
+            "Não retorne um texto introdutório vazio: entregue inventário, recomendações, implementação "
+            "e resultados comprovados."
+        )
+        action = {
+            "kind": "action",
+            "text": "",
+            "tool": "delegate_code_team",
+            "arguments": {"prompt": prompt, "agent_ids": "auto"},
+            "reason": (
+                f"Auditar {repo}, propor melhorias baseadas em arquivos reais e implementar a melhor "
+                "melhoria segura com testes e revisão independente. Esta solicitação autoriza somente "
+                "a análise/implementação em worktree isolado; publicação continuará bloqueada até confirmação."
+            ),
+            "authorization_scope": "self_improvement_once",
+            "self_improvement_repo": repo,
+            "self_improvement_base": base_branch,
+            "self_improvement_request": user_request[:1200],
+        }
+        action = self._prepare_agent_handoff(action)
+        try:
+            self.tools.validate(action["tool"], action["arguments"])
+        except SafetyError as exc:
+            answer = f"Não consegui iniciar o autoaperfeiçoamento: {exc}"
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
+        if self._action_count >= self.max_actions_per_task:
+            answer = "A tarefa atingiu o limite de ações antes de iniciar a equipe."
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
+        self._action_count += 1
+        self._pending_action = action
+        self.memory.add(
+            "assistant",
+            f"Autoaperfeiçoamento autorizado para análise e implementação em worktree isolado: {repo}. "
+            "A publicação ainda exige confirmação explícita.",
+        )
+        return action
+
+    @staticmethod
+    def _self_improvement_pr_action(
+        result: str,
+        *,
+        repo: str,
+        base_branch: str,
+        original_request: str,
+    ) -> dict[str, Any]:
+        """Create the publication action only from a complete, tested, cleanly reviewed report."""
+        try:
+            report = json.loads(result)
+        except (TypeError, ValueError):
+            return {
+                "kind": "message",
+                "text": "A equipe retornou um relatório ilegível. Não vou publicar nada; consulte os registros da tarefa.",
+            }
+        if not isinstance(report, dict):
+            return {
+                "kind": "message",
+                "text": "A equipe não retornou um relatório estruturado. Nada foi publicado.",
+            }
+
+        implementation = report.get("implementation")
+        review = report.get("review")
+        implementation = implementation if isinstance(implementation, dict) else {}
+        review = review if isinstance(review, dict) else {}
+        implementation_summary = str(implementation.get("result", "")).strip()[:3500]
+        review_summary = str(review.get("result", "")).strip()[:2500]
+        normalized_report = SupremaAgent._normalize_intent(implementation_summary)
+        required_sections = {
+            "inventário": any(term in normalized_report for term in (
+                "inventario", "arquitetura", "modulos", "arquivos principais",
+            )),
+            "oportunidades de melhoria": any(term in normalized_report for term in (
+                "oportunidade", "sugestao", "recomendacao", "ideia",
+            )),
+            "implementação realizada": any(term in normalized_report for term in (
+                "implementei", "implementada", "implementado", "corrigi", "corrigida",
+                "alterei", "adicionada", "adicionado",
+            )),
+            "testes executados": any(term in normalized_report for term in (
+                "teste", "pytest", "unittest", "testes",
+            )),
+        }
+        missing_sections = [name for name, present in required_sections.items() if not present]
+
+        implementation_ok = (
+            report.get("decision") == "review-ready"
+            and implementation.get("state") == "completed"
+            and implementation.get("diff_check") == "passed"
+            and bool(str(implementation.get("diff", "")).strip())
+            and bool(str(implementation.get("task_id", "")).strip())
+            and bool(str(implementation.get("branch", "")).strip())
+            and bool(str(implementation.get("worktree", "")).strip())
+            and bool(implementation_summary)
+            and not missing_sections
+        )
+        normalized_review = SupremaAgent._normalize_intent(review_summary)
+        review_ok = (
+            review.get("read_only_verified") is True
+            and review.get("state") == "completed"
+            and review.get("diff_check") == "review-only"
+            and bool(str(review.get("task_id", "")).strip())
+            and "aprovado" in normalized_review
+            and "reprovado" not in normalized_review
+            and "com ressalva" not in normalized_review
+        )
+        if not implementation_ok or not review_ok:
+            implementation_state = str(implementation.get("state", "não retornada"))
+            check = str(implementation.get("diff_check", "sem verificação"))
+            review_state = str(review.get("state", "não retornada"))
+            lines = [
+                "A auditoria/implementação terminou, mas a publicação foi bloqueada.",
+                f"Implementação: {implementation_state}; verificação: {check}.",
+                f"Revisão independente: {review_state}.",
+            ]
+            if missing_sections:
+                lines.append("O relatório ainda não contém: " + ", ".join(missing_sections) + ".")
+            if implementation_summary:
+                lines.extend(["", "RESULTADO DO IMPLEMENTADOR:", implementation_summary])
+            if implementation.get("error"):
+                lines.extend(["", "FALHA DO IMPLEMENTADOR:", str(implementation["error"])[:700]])
+            if review_summary:
+                lines.extend(["", "PARECER DO REVISOR:", review_summary])
+            elif not review:
+                lines.extend(["", "O revisor independente não retornou um parecer utilizável."])
+            lines.extend([
+                "",
+                "É necessário inventário, oportunidades, mudança implementada, testes aprovados "
+                "e revisão independente aprovada sem ressalvas.",
+                "Nenhuma branch foi enviada e nenhuma PR foi criada.",
+            ])
+            return {"kind": "message", "text": "\n".join(lines)}
+
+        body = (
+            "## Solicitação original\n"
+            + original_request.strip()[:1200]
+            + "\n\n## Auditoria, oportunidades e implementação\n"
+            + implementation_summary
+            + "\n\n## Verificação automatizada\n"
+            "A tarefa terminou em completed e o gate de verificação do Cérebro retornou passed. "
+            "A execução dos testes ocorreu no sandbox oficial do projeto.\n\n"
+            "## Revisão independente\n"
+            + review_summary
+            + "\n\n## Publicação\n"
+            "Esta PR não será integrada automaticamente. A branch e esta PR só serão publicadas "
+            "após confirmação explícita do usuário."
+        )
+        return {
+            "kind": "action",
+            "text": "",
+            "tool": "github_publish_verified_pr",
+            "arguments": {
+                "task_id": str(implementation["task_id"]),
+                "review_task_id": str(review["task_id"]),
+                "repo": repo,
+                "base": base_branch,
+                "title": "Melhorias verificadas após auditoria do IA-Suprema",
+                "body": body[:10000],
+            },
+            "user_summary": (
+                "RESULTADO DA AUDITORIA DO REPOSITÓRIO\n"
+                + implementation_summary
+                + "\n\nVERIFICAÇÃO AUTOMATIZADA\n"
+                + "Implementação: completed; gate de testes/verificação: passed."
+                + "\n\nREVISÃO INDEPENDENTE\n"
+                + review_summary
+                + "\n\nA branch ainda não foi enviada. Confirme abaixo para publicar a branch "
+                + "e abrir a PR; nenhuma integração/merge será feita."
+            )[:6500],
+            "reason": (
+                "Implementação concluída com verificação automática aprovada e revisão independente "
+                "APROVADO sem ressalvas. Esta única confirmação enviará a branch verificada e abrirá "
+                f"uma PR em {repo}:{base_branch}. Não fará merge."
+            ),
+        }
 
     @classmethod
     def _is_self_update_request(cls, text: str) -> bool:
@@ -1286,7 +1521,9 @@ Pronto: uma lista simples, sem precisar definir preços."""
             self._github_inspection_arguments(text, self.tools.project_context())
             if not image_data_url and "github" in text.casefold() else None
         )
-        if not image_data_url and self._is_self_update_request(text):
+        if not image_data_url and self._is_self_improvement_request(text):
+            result = self._request_self_improvement(text)
+        elif not image_data_url and self._is_self_update_request(text):
             result = self._request_self_update()
         elif not image_data_url and self._is_research_team_request(text):
             result = self._request_research_team_delegation(text)
@@ -1349,7 +1586,10 @@ Pronto: uma lista simples, sem precisar definir preços."""
             result = self._request_storage_analysis(text)
         else:
             result = self._ask_model(image_data_url=image_data_url)
-        if result.get("kind") == "action" and self.tools.settings.autonomous_mode:
+        if result.get("kind") == "action" and (
+            self.tools.settings.autonomous_mode
+            or result.get("authorization_scope") == "self_improvement_once"
+        ):
             return self._run_autonomous_chain(result)
         return result
 
@@ -1363,6 +1603,11 @@ Pronto: uma lista simples, sem precisar definir preços."""
                 action.get("arguments", {}).get("action") == "set_text"
                 and self.tools.settings.desktop_control_autonomous
             )
+        if (
+            tool_name == "delegate_code_team"
+            and action.get("authorization_scope") == "self_improvement_once"
+        ):
+            return True
         if tool_name in {"delegate_code_task", "delegate_code_team", "delegate_research_team"}:
             return self.tools.settings.agent_delegation_autonomous
         return True
@@ -1521,6 +1766,34 @@ Pronto: uma lista simples, sem precisar definir preços."""
                 self.memory.add("assistant", answer)
                 next_step = {"kind": "message", "text": answer}
             return {"result": result, "next": next_step}
+
+        if (
+            action["tool"] == "delegate_code_team"
+            and action.get("authorization_scope") == "self_improvement_once"
+        ):
+            next_step = self._self_improvement_pr_action(
+                result,
+                repo=str(action.get("self_improvement_repo", "")),
+                base_branch=str(action.get("self_improvement_base", "")),
+                original_request=str(action.get("self_improvement_request", "")),
+            )
+            if next_step.get("kind") == "action":
+                self._pending_action = next_step
+                self.memory.add(
+                    "assistant",
+                    "Implementação e revisão independente aprovadas. Aguardando sua confirmação única "
+                    "para enviar a branch e abrir a PR; nenhum merge será feito.",
+                )
+            else:
+                self.memory.add("assistant", str(next_step.get("text", "")))
+                self.cancel_chain()
+            return {"result": result, "next": next_step}
+
+        if action["tool"] == "github_publish_verified_pr":
+            answer = result.strip() or "A publicação foi concluída sem detalhes retornados."
+            self.memory.add("assistant", answer)
+            self.cancel_chain()
+            return {"result": result, "next": {"kind": "message", "text": answer}}
 
         if action["tool"] == "github_inspect_repository":
             report_context = (

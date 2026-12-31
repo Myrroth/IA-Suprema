@@ -91,6 +91,7 @@ TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "github_read_file", "description": "Lê um arquivo do repositório remoto GitHub sem alterar nada.", "arguments": {"repo": "proprietario/repositorio", "path": "caminho do arquivo", "ref": "branch, tag ou SHA; vazio usa branch padrão"}},
     {"name": "github_push_branch", "description": "Publica as alterações de uma tarefa Luma concluída e verificada: cria commit no worktree isolado e envia apenas a branch ia-suprema/* para origin. Sempre exige autorização.", "arguments": {"path": "caminho exato do worktree da tarefa", "branch": "branch ia-suprema/* da tarefa", "repo": "proprietario/repositorio", "task_id": "identificador da tarefa concluída e verificada"}},
     {"name": "github_create_pr", "description": "Cria um pull request a partir de branch ia-suprema/* já publicada. Não faz merge. Sempre exige autorização.", "arguments": {"repo": "proprietario/repositorio", "head": "branch ia-suprema/* publicada", "base": "branch de destino", "title": "título do PR", "body": "descrição do PR"}},
+    {"name": "github_publish_verified_pr", "description": "Publica em uma única etapa autorizada a branch de uma implementação concluída, testada e aprovada por revisor independente, depois abre a PR para a branch base indicada. Exige confirmação explícita, revalida as duas tarefas e nunca faz merge.", "arguments": {"task_id": "ID da tarefa de implementação concluída e testada", "review_task_id": "ID da tarefa de revisão independente somente leitura e aprovada", "repo": "proprietario/repositorio", "base": "branch de destino", "title": "título do PR", "body": "descrição do PR com resumo, testes e revisão"}},
     {"name": "delegate_code_team", "description": "Orquestra autoaperfeiçoamento de código: um agente implementa em worktree isolado e outro agente distinto revisa somente o diff e os testes. A revisão não pode gerar alterações integráveis; Luma decide o resultado. Nunca faz merge.", "arguments": {"prompt": "objetivo, contexto, critérios de sucesso e restrições", "agent_ids": "auto ou dois IDs distintos: implementador,revisor"}},
     {"name": "delegate_code_task", "description": "Envia uma solicitação completa a um agente auxiliar por ACP/Codex App Server em worktree isolado. A Luma inclui o contexto recente da conversa e o estado do projeto na prévia de autorização, acompanha a tarefa, recebe resumo/diff/verificação e pode repassar o retorno a outro agente. Sempre exige autorização; nunca faz merge automaticamente.", "arguments": {"prompt": "objetivo, contexto, restrições e critérios de conclusão", "agent_id": "auto, codex, goose, copilot, kiro ou antigravity"}},
     {"name": "delegate_research_team", "description": "Divide uma investigação entre dois agentes distintos disponíveis, inicia ambos em paralelo em worktrees separados, espera os resultados e os devolve juntos para uma única síntese da Luma. Um faz o levantamento factual com fontes primárias; o outro verifica de forma independente, procura evidências contrárias e lacunas. Pesquisa somente leitura, sem integração/merge. Sempre exige autorização inicial.", "arguments": {"prompt": "pergunta ou investigação completa", "agent_ids": "auto ou exatamente dois IDs distintos separados por vírgula"}},
@@ -420,6 +421,59 @@ class ToolExecutor:
         if name == "github_create_pr":
             if not re.fullmatch(r"ia-suprema/[A-Za-z0-9._/-]{1,100}", arguments["head"]) or ".." in arguments["head"]:
                 raise SafetyError("Só é permitido criar PR a partir de branches ia-suprema/*.")
+        if name == "github_publish_verified_pr":
+            for key in ("task_id", "review_task_id"):
+                if not re.fullmatch(r"[a-f0-9]{12}", arguments[key]):
+                    raise SafetyError("Identificador de tarefa inválido para publicação.")
+            if arguments["task_id"] == arguments["review_task_id"]:
+                raise SafetyError("Implementação e revisão precisam ser tarefas distintas.")
+            if self.task_reader is None:
+                raise SafetyError("A publicação depende da ponte autenticada com o Cérebro central.")
+            if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", arguments["repo"]):
+                raise SafetyError("Repositório GitHub inválido.")
+            if not re.fullmatch(r"[A-Za-z0-9._/-]{1,100}", arguments["base"]) or ".." in arguments["base"]:
+                raise SafetyError("Branch base inválida.")
+            if not arguments["title"].strip() or len(arguments["title"]) > 240 or len(arguments["body"]) > 10000:
+                raise SafetyError("Título ou descrição da PR inválidos.")
+            implementation = self.task_reader(arguments["task_id"])
+            review = self.task_reader(arguments["review_task_id"])
+            if (
+                not implementation
+                or implementation.get("state") != "completed"
+                or implementation.get("diff_check") != "passed"
+                or not str(implementation.get("diff", "")).strip()
+                or not str(implementation.get("branch", "")).startswith("ia-suprema/")
+            ):
+                raise SafetyError("Publicação bloqueada: implementação não está concluída, testada e verificada.")
+            if (
+                not review
+                or review.get("state") != "completed"
+                or review.get("diff_check") != "review-only"
+                or str(review.get("diff", "")).strip()
+            ):
+                raise SafetyError("Publicação bloqueada: revisão independente não foi concluída em modo somente leitura.")
+            implementer = str(implementation.get("agent_id", "")).casefold()
+            reviewer = str(review.get("agent_id", "")).casefold()
+            if not implementer or not reviewer or implementer == reviewer:
+                raise SafetyError("Publicação bloqueada: implementador e revisor não são agentes distintos confirmados.")
+            verdict = unicodedata.normalize("NFKD", str(review.get("result", "")).casefold())
+            verdict = "".join(char for char in verdict if not unicodedata.combining(char))
+            if "aprovado" not in verdict or "reprovado" in verdict or "com ressalva" in verdict:
+                raise SafetyError("Publicação bloqueada: o revisor não aprovou a implementação sem ressalvas.")
+            push_arguments = {
+                "path": str(implementation.get("worktree", "")),
+                "branch": str(implementation.get("branch", "")),
+                "repo": arguments["repo"],
+                "task_id": arguments["task_id"],
+            }
+            self.validate("github_push_branch", push_arguments)
+            self.validate("github_create_pr", {
+                "repo": arguments["repo"],
+                "head": push_arguments["branch"],
+                "base": arguments["base"],
+                "title": arguments["title"],
+                "body": arguments["body"],
+            })
 
     def execute(self, name: str, arguments: dict[str, Any]) -> str:
         self.validate(name, arguments)
@@ -550,6 +604,50 @@ class ToolExecutor:
             return github_create_pr(repo, head, base, title, body)
         except (ValueError, RuntimeError) as exc:
             raise SafetyError(str(exc)) from exc
+
+    def _tool_github_publish_verified_pr(
+        self,
+        task_id: str,
+        review_task_id: str,
+        repo: str,
+        base: str,
+        title: str,
+        body: str,
+    ) -> str:
+        """Push a verified implementation and open its PR after one explicit approval."""
+        arguments = {
+            "task_id": task_id,
+            "review_task_id": review_task_id,
+            "repo": repo,
+            "base": base,
+            "title": title,
+            "body": body,
+        }
+        # Revalidate immediately before publishing to catch changes after the
+        # confirmation prompt. The two underlying operations remain auditable.
+        self.validate("github_publish_verified_pr", arguments)
+        implementation = self.task_reader(task_id)
+        push_arguments = {
+            "path": str(implementation["worktree"]),
+            "branch": str(implementation["branch"]),
+            "repo": repo,
+            "task_id": task_id,
+        }
+        self.validate("github_push_branch", push_arguments)
+        pushed = self._tool_github_push_branch(**push_arguments)
+        try:
+            pull_request = self._tool_github_create_pr(
+                repo,
+                push_arguments["branch"],
+                base,
+                title,
+                body,
+            )
+        except SafetyError as exc:
+            raise SafetyError(
+                f"{pushed}. A branch foi enviada, mas a PR não foi criada: {exc}"
+            ) from exc
+        return pushed + "\n" + pull_request
 
     def _tool_delegate_research_team(self, prompt: str, agent_ids: str = "auto") -> str:
         """Run two bounded, independent read-only research assignments and return them together."""

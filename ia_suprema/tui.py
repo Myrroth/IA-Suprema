@@ -1104,9 +1104,12 @@ class TerminalLuma:
             "Pacote completo de transferência (revise antes de enviar):"
             if action.get("tool") == "delegate_code_task" else "Argumentos:"
         )
+        user_summary = str(action.get("user_summary", "")).strip()
+        summary_prefix = f"{user_summary}\n\n" if user_summary else ""
         self.messages.append(ChatLine(
             "action",
-            f"{action.get('reason', 'A Luma solicitou uma ação.')}\n"
+            summary_prefix
+            + f"{action.get('reason', 'A Luma solicitou uma ação.')}\n"
             f"Ferramenta: {action.get('tool', 'desconhecida')}\n"
             f"{preview_label} {self._display_value(action.get('arguments', {}), limit=preview_limit)}\n\n"
             "Pressione Y para permitir ou N para recusar.",
