@@ -34,6 +34,19 @@ class EvolutionRunnerTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     _validate_cycle_count(count)
 
+    def test_missing_measurements_are_not_silently_converted_to_zero(self):
+        result = _metrics({
+            "diagnostics": {"action_cases": 12},
+            "resource_metrics": {},
+        })
+        self.assertNotIn("accuracy_pct", result)
+        self.assertNotIn("latency_p50_ms", result)
+        self.assertNotIn("latency_p95_ms", result)
+        self.assertNotIn("tool_accuracy_pct", result)
+        self.assertNotIn("tool_argument_accuracy_pct", result)
+        self.assertNotIn("peak_memory_mib", result)
+        self.assertNotIn("cpu_seconds", result)
+
     def test_metrics_convert_report_into_evolution_gate_metrics(self):
         report = {
             "accuracy": 0.25,
