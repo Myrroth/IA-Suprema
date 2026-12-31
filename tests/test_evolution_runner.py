@@ -9,6 +9,7 @@ from ia_suprema.evolution_runner import (
     _failure_summary,
     _metrics,
     _set_status,
+    _sync_dashboard_baseline,
     _validate_prompt,
 )
 
@@ -61,6 +62,33 @@ class EvolutionRunnerTests(unittest.TestCase):
             saved = json.loads(status_path.read_text(encoding="utf-8"))
             self.assertEqual(saved["state"], "starting")
             self.assertNotIn("last_error", saved)
+
+    def test_runner_baseline_is_visible_and_tracks_promoted_best(self):
+        from ia_suprema.evolution import EvolutionStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = EvolutionStore(Path(directory) / "memory.sqlite3")
+            report = {
+                "accuracy": 13 / 42,
+                "total_cases": 42,
+                "latency_p50_seconds": 1.0,
+                "latency_p95_seconds": 2.0,
+                "diagnostics": {"action_cases": 0},
+                "resource_metrics": {"peak_inference_process_rss_mib": 1200.0},
+                "version": {"label": "Luma-local", "git_commit": "abc123"},
+            }
+            _sync_dashboard_baseline(store, report)
+            overview = store.overview()
+            self.assertEqual(overview["active_baseline"]["metrics"]["evaluations"], 42.0)
+            self.assertEqual(len(store.baselines()), 1)
+            _sync_dashboard_baseline(store, report)
+            self.assertEqual(len(store.baselines()), 1)
+            report["accuracy"] = 15 / 42
+            _sync_dashboard_baseline(store, report)
+            self.assertEqual(len(store.baselines()), 2)
+            self.assertAlmostEqual(
+                store.overview()["active_baseline"]["metrics"]["accuracy_pct"], 15 / 42 * 100, places=3
+            )
 
     def test_candidate_prompt_is_bounded_and_rejects_security_overrides(self):
         _validate_prompt("Responda com clareza e valide os argumentos antes de agir.")
