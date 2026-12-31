@@ -291,6 +291,10 @@ def _read_cgroup_metrics() -> dict[str, float]:
     if stats is None:
         return {}
     metrics = {"memory_bytes": float(stats["memory_bytes"])}
+    if metrics["memory_bytes"] > 4 * 1024 * 1024 * 1024:
+        raise RuntimeError(
+            "Benchmark interrompido: o conjunto Luma + inferência ultrapassou o teto de 4 GiB."
+        )
     if "cpu_seconds" in stats:
         metrics["cpu_seconds"] = float(stats["cpu_seconds"])
     return metrics
