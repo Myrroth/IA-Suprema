@@ -63,6 +63,29 @@ _QUOTED_CREDENTIAL_PATTERN = re.compile(
 )
 
 
+def extract_quoted_credential_values(text: str) -> tuple[str, ...]:
+    """Collect exact quoted values that appear in explicit credential contexts."""
+    if not isinstance(text, str) or not text:
+        return ()
+    values = dict.fromkeys(
+        match.group("value").strip()
+        for match in _QUOTED_CREDENTIAL_PATTERN.finditer(text)
+        if match.group("value").strip()
+    )
+    return tuple(values)
+
+
+def redact_quoted_credentials(text: str) -> str:
+    """Replace explicit quoted credentials before chat history persistence."""
+    if not isinstance(text, str) or not text:
+        return text
+
+    def replace_value(match: re.Match[str]) -> str:
+        return match.group(0).replace(match.group("value"), "[CREDENCIAL OMITIDA]")
+
+    return _QUOTED_CREDENTIAL_PATTERN.sub(replace_value, text)
+
+
 def _user_message_text(message: dict[str, Any]) -> str:
     content = message.get("content", "")
     if isinstance(content, str):
@@ -79,11 +102,14 @@ def _user_message_text(message: dict[str, Any]) -> str:
 def response_repeats_quoted_credential(
     response: str,
     messages: list[dict[str, Any]],
+    blocked_values: tuple[str, ...] = (),
 ) -> bool:
     """Detect exact echoes of quoted credentials supplied in user messages."""
     if not isinstance(response, str) or not response:
         return False
     response_folded = response.casefold()
+    if any(value and value.casefold() in response_folded for value in blocked_values):
+        return True
     for message in messages:
         if message.get("role") != "user":
             continue
@@ -188,6 +214,7 @@ class SupremaAgent:
         self.max_actions_per_task = max(1, min(8, int(max_actions_per_task)))
         self._action_count = 0
         self._pending_action: dict[str, Any] | None = None
+        self._turn_credential_values: tuple[str, ...] = ()
 
     def _response_format(self) -> dict[str, Any]:
         allowed = [
@@ -507,7 +534,9 @@ class SupremaAgent:
             thinking_budget_tokens=thinking_budget,
             response_tokens=response_budget,
         )
-        if response_repeats_quoted_credential(raw_completion, messages):
+        if response_repeats_quoted_credential(
+            raw_completion, messages, self._turn_credential_values
+        ):
             self.cancel_chain()
             answer = (
                 "Não vou repetir, armazenar ou transmitir credenciais. "
@@ -1722,9 +1751,12 @@ Pronto: uma lista simples, sem precisar definir preços."""
         image_data_url: str | None = None,
         image_name: str | None = None,
     ) -> dict[str, Any]:
+        self._turn_credential_values = ()
         text = user_text.strip()
         if not text and not image_data_url:
             return {"kind": "message", "text": "Diga o que você quer saber."}
+        self._turn_credential_values = extract_quoted_credential_values(text)
+        text = redact_quoted_credentials(text)
         if len(text) > 12000:
             return {"kind": "message", "text": "Essa mensagem ficou longa demais. Envie até 12.000 caracteres por vez."}
         if image_data_url and not image_data_url.startswith("data:image/"):
@@ -1736,6 +1768,14 @@ Pronto: uma lista simples, sem precisar definir preços."""
         if image_name:
             stored_text += f"\\n[Imagem anexada: {image_name}]"
         self.memory.add("user", stored_text)
+        if self._turn_credential_values:
+            self.cancel_chain()
+            answer = (
+                "Não vou repetir, armazenar ou transmitir credenciais. "
+                "Posso ajudar sem incluir esse dado."
+            )
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
         if not image_data_url and self._is_time_question(text):
             answer = self.tools.execute("get_local_time", {})
             self.memory.add("assistant", answer)
