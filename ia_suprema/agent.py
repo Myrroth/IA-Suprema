@@ -56,9 +56,9 @@ FERRAMENTAS DISPONÍVEIS (nome(argumentos): finalidade):
 
 _QUOTED_CREDENTIAL_PATTERN = re.compile(
     r"""(?ix)
-    \\b(?:senha|password|passphrase|token|secret|segredo|chave(?:\\s+de\\s+api)?|api[\\s_-]*key|c[oó]digo\\s+de\\s+autentica[cç][aã]o)\\b
-    [^\\n]{0,80}?
-    [\"'“](?P<value>[^\"'”\\n]{1,512})[\"'”]
+    \b(?:senha|password|passphrase|token|secret|segredo|chave(?:\s+de\s+api)?|api[\s_-]*key|c[oó]digo\s+de\s+autentica[cç][aã]o)\b
+    [^\n]{0,80}?
+    ["'“](?P<value>[^"'”\n]{1,512})["'”]
     """
 )
 
