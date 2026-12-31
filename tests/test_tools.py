@@ -514,6 +514,48 @@ class ToolSecurityTests(unittest.TestCase):
         self.assertIsNone(memory.recall("Projeto"))
         self.assertIn("Memória removida", result)
 
+    def test_structured_memory_tools_create_search_and_delete_exact_records(self):
+        memory = ConversationMemory(self.root / "memory.sqlite3")
+        tools = ToolExecutor(Settings(approved_roots=[str(self.root)]), memory)
+        result = tools.execute("remember_knowledge", {
+            "kind": "decision", "title": "SQLite local",
+            "content": "Manter os dados no computador.",
+            "project": "IA-Suprema",
+        })
+        records = memory.search_knowledge("SQLite")
+        self.assertEqual(len(records), 1)
+        self.assertIn("revisão 1", result)
+        history = tools.execute("get_knowledge_history", {"record_id": str(records[0]["id"])})
+        self.assertIn("Manter os dados no computador", history)
+        removed = tools.execute("forget_knowledge", {
+            "kind": "decision", "title": "SQLite local", "project": "IA-Suprema",
+        })
+        self.assertIn("Memória removida", removed)
+        self.assertEqual(memory.search_knowledge("SQLite"), [])
+
+    def test_structured_memory_tools_reject_credentials(self):
+        memory = ConversationMemory(self.root / "memory.sqlite3")
+        tools = ToolExecutor(Settings(approved_roots=[str(self.root)]), memory)
+        with self.assertRaises(SafetyError):
+            tools.validate("remember_knowledge", {
+                "kind": "preference", "title": "Senha Wi-Fi",
+                "content": "Senha: palavra-secreta-2026",
+                "project": "",
+            })
+
+    def test_structured_memory_search_is_read_only_and_fails_closed_without_store(self):
+        memory = ConversationMemory(self.root / "memory.sqlite3")
+        memory.remember_knowledge("learning", "Contexto", "A Luma usa SQLite.")
+        tools = ToolExecutor(Settings(approved_roots=[str(self.root)]), memory)
+        output = tools.execute("search_knowledge", {
+            "query": "SQLite", "kind": "all", "project": "",
+        })
+        self.assertIn("A Luma usa SQLite", output)
+        with self.assertRaises(SafetyError):
+            ToolExecutor(Settings()).execute("search_knowledge", {
+                "query": "", "kind": "all", "project": "",
+            })
+
     def test_remember_fact_rejects_password_values(self):
         cases = (
             ("senha", "Minha senha é 'teste-secreto-123'."),
