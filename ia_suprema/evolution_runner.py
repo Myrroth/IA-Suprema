@@ -380,9 +380,10 @@ def _validate_schema_claims(text: str) -> None:
                 unknown.add(name)
     if unknown:
         raise ValueError(
-            "A proposta cita campo(s) inexistente(s) no esquema real da Luma: "
+            "A proposta cita campo(s) inexistente(s): "
             + ", ".join(sorted(unknown))
-            + ". Use somente: " + ", ".join(sorted(allowed)) + "."
+            + ". O esquema real da Luma aceita somente: "
+            + ", ".join(sorted(allowed)) + "."
         )
 
 
