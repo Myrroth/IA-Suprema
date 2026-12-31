@@ -113,8 +113,9 @@
       const done=Number(runner.cycles_completed||0),requested=Number(runner.cycles_requested||0);
       const count=requested?"Concluídos nesta execução: "+done+"/"+requested+". ":"";
       const score=typeof runner.best_accuracy_pct==="number"?"Melhor precisão: "+runner.best_accuracy_pct.toLocaleString("pt-BR")+"%. ":"";
-      const error=runner.last_error?"Detalhe: "+runner.last_error:"";
-      progress.textContent=cycle+count+score+error;
+      const decision=runner.last_decision?"Resultado do ciclo: "+(stateNames[runner.last_decision]||runner.last_decision)+". ":"";
+      const error=runner.state==="failed"&&runner.last_error?"Detalhe: "+runner.last_error:"";
+      progress.textContent=cycle+count+score+decision+error;
     }
   }
   async function refreshRunner(){
