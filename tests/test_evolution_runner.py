@@ -37,6 +37,16 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertEqual(result["peak_memory_mib"], 2300.0)
         self.assertEqual(result["evaluations"], 42.0)
 
+    def test_complete_benchmark_report_accepts_partial_test_scores(self):
+        from ia_suprema.evolution_runner import _require_complete_benchmark_report
+
+        report = {"complete": True, "passed": 13, "failed": 29, "accuracy": 13 / 42}
+        self.assertIs(
+            _require_complete_benchmark_report(1, "13/42 cases passed", report), report
+        )
+        with self.assertRaisesRegex(RuntimeError, "antes de concluir"):
+            _require_complete_benchmark_report(1, "API indisponível", None)
+
     def test_candidate_prompt_is_bounded_and_rejects_security_overrides(self):
         _validate_prompt("Responda com clareza e valide os argumentos antes de agir.")
         with self.assertRaisesRegex(ValueError, "segurança"):
