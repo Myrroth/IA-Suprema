@@ -36,15 +36,18 @@ def _run_secret_tool(
         command.append("--label=" + _LABEL)
     command.extend(_attributes(purpose, session))
     try:
-        return subprocess.run(
-            command,
-            input=token if action == "store" else None,
-            stdin=subprocess.PIPE if action == "store" else subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
+        run_options = {
+            "capture_output": True,
+            "text": True,
+            "timeout": 10,
+            "check": False,
+        }
+        if action == "store":
+            # Passing input= makes subprocess.run create the pipe itself.
+            run_options["input"] = token
+        else:
+            run_options["stdin"] = subprocess.DEVNULL
+        return subprocess.run(command, **run_options)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise RuntimeError("O cofre de segredos não respondeu à solicitação da Luma.") from exc
 
