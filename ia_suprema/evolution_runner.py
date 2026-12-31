@@ -299,6 +299,10 @@ _STRATEGY_ALIASES = {
     "messages": "message", "mensagem": "message", "mensagens": "message",
     "actions": "action", "acao": "action", "acoes": "action",
     "tools": "tool", "ferramenta": "tool", "ferramentas": "tool",
+    "string": "free_text", "strings": "free_text",
+    "generico": "generic", "generica": "generic", "genericos": "generic", "genericas": "generic",
+    "priorizacao": "prioritize", "priorizar": "prioritize",
+    "prioriza": "prioritize", "priorizando": "prioritize",
     "protocolo": "protocol", "protocols": "protocol",
     "json": "json_schema", "schema": "json_schema", "format": "json_schema",
     "formato": "json_schema", "estrutura": "json_schema",
@@ -338,7 +342,7 @@ def _strategy_families(tokens: set[str]) -> set[str]:
         families.add("structured_output")
     if tokens.intersection({"message", "action", "tool", "tool_call", "command"}):
         families.add("message_action_dispatch")
-    if tokens.intersection({"free_text", "conversation", "generic", "generation", "priorizar", "prioriza"}):
+    if tokens.intersection({"free_text", "conversation", "generic", "generation", "priorizar", "prioriza", "prioritize"}):
         families.add("suppress_free_text")
     if tokens.intersection({"enforce", "explicitamente", "explicit", "strict", "valid", "always", "sempre"}):
         families.add("force_output_format")
@@ -362,6 +366,12 @@ def _validate_schema_claims(text: str) -> None:
             re.X,
         ),
         re.compile(r"""(?i)["'](?P<name>[a-z_][a-z0-9_]*)["']\s*:"""),
+        re.compile(
+            r"""(?i)\b(?:com|incluindo|contendo|inclua|incluir|adicione|adicionar|usar|use)\s+
+            (?:(?:o|a|um|uma)\s+)?["'\x60]?(?P<name>[a-z_][a-z0-9_]*)["'\x60]?\s+
+            (?:definid[oa]\s+como|igual\s+a|como|:)""",
+            re.X,
+        ),
     )
     unknown: set[str] = set()
     for pattern in patterns:
@@ -375,6 +385,8 @@ def _validate_schema_claims(text: str) -> None:
                 "não existe", "nao existe", "não é um campo", "nao e um campo",
                 "não faz parte", "nao faz parte", "inexistente",
                 "does not exist", "is not a field", "not a valid field",
+                "não inclua", "nao inclua", "não incluir", "nao incluir",
+                "não use", "nao use", "do not include", "do not use",
             ))
             if not negated:
                 unknown.add(name)
