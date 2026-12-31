@@ -647,7 +647,7 @@ class ToolExecutor:
             raise SafetyError(
                 f"{pushed}. A branch foi enviada, mas a PR não foi criada: {exc}"
             ) from exc
-        return pushed + "\\n" + pull_request
+        return pushed + "\n" + pull_request
 
     def _tool_delegate_research_team(self, prompt: str, agent_ids: str = "auto") -> str:
         """Run two bounded, independent read-only research assignments and return them together."""
