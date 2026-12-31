@@ -6,20 +6,30 @@ O Evolution Engine organiza os 1.500 ciclos como experimentos rastreáveis. Cada
 
 ## Acessar
 
-Atualize a branch `feat/luma-evolution-engine` e reinicie o serviço web. Depois do login local, abra:
+Atualize a branch `feat/web-control-prototype` e reinicie o serviço web. Depois do login local, abra:
 
 `https://127.0.0.1:8443/evolution`
 
 A página também pode ser aberta pelo link **Evolution Engine** na central web.
 
-## Fluxo operacional
+## Ciclo autônomo de prompt (v1)
 
-1. Registre uma baseline com os números medidos pelo avaliador, o identificador do modelo, o commit e o ambiente.
-2. Planeje o próximo ciclo automaticamente ou crie um experimento específico. O planejador distribui os 1.500 ciclos em dez áreas e prioriza as áreas com menor progresso relativo.
-3. Inicie o ciclo. O estado passa de `planned` para `running`. Essa ação só registra o início; não inicia CLIs nem modifica código.
-4. Execute o experimento em ambiente isolado, rode os testes e colete os indicadores. As tarefas e ferramentas atuais de avaliação/delegação podem ser usadas separadamente.
-5. Registre baseline, candidato, resumo e evidências. O motor calcula uma decisão recomendada e impede que uma solicitação de aprovação passe quando as métricas disponíveis apontam regressão ou são insuficientes.
-6. Consulte métricas, conhecimento, histórico e efetividade dos tipos de mudança.
+O painel oferece **Iniciar evolução autônoma** e **Parar**. A execução é iniciada explicitamente pelo usuário, roda em processo separado e pode ser interrompida. Cada solicitação aceita de 1 a 5 ciclos para limitar carga e consumo no computador local.
+
+Para cada ciclo, o executor:
+
+1. Carrega a melhor versão de prompt aprovada e seu relatório de benchmark. Se ainda não houver baseline, mede primeiro a versão ativa com `scripts/evaluate.py`.
+2. Seleciona a competência com menor progresso relativo no currículo de dez áreas.
+3. Analisa somente IDs e categorias das falhas; não envia as respostas brutas do modelo para o gerador de propostas.
+4. Solicita ao modelo local uma hipótese e um pequeno complemento de instruções em JSON estruturado.
+5. Valida tamanho, conteúdo perigoso e padrões de credenciais; grava o candidato em uma pasta privada e temporária.
+6. Executa o benchmark completo em um subprocesso isolado, usando o mesmo modelo, conjunto fixo de tarefas e orçamento de geração.
+7. Compara precisão, intenção de ferramenta, latência e memória. Sem medição de memória, a aprovação é bloqueada. Regressões de qualidade, falhas de segurança, consumo acima de 4.096 MiB ou degradação excessiva são rejeitados.
+8. Promove atomicamente o complemento somente quando existe melhoria mensurável e nenhuma regressão comparável. Caso contrário, mantém a melhor versão anterior. O resultado e as evidências são gravados no SQLite.
+
+O prompt ativo fica em `~/.local/share/ia-suprema/evolution/active_prompt.md`; o melhor relatório fica em `best_report.json`, os relatórios de experimentos em `reports/` e a saída do processo em `runner.log`. O complemento ativo é carregado pelo `SupremaAgent` tanto na produção quanto no avaliador. Os arquivos são privados (permissões restritas) e o usuário pode parar a execução pelo painel.
+
+**Escopo desta primeira etapa:** o executor aprende por otimização de instruções. Ele não altera arquivos Python, não executa comandos propostos pelo modelo, não modifica permissões, não integra código no Git e não treina pesos LoRA. As outras famílias do currículo (ferramentas, runtime, integração, voz e pesos) precisam de executores e avaliações específicos antes de serem ativadas automaticamente. Uma execução pode levar vários minutos por ciclo porque cada candidato é comparado em todos os casos do benchmark CPU local.
 
 Estados possíveis:
 - `planned`: planejado, ainda não iniciado.
@@ -62,15 +72,17 @@ O gate de aprovação exige ao menos uma métrica de qualidade comparável, impe
 
 Ausência de métrica não é interpretada como zero nem como sucesso. A comparação é tão confiável quanto os números e as evidências registrados pelo operador.
 
-## Segurança e limites da primeira entrega
+## Segurança e limites
 
-- A página entrega dados somente por endpoints autenticados pela sessão web local.
-- O banco usa permissões POSIX privadas e o mesmo arquivo SQLite da Luma.
-- Padrões comuns de tokens e chaves são bloqueados nos textos registrados; esse filtro é heurístico e não garante detectar todo segredo.
-- O motor não executa shell, não inicia agentes, não aplica patches, não faz merge, não troca modelos e não treina pesos.
-- Aprovar um ciclo significa aprovar a evidência do experimento, não autorizar automaticamente a alteração de software.
-- A aba de custos externos ainda não tem instrumentação e permanece desconhecida.
-- A visão do modelo Qwen3.5-2B e o estado LoRA são informações documentadas, não descoberta dinâmica do runtime.
+- A página e os endpoints do executor exigem sessão autenticada pela central web local.
+- O executor tem uma trava de processo para impedir duas otimizações simultâneas.
+- O modelo pode produzir somente texto adicional limitado; sua resposta nunca é executada como shell nem aplicada como código.
+- O complemento é validado contra tamanho, instruções de contorno e padrões comuns de credenciais. Esse filtro é heurístico e não garante detectar todo segredo.
+- O candidato é avaliado em subprocesso com pasta descartável e memória vazia. O avaliador valida intenção de ferramenta e argumentos; não executa as ações do benchmark.
+- A promoção altera apenas `active_prompt.md`, não o prompt-base versionado, permissões, executáveis, modelo ou pesos.
+- A versão anterior permanece como baseline até que um candidato aprovado seja promovido.
+- O gate de memória depende do contador de processo disponível; quando não existe medição, o resultado fica inconclusivo.
+- Custos externos ainda não têm instrumentação; nesta etapa o gerador e o avaliador usam o endpoint local configurado.
 
 ## Persistência
 
