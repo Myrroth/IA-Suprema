@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from ia_suprema.config import Settings
 from ia_suprema.tools import SafetyError
 from ia_suprema.web.luma import LumaWebService
+from ia_suprema.web.server import LumaChatPayload, _decode_luma_image
 
 
 class FakeManager:
@@ -172,7 +173,61 @@ class LumaWebServiceTests(unittest.TestCase):
                 result = service.resolve_pending_action(False, "e" * 32)
                 self.assertEqual(result["kind"], "message")
                 self.assertIn("recusada", result["text"].casefold())
-                agent.cancel_chain.assert_called_once()
+                agent.cancel_chain.assert_calle
+    def test_phone_image_is_passed_to_multimodal_agent_without_persisting_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "memory.sqlite3"
+            image = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ=="
+            with patch("ia_suprema.web.luma.DEFAULT_DB", db), \
+                 patch("ia_suprema.web.luma.LocalModelRuntime"), \
+                 patch("ia_suprema.web.luma.SupremaAgent") as agent_cls:
+                agent_cls.return_value.respond.return_value = {
+                    "kind": "message", "text": "Imagem recebida."
+                }
+                service = LumaWebService(FakeManager(tmp), FakeBrain())
+                service.respond(
+                    "",
+                    image_data_url=image,
+                    image_name="foto-do-celular.jpg",
+                )
+                agent_cls.return_value.respond.assert_called_once_with(
+                    "",
+                    image_data_url=image,
+                    image_name="foto-do-celular.jpg",
+                )
+                history = service.history()
+                self.assertIn("foto-do-celular.jpg", history[0]["content"])
+                self.assertNotIn("base64", history[0]["content"])
+                self.assertEqual(history[1]["content"], "Imagem recebida.")
+
+    def test_mobile_image_decoder_accepts_validated_raster_images_and_sanitizes_name(self):
+        import base64
+        raw = b"\xff\xd8\xff" + b"image-bytes"
+        payload = LumaChatPayload(
+            message="O que aparece?",
+            image_base64=base64.b64encode(raw).decode("ascii"),
+            image_mime="image/jpeg",
+            image_name="../../foto.jpg",
+        )
+        data_url, name = _decode_luma_image(payload)
+        self.assertEqual(name, "foto.jpg")
+        self.assertTrue(data_url.startswith("data:image/jpeg;base64,"))
+
+    def test_mobile_image_decoder_rejects_mismatched_or_untrusted_formats(self):
+        import base64
+        payload = LumaChatPayload(
+            message="Veja",
+            image_base64=base64.b64encode(b"not-an-image").decode("ascii"),
+            image_mime="image/png",
+            image_name="arquivo.png",
+        )
+        with self.assertRaises(Exception):
+            _decode_luma_image(payload)
+        payload.image_mime = "image/svg+xml"
+        with self.assertRaises(Exception):
+            _decode_luma_image(payload)
+
+d_once()
                 self.assertIsNone(service.pending_action())
 
 if __name__ == "__main__":
