@@ -317,6 +317,19 @@ def _sync_dashboard_baseline(store: EvolutionStore, report: dict[str, Any]) -> N
     )
 
 
+def sync_saved_best_baseline(store: EvolutionStore) -> dict[str, Any] | None:
+    """Restore the dashboard baseline from the best report without running a cycle."""
+    active_prompt = _read_active_prompt()
+    saved = _read_json(BEST_REPORT)
+    if not saved or saved.get("prompt_sha256") != _prompt_hash(active_prompt):
+        return None
+    report = saved.get("report")
+    if not isinstance(report, dict) or report.get("complete") is not True:
+        return None
+    _sync_dashboard_baseline(store, report)
+    return store.overview().get("active_baseline")
+
+
 def _set_status(**changes: Any) -> None:
     status = _read_json(STATUS_FILE) or {}
     status.update(changes)
