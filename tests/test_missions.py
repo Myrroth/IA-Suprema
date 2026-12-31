@@ -4,6 +4,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 from unittest.mock import patch
 
 from ia_suprema.config import Settings
@@ -384,7 +385,10 @@ class MissionToolTests(unittest.TestCase):
 
 
     def test_executor_rejects_tampered_shared_artifact_hash(self):
-        mission = self.store.create_mission("Hash inválido", self.plan())
+        mission = self.store.create_mission("Hash inválido", [{
+            "title": "Origem", "prompt": "Produza um diff.",
+            "kind": "implementation", "depends_on": [],
+        }])
         steps = mission["steps"]
         content = "diff --git a/file b/file"
         self.tools.mission_artifact_reader = lambda *_args, **_kwargs: [{
@@ -401,8 +405,12 @@ class MissionToolTests(unittest.TestCase):
 
 
     def test_executor_pauses_when_an_explicit_source_has_no_artifacts(self):
-        plan = self.plan()
-        plan[1]["share_artifacts_from"] = [0]
+        plan = [
+            {"title": "Origem", "prompt": "Produza evidência.", "kind": "implementation",
+             "depends_on": [], "share_artifacts_from": []},
+            {"title": "Consumidor", "prompt": "Use a evidência.", "kind": "implementation",
+             "depends_on": [0], "share_artifacts_from": [0]},
+        ]
         mission = self.store.create_mission("Artefato ausente", plan)
         with self.assertRaisesRegex(SafetyError, "Compartilhamento explícito obrigatório"):
             self.tools._mission_artifact_context(

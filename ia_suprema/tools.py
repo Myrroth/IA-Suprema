@@ -371,8 +371,8 @@ class ToolExecutor:
                     for source in shared_from
                 ) or len(set(shared_from)) != len(shared_from):
                     raise SafetyError(
-                        f"share_artifacts_from da etapa {index + 1} deve ser uma lista única "
-                        "de dependências anteriores."
+                        f"share_artifacts_from da etapa {index + 1} deve ser uma lista única, "
+                        "subconjunto das dependências anteriores."
                     )
                 requests_artifact_sharing = requests_artifact_sharing or bool(shared_from)
             if requests_artifact_sharing and any(callback is None for callback in (
