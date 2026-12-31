@@ -1530,6 +1530,28 @@ class TerminalInterfaceTests(unittest.TestCase):
         app.tools.clear_desktop_restore_token.assert_called_once()
         self.assertIn("revogado", app.messages[-1].text.casefold())
 
+    def test_failed_persistent_portal_activation_disables_restore_preference(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.settings = Settings(
+            screen_capture_enabled=True,
+            desktop_visual_persistence_requested=True,
+        )
+        app.tools = Mock()
+        app.tools.enable_desktop_visual_control.side_effect = RuntimeError(
+            "RemoteDesktop v2 indisponível"
+        )
+        app.messages = []
+        app.status = "PRONTA"
+
+        with patch.object(app.settings, "save"):
+            handled = app._handle_local_command("/controle-visual on")
+
+        self.assertTrue(handled)
+        self.assertFalse(app.settings.desktop_visual_control_enabled)
+        self.assertFalse(app.settings.desktop_visual_persistence_requested)
+        app.tools.clear_desktop_restore_token.assert_called_once()
+        self.assertIn("Persistência desativada", app.messages[-1].text)
+
     def test_spoken_response_opens_followup_only_without_pending_approval(self):
         app = TerminalLuma.__new__(TerminalLuma)
         app.voice_controller = Mock()
