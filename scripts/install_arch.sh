@@ -8,6 +8,21 @@ fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 sudo pacman -S --needed python python-pip python-pyaudio portaudio espeak-ng whisper-cpp bubblewrap llama-cpp git github-cli wl-clipboard xclip xdg-desktop-portal xdg-desktop-portal-kde pipewire gstreamer gst-plugins-base gst-plugins-good gst-plugin-pipewire
 
+# Rebuild the GStreamer registry after installing plugins and verify screen-capture elements.
+rm -f "$HOME"/.cache/gstreamer-1.0/registry.*.bin
+for element in pipewiresrc jpegenc; do
+  if ! gst-inspect-1.0 "$element" >/dev/null 2>&1; then
+    case "$element" in
+      pipewiresrc) package="gst-plugin-pipewire" ;;
+      jpegenc) package="gst-plugins-good" ;;
+    esac
+    echo "ERRO: o GStreamer não encontrou '$element' mesmo após a instalação de '$package'." >&2
+    echo "Execute: sudo pacman -S --needed $package" >&2
+    echo "Depois: rm -f ~/.cache/gstreamer-1.0/registry.*.bin" >&2
+    exit 1
+  fi
+done
+
 mkdir -p "$HOME/.local/bin"
 VENV="$HOME/.local/share/ia-suprema/venv"
 python -m venv --system-site-packages "$VENV"
