@@ -140,6 +140,31 @@ def _extract_text(path: Path, suffix: str) -> str:
     raise AttachmentError("Formato de documento não suportado.")
 
 
+def _media_duration(path: Path) -> float:
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        raise AttachmentError("Inspeção de duração de mídia indisponível: instale ffmpeg.")
+    try:
+        probe = subprocess.run(
+            [
+                ffprobe, "-v", "error", "-show_entries", "format=duration",
+                "-of", "json", str(path),
+            ],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            timeout=10, check=False,
+        )
+        if probe.returncode != 0:
+            raise AttachmentError("O arquivo de mídia não pôde ser identificado.")
+        duration = float(json.loads(probe.stdout.decode("utf-8"))["format"]["duration"])
+    except AttachmentError:
+        raise
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+        raise AttachmentError("Não foi possível ler a duração da mídia.") from exc
+    if duration <= 0:
+        raise AttachmentError("A duração da mídia é inválida.")
+    return duration
+
+
 def _transcribe_audio(path: Path, directory: Path) -> str:
     executable = shutil.which("whisper-cli")
     if not executable or not ASR_MODEL_PATH.is_file():
@@ -157,6 +182,9 @@ def _transcribe_audio(path: Path, directory: Path) -> str:
     except Exception:
         pass
 
+    duration = _media_duration(path)
+    if duration > MAX_AUDIO_SECONDS:
+        raise AttachmentError("O áudio ultrapassa o limite de 120 segundos.")
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise AttachmentError("Conversão de áudio indisponível: instale ffmpeg.")
@@ -200,26 +228,10 @@ def _transcribe_audio(path: Path, directory: Path) -> str:
 
 def _video_frame(path: Path, directory: Path) -> tuple[bytes, float]:
     ffmpeg = shutil.which("ffmpeg")
-    ffprobe = shutil.which("ffprobe")
-    if not ffmpeg or not ffprobe:
+    if not ffmpeg:
         raise AttachmentError("Análise de vídeo indisponível: instale ffmpeg.")
-    try:
-        probe = subprocess.run(
-            [
-                ffprobe, "-v", "error", "-show_entries", "format=duration",
-                "-of", "json", str(path),
-            ],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            timeout=10, check=False,
-        )
-        if probe.returncode != 0:
-            raise AttachmentError("O vídeo não pôde ser identificado.")
-        duration = float(json.loads(probe.stdout.decode("utf-8"))["format"]["duration"])
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
-        if isinstance(exc, AttachmentError):
-            raise
-        raise AttachmentError("Não foi possível ler a duração do vídeo.") from exc
-    if duration <= 0 or duration > MAX_VIDEO_SECONDS:
+    duration = _media_duration(path)
+    if duration > MAX_VIDEO_SECONDS:
         raise AttachmentError("O vídeo precisa ter entre 1 e 90 segundos para análise por amostra.")
     timestamp = min(1.0, max(0.0, duration / 2))
     frame_path = directory / "video-frame.jpg"
