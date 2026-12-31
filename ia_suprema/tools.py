@@ -265,6 +265,8 @@ class ToolExecutor:
             required.discard("text")
         if name == "control_desktop_visual":
             optional.update({"to_x", "to_y"})
+            required.discard("to_x")
+            required.discard("to_y")
             action = arguments.get("action")
             x, y, scroll_y = arguments.get("x"), arguments.get("y"), arguments.get("scroll_y")
             if action not in {"click", "double_click", "right_click", "scroll", "drag", "press_key"}:
