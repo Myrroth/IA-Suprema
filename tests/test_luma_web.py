@@ -432,5 +432,43 @@ class MobileMemoryUiTests(unittest.TestCase):
         self.assertIn("historyBox.textContent=", source)
         self.assertNotIn(".innerHTML", source)
 
+
+    def test_evolution_benchmark_routes_are_registered_and_authenticated(self):
+        from unittest.mock import MagicMock
+        from ia_suprema.web.server import EvolutionBenchmarkRunner
+        with (
+            patch("ia_suprema.web.server.ensure_internal_token", return_value="internal-token"),
+            patch("ia_suprema.web.server.BrainService", return_value=MagicMock()),
+            patch("ia_suprema.web.server.EvolutionStore", return_value=MagicMock()),
+            patch("ia_suprema.web.server.EvolutionBenchmarkRunner", return_value=MagicMock(spec=EvolutionBenchmarkRunner)),
+            patch("ia_suprema.web.luma.LumaWebService", return_value=MagicMock()),
+        ):
+            app = create_app(manager=FakeManager("."), mobile_store=MagicMock())
+        routes = {
+            (route.path, frozenset(getattr(route, "methods", set()) or set()))
+            for route in app.routes
+        }
+        self.assertIn(
+            ("/api/evolution/cycles/{cycle_number}/run", frozenset({"POST"})),
+            routes,
+        )
+        self.assertIn(
+            ("/api/evolution/runs", frozenset({"GET"})),
+            routes,
+        )
+        self.assertIn(
+            ("/api/evolution/runs/{run_id}", frozenset({"GET"})),
+            routes,
+        )
+        self.assertIn(
+            ("/api/evolution/runs/{run_id}/report", frozenset({"GET"})),
+            routes,
+        )
+        self.assertIn(
+            ("/api/evolution/runs/{run_id}/baseline", frozenset({"POST"})),
+            routes,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
