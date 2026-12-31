@@ -385,7 +385,7 @@ class EvolutionRunnerTests(unittest.TestCase):
             **promising_cycle_13,
             "diagnostics": {
                 "action_cases": 28, "action_tool_intent_matches": 15,
-                "action_argument_intent_matches": 16,
+                "action_argument_intent_matches": 14,
             },
         }
         self.assertFalse(_needs_confirmation(baseline, two_secondary_regressions))
