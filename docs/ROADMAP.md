@@ -134,3 +134,14 @@ A missão concluída registra execução e revisão das etapas. Ela não faz mer
 - [ ] Validar upload real pelo navegador Android, conexões TLS locais e limites no Acer.
 - [ ] Adicionar seletor SAF e envio direto no APK nativo.
 - [ ] Adicionar análise temporal de múltiplos quadros e trilha de áudio de vídeo com orçamento explícito de CPU/RAM.
+
+
+## Marco 13 — Laboratório de evolução comparável
+
+- [x] Registrar versão Git, ambiente, endpoint, rótulo, horário e contagem de ferramentas.
+- [x] Medir latência por caso, precisão, p50 e p95 (base já existente).
+- [x] Amostrar RSS de processos de inferência conhecidos, CPU/RAM de cgroup v2 e recursos do avaliador quando disponíveis.
+- [x] Comparar relatório candidato com baseline e calcular deltas.
+- [x] Sinalizar regressão e candidato a rollback sem alterar automaticamente modelo ou código.
+- [ ] Executar benchmarks repetidos no Acer com condições controladas e verificar que o modelo fica dentro da meta de RAM.
+- [ ] Automatizar testes A/B multi-modelo e comparar qualidade de voz/visão além das 42 tarefas textuais atuais.
