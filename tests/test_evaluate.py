@@ -53,6 +53,30 @@ class EvaluationQualityTests(unittest.TestCase):
         self.assertFalse(result["passed"])
         self.assertIn("resultados esperados", result["error"])
 
+    def test_endpoint_preflight_requires_local_model_alias(self):
+        import io
+        from unittest.mock import patch
+        from scripts.evaluate import verify_model_endpoint
+
+        response = io.BytesIO(json.dumps({
+            "data": [{"id": "local", "object": "model"}]
+        }).encode("utf-8"))
+        with patch("scripts.evaluate.urllib.request.urlopen", return_value=response):
+            verify_model_endpoint("http://127.0.0.1:12345")
+
+        wrong_response = io.BytesIO(json.dumps({
+            "data": [{"id": "qwen"}]
+        }).encode("utf-8"))
+        with patch("scripts.evaluate.urllib.request.urlopen", return_value=wrong_response):
+            with self.assertRaisesRegex(RuntimeError, "não anuncia esse alias"):
+                verify_model_endpoint("http://127.0.0.1:12345")
+
+    def test_non_json_output_is_rejected_even_for_message_case(self):
+        task = {"id": "greeting", "expected_kind": "message"}
+        result = assess_case(task, "Olá! Sou Luma.", self.executor, self.workspace)
+        self.assertFalse(result["passed"])
+        self.assertIn("objeto JSON obrigatório", result["error"])
+
     def test_message_with_nonempty_tool_field_is_rejected_as_protocol_violation(self):
         task = {"id": "message", "expected_kind": "message"}
         raw = json.dumps({
