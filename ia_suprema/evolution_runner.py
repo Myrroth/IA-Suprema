@@ -126,28 +126,47 @@ def _prompt_hash(content: str) -> str:
 
 
 def _metrics(report: dict[str, Any]) -> dict[str, float]:
-    diagnostics = report.get("diagnostics") or {}
-    resources = report.get("resource_metrics") or {}
-    action_cases = int(diagnostics.get("action_cases") or 0)
-    metrics: dict[str, float] = {
-        "accuracy_pct": float(report.get("accuracy", 0.0)) * 100.0,
-        "latency_p50_ms": float(report.get("latency_p50_seconds", 0.0)) * 1000.0,
-        "latency_p95_ms": float(report.get("latency_p95_seconds", 0.0)) * 1000.0,
-        "evaluations": float(report.get("total_cases", 0)),
-    }
-    if action_cases:
-        tool_matches = float(diagnostics.get("action_tool_intent_matches") or 0)
-        argument_matches = float(diagnostics.get("action_argument_intent_matches") or 0)
-        metrics["tool_accuracy_pct"] = tool_matches / action_cases * 100.0
-        metrics["tool_argument_accuracy_pct"] = argument_matches / action_cases * 100.0
+    """Convert only measured fields; a missing value must never become a fake zero."""
+    if not isinstance(report, dict):
+        return {}
+    diagnostics = report.get("diagnostics")
+    diagnostics = diagnostics if isinstance(diagnostics, dict) else {}
+    resources = report.get("resource_metrics")
+    resources = resources if isinstance(resources, dict) else {}
+    metrics: dict[str, float] = {}
+
+    def add_number(target: str, source: dict[str, Any], key: str, multiplier: float = 1.0) -> None:
+        value = source.get(key)
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(float(value))
+            and float(value) >= 0
+        ):
+            metrics[target] = float(value) * multiplier
+
+    add_number("accuracy_pct", report, "accuracy", 100.0)
+    add_number("latency_p50_ms", report, "latency_p50_seconds", 1000.0)
+    add_number("latency_p95_ms", report, "latency_p95_seconds", 1000.0)
+    add_number("evaluations", report, "total_cases")
+
+    action_cases = diagnostics.get("action_cases")
+    if (
+        isinstance(action_cases, int)
+        and not isinstance(action_cases, bool)
+        and action_cases > 0
+    ):
+        add_number("tool_accuracy_pct", {
+            "value": diagnostics.get("action_tool_intent_matches")
+        }, "value", 100.0 / action_cases)
+        add_number("tool_argument_accuracy_pct", {
+            "value": diagnostics.get("action_argument_intent_matches")
+        }, "value", 100.0 / action_cases)
+
     # The 4 GiB limit applies to inference RSS, not an unrelated web cgroup.
-    # Missing /proc measurements must remain unknown and block approval.
-    memory = resources.get("peak_inference_process_rss_mib")
-    if isinstance(memory, (int, float)):
-        metrics["peak_memory_mib"] = float(memory)
-    cpu = resources.get("inference_process_cpu_seconds")
-    if isinstance(cpu, (int, float)):
-        metrics["cpu_seconds"] = float(cpu)
+    # Missing /proc measurements remain unknown and block approval.
+    add_number("peak_memory_mib", resources, "peak_inference_process_rss_mib")
+    add_number("cpu_seconds", resources, "inference_process_cpu_seconds")
     return metrics
 
 
