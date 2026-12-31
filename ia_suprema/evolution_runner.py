@@ -353,21 +353,35 @@ def _schema_fields() -> set[str]:
 def _validate_schema_claims(text: str) -> None:
     """Reject invented response keys before they become prompt instructions."""
     allowed = _schema_fields()
-    pattern = re.compile(
-        r"""(?i)\b(?:campo|field|chave|propriedade)\s+
-        (?:(?:chamado|chamada|denominado|denominada|named|called)\s+)?
-        ['"](?P<name>[a-z_][a-z0-9_]*)['"]""",
-        re.X,
+    source = str(text or "")
+    patterns = (
+        re.compile(
+            r"""(?i)\\b(?:campo|field|chave|propriedade|key|property)\\s+
+            (?:(?:chamado|chamada|denominado|denominada|named|called)\\s+)?
+            [\\"'\\x60]?(?P<name>[a-z_][a-z0-9_]*)[\\"'\\x60]?""",
+            re.X,
+        ),
+        re.compile(r"""(?i)[\\"'](?P<name>[a-z_][a-z0-9_]*)[\\"']\\s*:"""),
     )
-    unknown = sorted({
-        match.group("name").casefold()
-        for match in pattern.finditer(str(text or ""))
-        if match.group("name").casefold() not in allowed
-    })
+    unknown: set[str] = set()
+    for pattern in patterns:
+        for match in pattern.finditer(source):
+            name = match.group("name").casefold()
+            if name in allowed:
+                continue
+            start, end = match.span()
+            context = source[max(0, start - 20):min(len(source), end + 45)].casefold()
+            negated = any(marker in context for marker in (
+                "não existe", "nao existe", "não é um campo", "nao e um campo",
+                "não faz parte", "nao faz parte", "inexistente",
+                "does not exist", "is not a field", "not a valid field",
+            ))
+            if not negated:
+                unknown.add(name)
     if unknown:
         raise ValueError(
             "A proposta cita campo(s) inexistente(s) no esquema real da Luma: "
-            + ", ".join(unknown)
+            + ", ".join(sorted(unknown))
             + ". Use somente: " + ", ".join(sorted(allowed)) + "."
         )
 
@@ -399,7 +413,6 @@ def _repeats_previous_strategy(hypothesis: str, previous_attempts: list[dict[str
         if (
             core_protocol_tokens.issubset(proposed & previous)
             and {"structured_output", "message_action_dispatch", "suppress_free_text"}.issubset(shared_families)
-            and len(shared) >= 8
         ):
             return True
     return False
