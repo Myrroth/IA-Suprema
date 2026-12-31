@@ -1,6 +1,9 @@
+import asyncio
 import subprocess
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
+
+from ia_suprema.desktop_portal import DesktopPortal
 
 from ia_suprema.desktop_portal import (
     check_gstreamer_elements, normalize_key, scaled_dimensions,
@@ -55,6 +58,45 @@ class DesktopPortalHelpersTests(unittest.TestCase):
         with patch("ia_suprema.desktop_portal.shutil.which", return_value=None):
             with self.assertRaisesRegex(RuntimeError, "GStreamer"):
                 check_gstreamer_elements()
+
+    def test_drag_sends_pointer_down_interpolated_motion_and_release(self):
+        portal = object.__new__(DesktopPortal)
+        portal._session_handle = "/session"
+        portal._session_kind = "remote"
+        portal._devices = 3
+        portal._stream_id = 7
+        portal._image_size = (960, 540)
+        portal._logical_size = (1920, 1080)
+        portal._notify = AsyncMock()
+
+        result = asyncio.run(
+            portal._control("drag", 10, 20, "", 0, to_x=110, to_y=120)
+        )
+
+        self.assertIn("(10, 20) para (110, 120)", result)
+        calls = portal._notify.await_args_list
+        self.assertEqual(calls[0].args[0], "NotifyPointerMotionAbsolute")
+        self.assertEqual(calls[1].args, ("NotifyPointerButton", "iu", [1, 1]))
+        self.assertEqual(calls[-1].args, ("NotifyPointerButton", "iu", [1, 0]))
+        self.assertEqual(
+            sum(1 for call in calls if call.args[0] == "NotifyPointerMotionAbsolute"),
+            9,
+        )
+
+    def test_drag_rejects_destination_outside_last_frame(self):
+        portal = object.__new__(DesktopPortal)
+        portal._session_handle = "/session"
+        portal._session_kind = "remote"
+        portal._devices = 3
+        portal._stream_id = 7
+        portal._image_size = (960, 540)
+        portal._logical_size = (1920, 1080)
+        portal._notify = AsyncMock()
+        with self.assertRaisesRegex(ValueError, "destino do arraste"):
+            asyncio.run(
+                portal._control("drag", 10, 20, "", 0, to_x=960, to_y=120)
+            )
+        portal._notify.assert_not_awaited()
 
     def test_arbitrary_text_and_unlisted_shortcuts_are_rejected(self):
         for value in ("rm -rf /", "a", "CTRL+ALT+DELETE", "F12"):
