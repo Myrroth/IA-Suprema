@@ -166,6 +166,11 @@ def _media_duration(path: Path) -> float:
 
 
 def _transcribe_audio(path: Path, directory: Path) -> str:
+    # Reject oversized recordings before checking model availability or launching media tools.
+    duration = _media_duration(path)
+    if duration > MAX_AUDIO_SECONDS:
+        raise AttachmentError("O áudio ultrapassa o limite de 120 segundos.")
+
     executable = shutil.which("whisper-cli")
     if not executable or not ASR_MODEL_PATH.is_file():
         raise AttachmentError("Transcrição local indisponível: instale whisper-cpp e baixe o modelo de voz pt-BR.")
@@ -182,9 +187,6 @@ def _transcribe_audio(path: Path, directory: Path) -> str:
     except Exception:
         pass
 
-    duration = _media_duration(path)
-    if duration > MAX_AUDIO_SECONDS:
-        raise AttachmentError("O áudio ultrapassa o limite de 120 segundos.")
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise AttachmentError("Conversão de áudio indisponível: instale ffmpeg.")
