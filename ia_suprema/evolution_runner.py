@@ -40,6 +40,7 @@ STATUS_FILE = EVOLUTION_DIR / "runner_status.json"
 LOCK_FILE = EVOLUTION_DIR / "runner.lock"
 MAX_PROMPT_CHARS = 2200
 MAX_MEMORY_MIB = 4096
+ALLOWED_CYCLE_COUNTS = (1, 2, 3, 4, 5, 10, 50, 100)
 
 PROPOSAL_FORMAT = {
     "type": "json_schema",
@@ -548,13 +549,20 @@ def _next_area(store: EvolutionStore) -> dict[str, Any]:
     return min(AREAS, key=lambda item: counts.get(item["id"], 0) / item["target"])
 
 
+def _validate_cycle_count(max_cycles: int) -> int:
+    """Accept only the batch sizes exposed by the Evolution UI."""
+    if isinstance(max_cycles, bool) or not isinstance(max_cycles, int) or max_cycles not in ALLOWED_CYCLE_COUNTS:
+        choices = ", ".join(str(value) for value in ALLOWED_CYCLE_COUNTS)
+        raise ValueError(f"max_cycles precisa ser um destes valores: {choices}.")
+    return max_cycles
+
+
 def run(
     base_url: str = "http://127.0.0.1:12345",
     max_cycles: int = 1,
     thinking_budget: int = 0,
 ) -> dict[str, Any]:
-    if not 1 <= max_cycles <= 5:
-        raise ValueError("max_cycles precisa ficar entre 1 e 5.")
+    max_cycles = _validate_cycle_count(max_cycles)
     if thinking_budget not in {0, 256, 768}:
         raise ValueError("thinking_budget precisa ser 0, 256 ou 768.")
     EVOLUTION_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
