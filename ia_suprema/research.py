@@ -419,11 +419,11 @@ def open_trusted_source(source_id: str, trusted_domains: list[str]) -> str:
     domains = _trusted_domain_list(trusted_domains)
     if not _url_is_trusted(safe_url, domains):
         raise ValueError("A fonte não pertence mais à allowlist atual; a abertura foi bloqueada.")
-    browser = next(
-        (shutil.which(name) for name in ("brave", "brave-browser", "brave-browser-stable")
-         if shutil.which(name)),
-        None,
-    )
+    browser = None
+    for executable_name in ("brave", "brave-browser", "brave-browser-stable"):
+        browser = shutil.which(executable_name)
+        if browser:
+            break
     if not browser:
         raise RuntimeError(
             "Brave não foi encontrado no PATH. Instale/adicione o executável Brave e tente novamente."
