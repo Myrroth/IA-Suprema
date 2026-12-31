@@ -134,3 +134,14 @@ A missão concluída registra execução e revisão das etapas. Ela não faz mer
 - [ ] Validar upload real pelo navegador Android, conexões TLS locais e limites no Acer.
 - [ ] Adicionar seletor SAF e envio direto no APK nativo.
 - [ ] Adicionar análise temporal de múltiplos quadros e trilha de áudio de vídeo com orçamento explícito de CPU/RAM.
+
+
+## Marco 12 — Memória estruturada de longo prazo
+
+- [x] Categorias persistentes de projetos, decisões, preferências, tarefas e aprendizados.
+- [x] Chave lógica por categoria/título/projeto para evitar duplicações.
+- [x] Histórico de revisões e atualização sem perder a versão anterior.
+- [x] Busca por texto, categoria e projeto; exclusão precisa.
+- [x] Contexto resumido recuperado automaticamente no terminal e para agentes delegados, com limite de caracteres.
+- [x] Bloqueio adicional de padrões conhecidos de credenciais e gravação/exclusão somente mediante pedido explícito e gate da ferramenta.
+- [ ] Validar a recuperação de memória em sessões reais no Acer e medir impacto no prompt/latência.
