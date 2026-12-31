@@ -113,13 +113,23 @@
       const done=Number(runner.cycles_completed||0),requested=Number(runner.cycles_requested||0);
       const count=requested?"Concluídos nesta execução: "+done+"/"+requested+". ":"";
       const score=typeof runner.best_accuracy_pct==="number"?"Melhor precisão: "+runner.best_accuracy_pct.toLocaleString("pt-BR")+"%. ":"";
-      const error=runner.last_error?"Detalhe: "+runner.last_error:"";
-      progress.textContent=cycle+count+score+error;
+      const decision=runner.last_decision?"Resultado do ciclo: "+(stateNames[runner.last_decision]||runner.last_decision)+". ":"";
+      const error=runner.state==="failed"&&runner.last_error?"Detalhe: "+runner.last_error:"";
+      progress.textContent=cycle+count+score+decision+error;
     }
   }
   async function refreshRunner(){
-    try{state.runner=await api("/api/evolution/runner");renderRunner();}
-    catch(error){if(!/Sessão expirada/i.test(error.message))console.warn("Evolution runner:",error.message);}
+    try{
+      const previousState=state.runner&&state.runner.state;
+      const next=await api("/api/evolution/runner");
+      state.runner=next;
+      renderRunner();
+      const wasActive=["starting","running","stopping"].includes(previousState);
+      const isFinished=["completed","failed","stopped"].includes(next.state);
+      // The runner status is polled separately; reload the lab ledger exactly
+      // when an active execution transitions to a terminal state.
+      if(wasActive&&isFinished)await refreshDashboard();
+    }catch(error){if(!/Sessão expirada/i.test(error.message))console.warn("Evolution runner:",error.message);}
   }
   async function startAutonomous(){
     const button=$("#runAutonomousButton");
@@ -223,7 +233,7 @@
   function renderBaselines(){
     $("#baselineHistory").innerHTML=state.baselines.length?state.baselines.map(b=>'<div class="knowledge-row"><b>'+escapeHtml(b.model_id||"Modelo não informado")+' '+(b.active?'<span class="state-pill accepted">Ativa</span>':'')+'</b><small>'+escapeHtml(b.created_at)+' · commit '+escapeHtml(b.commit_sha||"não informado")+'</small><p>'+escapeHtml(JSON.stringify(b.metrics))+'</p></div>').join(""):'<div class="empty-state">Nenhuma baseline salva.</div>';
   }
-  async function refresh(){
+  async function refreshDashboard(){
     try{
       const results=await Promise.all([
         api("/api/evolution/overview"),api("/api/evolution/cycles?limit=250"),
@@ -234,6 +244,9 @@
       state.baselines=results[3].baselines||[];state.mutations=results[4].mutations||[];state.graph=results[5].graph||[];
       renderOverview();renderCycles();renderKnowledge();renderGraph();renderMutations();renderHomeMutations();renderMetrics();renderBaselines();
     }catch(error){if(!/Sessão expirada/i.test(error.message))toast(error.message,true);}
+  }
+  async function refresh(){
+    await refreshDashboard();
     await refreshRunner();
   }
   async function createNext(){

@@ -28,7 +28,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from ia_suprema.config import APP_DATA_DIR, DEFAULT_DB
-from ia_suprema.evolution import AREAS, EvolutionStore, assess_candidate
+from ia_suprema.evolution import AREAS, EvolutionStore, assess_candidate, normalize_metrics
 from scripts.evaluate import request_model, verify_model_endpoint
 
 EVOLUTION_DIR = APP_DATA_DIR / "evolution"
@@ -289,9 +289,56 @@ def _save_best(prompt: str, report: dict[str, Any]) -> None:
     })
 
 
+def _sync_dashboard_baseline(store: EvolutionStore, report: dict[str, Any]) -> None:
+    """Keep the dashboard baseline aligned with the runner's actual best report."""
+    metrics = normalize_metrics(_metrics(report))
+    active = next((item for item in store.baselines(limit=50) if item.get("active")), None)
+    if active and not str(active.get("note") or "").startswith("Baseline automática do Autopiloto"):
+        # A baseline explicitly created by the user remains authoritative.
+        return
+    if active and active.get("metrics") == metrics:
+        return
+    version = report.get("version") or {}
+    if not isinstance(version, dict):
+        version = {}
+    environment = {
+        key: version.get(key)
+        for key in ("git_branch", "python", "platform", "model_endpoint", "timestamp_utc", "tool_count")
+        if version.get(key) is not None
+    }
+    model_id = str(version.get("label") or version.get("model_endpoint") or "Modelo local")[:160]
+    accuracy = metrics.get("accuracy_pct")
+    evaluations = int(metrics.get("evaluations", 0))
+    note = (
+        "Baseline automática do Autopiloto; "
+        f"precisão de {accuracy:.2f}% em {evaluations} casos."
+        if isinstance(accuracy, (int, float)) else "Baseline automática do Autopiloto."
+    )
+    store.create_baseline(
+        metrics, model_id=model_id, commit_sha=str(version.get("git_commit") or ""),
+        environment=environment, note=note,
+    )
+
+
+def sync_saved_best_baseline(store: EvolutionStore) -> dict[str, Any] | None:
+    """Restore the dashboard baseline from the best report without running a cycle."""
+    active_prompt = _read_active_prompt()
+    saved = _read_json(BEST_REPORT)
+    if not saved or saved.get("prompt_sha256") != _prompt_hash(active_prompt):
+        return None
+    report = saved.get("report")
+    if not isinstance(report, dict) or report.get("complete") is not True:
+        return None
+    _sync_dashboard_baseline(store, report)
+    return store.overview().get("active_baseline")
+
+
 def _set_status(**changes: Any) -> None:
     status = _read_json(STATUS_FILE) or {}
     status.update(changes)
+    # An earlier failed attempt must not contaminate a new or successful run.
+    if changes.get("state") in {"starting", "running", "completed", "stopped"}:
+        status.pop("last_error", None)
     status["updated_at"] = _now()
     _atomic_json(STATUS_FILE, status)
 
@@ -331,6 +378,7 @@ def run(
                 base_url, None, "Luma-evolution-baseline", thinking_budget, baseline_path
             )
             _save_best(active_prompt, best_report)
+        _sync_dashboard_baseline(store, best_report)
 
         completed = 0
         for _ in range(max_cycles):
@@ -392,6 +440,7 @@ def run(
                     _set_status(stage="promoting", message="Melhoria comprovada; promovendo prompt validado.", current_cycle=number)
                     _atomic_text(ACTIVE_PROMPT, proposal["rules"])
                     _save_best(proposal["rules"], candidate_report)
+                    _sync_dashboard_baseline(store, candidate_report)
                     active_prompt = proposal["rules"]
                     best_report = candidate_report
                 store.finish_cycle(
