@@ -25,5 +25,15 @@ class MobileChatSurfaceTests(unittest.TestCase):
         self.assertNotIn('id="reject"', html)
 
 
+    def test_mobile_page_offers_validated_multimedia_upload(self):
+        page = Path(__file__).parents[1] / "ia_suprema" / "web" / "static" / "mobile.html"
+        html = page.read_text(encoding="utf-8")
+        self.assertIn("attachment_base64", html)
+        self.assertIn(".pdf", html)
+        self.assertIn(".docx", html)
+        self.assertIn(".wav", html)
+        self.assertIn(".mp4", html)
+        self.assertIn("16*1024*1024", html)
+
 if __name__ == "__main__":
     unittest.main()
