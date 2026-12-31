@@ -440,7 +440,7 @@ class SharedMemoryStore:
         return self.mission(mission_id)
 
     def add_permission(self, pid: str, task_id: str, provider: str, method: str,
-                       payload: dict[str, Any]) -> None
+                       payload: dict[str, Any]) -> None:
         with self._connect() as db:
             db.execute("INSERT INTO permissions(id,task_id,provider,method,payload) VALUES(?,?,?,?,?)",
                        (pid, task_id, provider, method, json.dumps(payload, ensure_ascii=False)))
