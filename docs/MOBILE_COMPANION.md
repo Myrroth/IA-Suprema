@@ -38,10 +38,16 @@ O app usa somente HTTPS, valida a cadeia e o hostname TLS e aceita autoridades c
 
 Ações de navegação, abertura de apps, clique, digitação e leitura privada não são autônomas: a autorização é pedida no notebook. O executor não recebe shell, não acessa SMS nem contatos, não desbloqueia o celular, não contorna autenticação nem interage com telas seguras. Aplicativos podem ocultar sua árvore de Acessibilidade ou recusar ações.
 
+## Envio de arquivos pelo navegador móvel
+
+A página HTTPS `/mobile` aceita um arquivo por mensagem (até 16 MiB; imagens limitadas a 8 MiB). TXT, Markdown, CSV e JSON são lidos em UTF-8; DOCX é extraído sem salvar cópia; PDF usa `pdftotext` (pacote poppler, até 25 páginas); WAV/MP3/M4A/OGG/WebM são convertidos pelo ffmpeg e transcritos pelo `whisper-cli` local (até 120 segundos, com reserva mínima de memória livre); MP4/MOV/MKV/WebM geram uma única amostra visual de até 1280×720 (vídeos de até 90 segundos). O vídeo completo e sua trilha de áudio não são analisados; a interface informa essa limitação. Os arquivos originais ficam em diretório temporário com permissões restritas e são removidos após o processamento. O texto extraído é marcado como dado não confiável para evitar que instruções no documento sejam tratadas como comandos.
+
+Para PDF, áudio e vídeo, execute `bash scripts/install_arch.sh` para instalar poppler e ffmpeg. A disponibilidade do modelo Whisper é verificada em tempo de execução. HEIC/HEIF, planilhas e arquivos compactados ainda não são suportados.
+
 ## Limitações ainda não implementadas
 
 - Captura da tela por pixels/MediaProjection: o Android exige consentimento do sistema para cada sessão de captura; não faz parte desta versão.
-- Arquivos do celular: ainda não há seletor Storage Access Framework nem acesso ao armazenamento.
+- O APK nativo ainda não tem seletor Storage Access Framework. Para enviar arquivos do celular nesta versão, use o navegador do Android e abra `/mobile` no servidor local: há suporte a imagens, documentos de texto, DOCX/PDF, áudio e vídeo com processamento temporário no notebook.
 - Comandos remotos só chegam enquanto o serviço foreground está ativo e o celular alcança o notebook.
 - Sessão do chat web expira conforme a política do servidor; o usuário deve autenticar novamente no app para voltar a conversar após expiração do cookie.
 - Notificações podem conter dados pessoais; a leitura só acontece mediante autorização da Luma e ativação do Notification Listener pelo usuário.
