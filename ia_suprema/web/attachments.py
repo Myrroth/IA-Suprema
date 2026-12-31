@@ -246,7 +246,8 @@ def process_attachment(encoded: str, mime: str, name: str) -> dict[str, str | No
     safe_name = _safe_name(name)
     suffix = Path(safe_name).suffix.casefold()
     expected_mime = _ALLOWED_TYPES.get(suffix)
-    if expected_mime is None or mime != expected_mime:
+    webm_mime = suffix == ".webm" and mime in {"audio/webm", "video/webm"}
+    if expected_mime is None or (mime != expected_mime and not webm_mime):
         raise AttachmentError("Formato não permitido ou MIME incompatível com a extensão.")
     if len(encoded) > ((MAX_ATTACHMENT_BYTES + 2) // 3) * 4 + 8:
         raise AttachmentError("O arquivo ultrapassa o limite de 16 MiB.")
@@ -283,7 +284,7 @@ def process_attachment(encoded: str, mime: str, name: str) -> dict[str, str | No
                 "image_name": None,
                 "note": f"Texto extraído de {safe_name}.",
             }
-        if suffix in _AUDIO_TYPES:
+        if suffix in _AUDIO_TYPES and (suffix != ".webm" or mime == "audio/webm"):
             transcript = _transcribe_audio(path, directory)
             return {
                 "text": transcript,
@@ -291,7 +292,7 @@ def process_attachment(encoded: str, mime: str, name: str) -> dict[str, str | No
                 "image_name": None,
                 "note": f"Transcrição local de {safe_name}.",
             }
-        if suffix in _VIDEO_TYPES:
+        if suffix in _VIDEO_TYPES and (suffix != ".webm" or mime == "video/webm"):
             frame, timestamp = _video_frame(path, directory)
             return {
                 "text": (
