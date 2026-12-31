@@ -152,7 +152,8 @@ class TerminalLuma:
         if controller is not None and controller.running:
             try:
                 open_followup = (
-                    self.pending_action is None and self.pending_permission is None
+                    getattr(self, "pending_action", None) is None
+                    and getattr(self, "pending_permission", None) is None
                 )
                 controller.close_followup_window()
                 controller.speak(text, open_followup=open_followup)
