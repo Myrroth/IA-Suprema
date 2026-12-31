@@ -12,6 +12,7 @@ import sys
 import textwrap
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
@@ -159,8 +160,94 @@ class TerminalLuma:
         if controller is not None:
             controller.set_confirmation_pending(pending)
 
+
+    @staticmethod
+    def _is_voice_visual_revocation(command: str, control_enabled: bool) -> bool:
+        """Recognize emergency desktop-control revocation without asking the LLM."""
+        normalized = unicodedata.normalize("NFKD", str(command).casefold())
+        normalized = "".join(
+            char for char in normalized if not unicodedata.combining(char)
+        )
+        normalized = re.sub(r"[^a-z0-9]+", " ", normalized)
+        normalized = " ".join(normalized.split())
+        normalized = re.sub(r"^(?:luma|luna)\\s+", "", normalized).strip()
+        explicit = (
+            "revogue o controle da tela",
+            "revogar o controle da tela",
+            "revogue o controle visual",
+            "revogar o controle visual",
+            "desative o controle visual",
+            "desativar o controle visual",
+            "pare de controlar a tela",
+            "pare de controlar o computador",
+            "interrompa o controle visual",
+            "interrompa o controle da tela",
+            "cancele o controle visual",
+            "cancele o controle da tela",
+        )
+        if any(phrase in normalized for phrase in explicit):
+            return True
+        return bool(control_enabled and normalized in {"pare", "parar", "luma pare"})
+
+    def _revoke_desktop_visual_control(self, *, via_voice: bool = False) -> str:
+        """Fail closed: revoke the setting first, then close the portal input session."""
+        self.settings.desktop_visual_control_enabled = False
+        portal_error = ""
+        try:
+            self.tools.disable_desktop_visual_control()
+        except Exception as exc:
+            portal_error = str(exc)[:300]
+            try:
+                # Closing the complete D-Bus client is the fail-closed fallback:
+                # disconnecting also releases any portal-owned input session.
+                self.tools.close_desktop_portal()
+            except Exception as close_exc:
+                portal_error += " | fallback: " + str(close_exc)[:220]
+
+        save_error = ""
+        try:
+            self.settings.save()
+        except Exception as exc:
+            save_error = str(exc)[:220]
+
+        action = getattr(self, "pending_action", None)
+        if isinstance(action, dict) and action.get("tool") == "control_desktop_visual":
+            self.pending_action = None
+            self.pending_action_source = None
+            try:
+                self.agent.cancel_chain()
+            except Exception:
+                pass
+            self._set_voice_confirmation(False)
+
+        if portal_error:
+            message = (
+                "Autorização de controle visual desativada na Luma. O fechamento específico "
+                "falhou e a Luma tentou encerrar a conexão inteira do portal: " + portal_error
+            )
+        else:
+            message = "Controle visual revogado; a sessão de teclado/ponteiro foi fechada."
+        if save_error:
+            message += " Não consegui salvar a configuração: " + save_error
+        self.messages.append(ChatLine("system", message))
+        if not getattr(self, "busy", False):
+            self.status = "PRONTA"
+        if via_voice:
+            self._speak(
+                "Controle visual revogado."
+                if not portal_error else
+                "A autorização local foi desativada. Verifique o estado do portal no terminal."
+            )
+        return message
+
     def _handle_voice_event(self, event: str, payload: str = "") -> None:
         if event == "command":
+            if self._is_voice_visual_revocation(
+                payload, bool(self.settings.desktop_visual_control_enabled)
+            ):
+                # This emergency path intentionally bypasses busy/pending command queues.
+                self._revoke_desktop_visual_control(via_voice=True)
+                return
             if self.busy or self.pending_action is not None or self.pending_permission is not None or self.input_buffer:
                 self._queued_voice_command = payload
                 self.messages.append(ChatLine("system", "Comando de voz aguardando a etapa atual terminar."))
@@ -928,15 +1015,7 @@ class TerminalLuma:
                 self.messages.append(ChatLine("system", f"Controle visual: {state}."))
                 return True
             if mode == "off":
-                self.settings.desktop_visual_control_enabled = False
-                self.settings.save()
-                try:
-                    self.tools.disable_desktop_visual_control()
-                    message = "Controle visual revogado; a sessão de teclado/ponteiro foi fechada."
-                except Exception as exc:
-                    message = "Controle visual desativado na Luma; aviso ao fechar o portal: " + str(exc)[:300]
-                self.messages.append(ChatLine("system", message))
-                self.status = "PRONTA"
+                self._revoke_desktop_visual_control()
                 return True
             if not self.settings.screen_capture_enabled:
                 self.messages.append(ChatLine("error", "Ative /tela on primeiro."))

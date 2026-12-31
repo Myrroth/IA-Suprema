@@ -1368,5 +1368,101 @@ class TerminalInterfaceTests(unittest.TestCase):
         self.assertEqual(kind, "mission_start_error")
         self.assertIn("indisponível", error)
 
+
+    def test_voice_desktop_revocation_recognizes_accented_and_direct_phrases(self):
+        self.assertTrue(TerminalLuma._is_voice_visual_revocation(
+            "Luma, revogue o controle da tela", False
+        ))
+        self.assertTrue(TerminalLuma._is_voice_visual_revocation(
+            "desative o controle visual", False
+        ))
+        self.assertTrue(TerminalLuma._is_voice_visual_revocation(
+            "pare", True
+        ))
+        self.assertFalse(TerminalLuma._is_voice_visual_revocation(
+            "pare", False
+        ))
+        self.assertFalse(TerminalLuma._is_voice_visual_revocation(
+            "abra o navegador", True
+        ))
+
+    def test_voice_visual_revocation_bypasses_busy_queue_and_closes_portal(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.settings = Settings(desktop_visual_control_enabled=True)
+        app.tools = Mock()
+        app.agent = Mock()
+        app.busy = True
+        app.pending_action = {
+            "kind": "action", "tool": "control_desktop_visual",
+            "arguments": {"action": "click", "x": 10, "y": 10, "key": "", "scroll_y": 0},
+        }
+        app.pending_action_source = "local"
+        app.pending_permission = None
+        app.input_buffer = ""
+        app._queued_voice_command = None
+        app.messages = []
+        app.status = "EXECUTANDO CONTROL_DESKTOP_VISUAL"
+        app.voice_controller = None
+
+        with patch.object(app.settings, "save"), patch.object(app, "_speak") as speak:
+            app._handle_voice_event("command", "Luma, pare")
+
+        self.assertFalse(app.settings.desktop_visual_control_enabled)
+        app.tools.disable_desktop_visual_control.assert_called_once()
+        app.tools.close_desktop_portal.assert_not_called()
+        self.assertIsNone(app.pending_action)
+        self.assertIsNone(app.pending_action_source)
+        self.assertIsNone(app._queued_voice_command)
+        app.agent.cancel_chain.assert_called_once()
+        speak.assert_called_once_with("Controle visual revogado.")
+        self.assertIn("revogado", app.messages[-1].text.casefold())
+
+    def test_voice_visual_revocation_closes_entire_portal_when_input_close_fails(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.settings = Settings(desktop_visual_control_enabled=True)
+        app.tools = Mock()
+        app.tools.disable_desktop_visual_control.side_effect = RuntimeError("session closed")
+        app.agent = Mock()
+        app.busy = False
+        app.pending_action = None
+        app.pending_action_source = None
+        app.pending_permission = None
+        app.input_buffer = ""
+        app._queued_voice_command = "comando atrasado"
+        app.messages = []
+        app.status = "PRONTA"
+        app.voice_controller = None
+
+        with patch.object(app.settings, "save"), patch.object(app, "_speak"):
+            app._handle_voice_event("command", "revogue o controle visual")
+
+        app.tools.close_desktop_portal.assert_called_once()
+        self.assertFalse(app.settings.desktop_visual_control_enabled)
+        self.assertEqual(app._queued_voice_command, "comando atrasado")
+        self.assertIn("tentou encerrar", app.messages[-1].text)
+
+    def test_terminal_visual_off_uses_the_same_fail_closed_revocation_path(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.settings = Settings(
+            screen_capture_enabled=True,
+            desktop_visual_control_enabled=True,
+        )
+        app.tools = Mock()
+        app.agent = Mock()
+        app.messages = []
+        app.status = "PRONTA"
+        app.pending_action = None
+        app.pending_action_source = None
+        app.pending_permission = None
+        app.voice_controller = None
+
+        with patch.object(app.settings, "save"), patch.object(app, "_speak"):
+            handled = app._handle_local_command("/controle-visual off")
+
+        self.assertTrue(handled)
+        self.assertFalse(app.settings.desktop_visual_control_enabled)
+        app.tools.disable_desktop_visual_control.assert_called_once()
+        self.assertIn("revogado", app.messages[-1].text.casefold())
+
 if __name__ == "__main__":
     unittest.main()

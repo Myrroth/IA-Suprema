@@ -67,7 +67,8 @@ O protocolo dos ciclos e a separação entre benchmark e fine-tuning estão desc
 - [x] Implementar inspeção AT-SPI somente-leitura, opcional e desativada por padrão; lê nomes, funções e estados, omitindo valores de campos de texto e senha.
 - [ ] Testar e calibrar a árvore AT-SPI em Brave, Dolphin, configurações do KDE, editor e Godot; aplicativos podem não expor todos os elementos.
 - [ ] Usar uma sessão XDG RemoteDesktop/ScreenCast ou integração apropriada do KWin para controlar mouse, teclado, rolagem, atalhos e arrastar/soltar no KDE Plasma/Wayland.
-- [ ] Solicitar uma autorização de sessão de desktop persistente quando suportada, em vez de confirmar cada clique; encerrar e revogar por voz com “Luma, pare” ou “Luma, revogue o controle da tela”.
+- [x] Revogar a sessão ativa de teclado/ponteiro por comando direto de voz (“Luma, pare”, “revogue o controle da tela”, “desative o controle visual”), sem passar pelo modelo; falha ao fechar a sessão força o encerramento do cliente do portal.
+- [ ] Solicitar uma autorização de sessão de desktop persistente quando suportada, em vez de confirmar cada clique; o consentimento XDG continua vinculado à sessão do portal e é solicitado novamente após reinicializar a Luma.
 - [ ] Para cada ação visual, conferir o resultado pela árvore de acessibilidade ou por nova captura; interromper se o estado esperado não aparecer.
 - [ ] Testar Brave, Dolphin, configurações do KDE, editor de texto e Godot.
 - [ ] Manter proteção adicional para exclusão permanente, compras, envio de mensagens, alterações administrativas e ações externas.
