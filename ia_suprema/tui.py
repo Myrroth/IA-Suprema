@@ -1119,9 +1119,27 @@ class TerminalLuma:
                     + f"Área lógica: {info.get('logical_width')}x{info.get('logical_height')}."
                 ))
             except Exception as exc:
+                persistence_was_requested = bool(
+                    getattr(self.settings, "desktop_visual_persistence_requested", False)
+                )
                 self.settings.desktop_visual_control_enabled = False
+                self.settings.desktop_visual_persistence_requested = False
+                cleanup_note = ""
+                if persistence_was_requested:
+                    try:
+                        self.tools.clear_desktop_restore_token()
+                    except Exception as cleanup_exc:
+                        cleanup_note = (
+                            " A preferência persistente foi desligada para impedir reutilização "
+                            "do token; não consegui removê-lo do cofre: " + str(cleanup_exc)[:180]
+                        )
                 self.settings.save()
-                self.messages.append(ChatLine("error", "Não consegui habilitar o controle visual: " + str(exc)[:500]))
+                self.messages.append(ChatLine(
+                    "error",
+                    "Não consegui habilitar o controle visual: " + str(exc)[:500]
+                    + (" Persistência desativada; execute /controle-visual persist on após corrigir o bloqueio." if persistence_was_requested else "")
+                    + cleanup_note,
+                ))
             self.status = "PRONTA"
             return True
         if command == "/desktop" and argument.casefold() in {"on", "off"}:
