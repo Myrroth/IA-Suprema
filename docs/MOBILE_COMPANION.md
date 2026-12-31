@@ -22,8 +22,8 @@ O companion Android nativo mantém o chat compartilhado com o cérebro Luma do n
 6. Toque em Conectar e parear. O token é guardado no Android Keystore e não é mostrado novamente.
 7. Toque em Ativar conexão contínua. O Android exibirá uma notificação persistente enquanto o companion estiver ativo.
 8. No chat, toque em **Anexar** para escolher uma imagem, documento, áudio ou vídeo pelo seletor seguro do Android. Você pode escrever uma instrução junto com o arquivo; o envio usa a sessão HTTPS já autenticada.
-8. Toque em Acessibilidade e habilite Acessibilidade da Luma na lista de serviços instalados.
-9. Opcionalmente, toque em Notificações e habilite o listener da Luma para leitura de notificações.
+9. Toque em Acessibilidade e habilite Acessibilidade da Luma na lista de serviços instalados.
+10. Opcionalmente, toque em Notificações e habilite o listener da Luma para leitura de notificações.
 
 O app usa somente HTTPS, valida a cadeia e o hostname TLS e aceita autoridades certificadoras do sistema ou instaladas pelo usuário. Se o Android não confiar no certificado local mkcert, instale somente a raiz pública rootCA.pem como CA do usuário. Nunca copie rootCA-key.pem, não desative validação TLS e não use HTTP.
 
