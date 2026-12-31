@@ -152,7 +152,9 @@ class EvolutionRunnerTests(unittest.TestCase):
     def test_runner_records_complete_benchmark_and_finishes_cycle_inconclusive_without_baseline(self):
         runner = self.make_runner()
         run = runner.start(self.cycle_number, 0)
+        workspace = Path(runner._raw_run(run["id"])["workspace"])
         completed = runner.wait_for_run(run["id"], timeout=5)
+        self.assertFalse(workspace.exists())
         self.assertEqual(completed["state"], "completed")
         self.assertEqual(completed["metrics"]["evaluations"], 42)
         self.assertTrue(completed["report_available"])
