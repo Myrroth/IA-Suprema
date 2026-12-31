@@ -381,6 +381,14 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertTrue(_needs_confirmation(baseline, near))
         self.assertTrue(_needs_confirmation(baseline, promising_cycle_13))
         self.assertFalse(_needs_confirmation(baseline, clear_regression_cycle_12))
+        two_secondary_regressions = {
+            **promising_cycle_13,
+            "diagnostics": {
+                "action_cases": 28, "action_tool_intent_matches": 15,
+                "action_argument_intent_matches": 16,
+            },
+        }
+        self.assertFalse(_needs_confirmation(baseline, two_secondary_regressions))
         over_memory_cap = {
             **promising_cycle_13,
             "resource_metrics": {"peak_inference_process_rss_mib": 4097},
