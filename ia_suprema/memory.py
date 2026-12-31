@@ -626,11 +626,26 @@ class ConversationMemory:
         clean_title = self._normalize_knowledge_text(title, limit=120, label="Título")
         clean_project = self._normalize_knowledge_text(project, limit=120, label="Projeto") if project else ""
         with self._connect() as connection:
-            cursor = connection.execute(
-                "DELETE FROM knowledge_records WHERE kind=? AND normalized_title=? AND project=?",
+            # Remove revision snapshots and the live record in one write transaction.
+            # This makes an explicit delete a true data erasure, not a hidden archive.
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT id FROM knowledge_records "
+                "WHERE kind=? AND normalized_title=? AND project=?",
                 (kind, clean_title.casefold(), clean_project),
+            ).fetchone()
+            if row is None:
+                return False
+            record_id = int(row["id"])
+            connection.execute(
+                "DELETE FROM knowledge_revisions WHERE record_id=?",
+                (record_id,),
             )
-            return cursor.rowcount > 0
+            deleted = connection.execute(
+                "DELETE FROM knowledge_records WHERE id=?",
+                (record_id,),
+            )
+            return deleted.rowcount > 0
 
     def knowledge_revisions(self, record_id: int) -> list[dict[str, Any]]:
         if isinstance(record_id, bool) or not isinstance(record_id, int) or record_id < 1:

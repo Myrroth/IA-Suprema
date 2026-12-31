@@ -104,6 +104,13 @@ class BrainMemoryPayload(BaseModel):
     value: str = Field(min_length=1, max_length=600)
 
 
+class KnowledgeMemoryPayload(BaseModel):
+    kind: str = Field(min_length=1, max_length=20)
+    title: str = Field(min_length=1, max_length=120)
+    content: str = Field(min_length=1, max_length=4000)
+    project: str = Field(default="", max_length=120)
+
+
 class MissionCreatePayload(BaseModel):
     goal: str = Field(min_length=1, max_length=4000)
     steps: list[dict[str, Any]] = Field(min_length=1, max_length=8)
@@ -699,6 +706,58 @@ def create_app(
     async def luma_status():
         return await asyncio.to_thread(app.state.luma.status)
 
+
+    @app.get("/api/luma/knowledge", dependencies=[Depends(require_login)])
+    async def luma_knowledge(
+        query: str = "", kind: str = "", project: str = "", limit: int = 50
+    ):
+        try:
+            records = await asyncio.to_thread(
+                app.state.luma.memory.search_knowledge,
+                query, kind or None, project, limit,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"records": records}
+
+    @app.post("/api/luma/knowledge", dependencies=[Depends(require_login)])
+    async def luma_remember_knowledge(payload: KnowledgeMemoryPayload):
+        try:
+            record = await asyncio.to_thread(
+                app.state.luma.memory.remember_knowledge,
+                payload.kind, payload.title, payload.content, payload.project,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"record": record}
+
+    @app.delete("/api/luma/knowledge", dependencies=[Depends(require_login)])
+    async def luma_forget_knowledge(
+        kind: str, title: str, project: str = ""
+    ):
+        try:
+            deleted = await asyncio.to_thread(
+                app.state.luma.memory.forget_knowledge, kind, title, project
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Registro de memória não encontrado.")
+        return {"ok": True}
+
+    @app.get(
+        "/api/luma/knowledge/{record_id}/revisions",
+        dependencies=[Depends(require_login)],
+    )
+    async def luma_knowledge_revisions(record_id: int):
+        try:
+            revisions = await asyncio.to_thread(
+                app.state.luma.memory.knowledge_revisions, record_id
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"revisions": revisions}
+
     @app.get("/api/luma/history", dependencies=[Depends(require_login)])
     async def luma_history():
         return {"messages": await asyncio.to_thread(app.state.luma.history, 120)}
@@ -769,6 +828,14 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"ok": True, "memories": app.state.brain.store.facts()}
+
+
+    @app.delete("/api/brain/memory", dependencies=[Depends(require_login)])
+    async def brain_forget_query(key: str):
+        # Query-string deletion also supports keys containing "/" or reserved URL characters.
+        if not app.state.brain.store.forget(key):
+            raise HTTPException(status_code=404, detail="Memória não encontrada.")
+        return {"ok": True}
 
     @app.delete("/api/brain/memory/{key}", dependencies=[Depends(require_login)])
     async def brain_forget(key: str):

@@ -193,13 +193,18 @@ class ConversationMemoryTests(unittest.TestCase):
     def test_structured_memory_search_and_exact_delete(self):
         with tempfile.TemporaryDirectory() as temporary:
             memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
-            memory.remember_knowledge("project", "Luma", "Agente local.", "IA-Suprema")
+            record = memory.remember_knowledge("project", "Luma", "Agente local.", "IA-Suprema")
             memory.remember_knowledge("project", "Luma", "Jogo de simulação.", "Prodes-life")
+            memory.remember_knowledge("project", "Luma", "Agente local e memória compartilhada.", "IA-Suprema")
             found = memory.search_knowledge("agente")
-            self.assertEqual(len(found), 1)
+            self.assertEqual(len(found), 2)
+            self.assertEqual(len(memory.knowledge_revisions(record["id"])), 2)
             self.assertTrue(memory.forget_knowledge("project", "Luma", "IA-Suprema"))
             self.assertFalse(memory.forget_knowledge("project", "Luma", "IA-Suprema"))
-            self.assertEqual(len(memory.search_knowledge(query="Luma")), 1)
+            self.assertEqual(memory.knowledge_revisions(record["id"]), [])
+            remaining = memory.search_knowledge(query="Luma")
+            self.assertEqual(len(remaining), 1)
+            self.assertEqual(remaining[0]["project"], "Prodes-life")
 
     def test_structured_memory_context_is_bounded(self):
         with tempfile.TemporaryDirectory() as temporary:

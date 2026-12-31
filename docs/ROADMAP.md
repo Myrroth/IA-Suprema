@@ -151,6 +151,7 @@ A missão concluída registra execução e revisão das etapas. Ela não faz mer
 - [x] Busca por texto, categoria e projeto; exclusão precisa.
 - [x] Contexto resumido recuperado automaticamente no terminal e para agentes delegados, com limite de caracteres.
 - [x] Bloqueio adicional de padrões conhecidos de credenciais e gravação/exclusão somente mediante pedido explícito e gate da ferramenta.
+- [x] Expor fatos simples e memória organizada no companion móvel: criar/atualizar, buscar, revisar e excluir com histórico removido na mesma transação.
 - [ ] Validar a recuperação de memória em sessões reais no Acer e medir impacto no prompt/latência.
 
 
