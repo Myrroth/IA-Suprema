@@ -206,6 +206,27 @@ class DesktopPortalPersistenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(portal._persistence_active)
         self.assertEqual(portal._devices, 0)
 
+    async def test_partial_device_grant_closes_session_even_if_wallet_cleanup_fails(self):
+        started = {
+            "streams": [(7, {"size": (1280, 720), "logical_size": (1280, 720)})],
+            "devices": 1,
+            "restore_token": "token-for-partial-grant",
+        }
+        portal, _requests, fake_dbus, _old_token = await self._run_fake_session(started)
+        with patch.dict(sys.modules, {"dbus_next": fake_dbus}), \
+             patch("ia_suprema.desktop_portal.os.dup", return_value=77), \
+             patch("ia_suprema.desktop_portal.os.close"), \
+             patch("ia_suprema.desktop_secrets.load_restore_token", return_value=None), \
+             patch("ia_suprema.desktop_secrets.store_restore_token"), \
+             patch(
+                 "ia_suprema.desktop_secrets.clear_restore_token",
+                 side_effect=RuntimeError("wallet unavailable"),
+             ):
+            with self.assertRaisesRegex(RuntimeError, "wallet unavailable"):
+                await portal._enable_input(persistent=True)
+        self.assertIsNone(portal._session_handle)
+        self.assertFalse(portal._persistence_active)
+
     async def test_failed_token_storage_closes_session_and_clears_old_token(self):
         started = {
             "streams": [(7, {"size": (1280, 720), "logical_size": (1280, 720)})],
