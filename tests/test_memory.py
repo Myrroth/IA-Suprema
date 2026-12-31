@@ -166,5 +166,34 @@ class ConversationMemoryTests(unittest.TestCase):
                 memory.add("system", "não permitido")
 
 
+
+    def test_opaque_archive_titles_are_rebuilt_from_the_first_user_message(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
+            memory.record_chat_message("user", "Como configurar o terminal do Linux?")
+            archived = memory.clear_active()
+            with memory._connect() as connection:
+                connection.execute(
+                    "UPDATE archived_conversations SET title=? WHERE id=?",
+                    (archived["id"], archived["id"]),
+                )
+            listed = memory.conversations()
+            self.assertEqual(listed[0]["title"], "Como configurar o terminal do Linux?")
+            self.assertNotEqual(listed[0]["title"], listed[0]["id"])
+
+    def test_delete_conversation_removes_only_the_selected_archive_and_keeps_facts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            memory = ConversationMemory(Path(temporary) / "memory.sqlite3")
+            memory.record_chat_message("user", "Conversa que será removida.")
+            archived = memory.clear_active()
+            memory.remember("preferência", "manter fatos duradouros")
+            self.assertTrue(memory.delete_conversation(archived["id"]))
+            self.assertFalse(memory.delete_conversation(archived["id"]))
+            self.assertEqual(memory.conversations(), [])
+            self.assertEqual(memory.archived_chat_history(archived["id"]), [])
+            self.assertEqual(memory.recall("preferência"), "manter fatos duradouros")
+            with self.assertRaises(ValueError):
+                memory.delete_conversation("")
+
 if __name__ == "__main__":
     unittest.main()

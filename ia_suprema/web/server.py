@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import binascii
 import hashlib
 import hmac
 import ipaddress
@@ -107,7 +109,40 @@ class BrainPermissionPayload(BaseModel):
 
 
 class LumaChatPayload(BaseModel):
-    message: str = Field(min_length=1, max_length=3000)
+    message: str = Field(default="", max_length=3000)
+    image_base64: str | None = Field(default=None, max_length=11_184_812)
+    image_mime: str | None = Field(default=None, max_length=40)
+    image_name: str | None = Field(default=None, max_length=160)
+
+
+def _decode_luma_image(payload: LumaChatPayload) -> tuple[str | None, str | None]:
+    """Validate an uploaded raster image and build a transient data URL."""
+    if payload.image_base64 is None:
+        if payload.image_mime or payload.image_name:
+            raise HTTPException(status_code=400, detail="Dados do anexo incompletos.")
+        return None, None
+    if payload.image_mime not in {"image/png", "image/jpeg", "image/webp"}:
+        raise HTTPException(status_code=400, detail="Formato de imagem não permitido. Use PNG, JPEG ou WebP.")
+    try:
+        raw = base64.b64decode(payload.image_base64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="O anexo não contém Base64 válido.") from exc
+    if not raw or len(raw) > 8 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="A imagem deve ter no máximo 8 MiB.")
+    detected = None
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        detected = "image/png"
+    elif raw.startswith(b"\xff\xd8\xff"):
+        detected = "image/jpeg"
+    elif len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        detected = "image/webp"
+    if detected != payload.image_mime:
+        raise HTTPException(status_code=400, detail="O conteúdo da imagem não corresponde ao formato declarado.")
+    name = Path(payload.image_name or "imagem").name
+    name = "".join(char for char in name if char.isprintable() and char not in "\\/")
+    name = name[:80] or "imagem"
+    encoded = base64.b64encode(raw).decode("ascii")
+    return f"data:{detected};base64,{encoded}", name
 
 
 class LumaActionPayload(BaseModel):
@@ -386,9 +421,17 @@ def create_app(
 
     @app.post("/api/luma/chat", dependencies=[Depends(require_login)])
     async def luma_chat(payload: LumaChatPayload):
+        if not payload.message.strip() and payload.image_base64 is None:
+            raise HTTPException(status_code=422, detail="Escreva uma mensagem ou anexe uma imagem.")
+        image_data_url, image_name = _decode_luma_image(payload)
         app.state.luma.bind_event_loop(asyncio.get_running_loop())
         try:
-            return await asyncio.to_thread(app.state.luma.respond, payload.message)
+            return await asyncio.to_thread(
+                app.state.luma.respond,
+                payload.message,
+                image_data_url=image_data_url,
+                image_name=image_name,
+            )
         except Exception as exc:
             raise HTTPException(status_code=503, detail=str(exc)[:1200]) from exc
 
