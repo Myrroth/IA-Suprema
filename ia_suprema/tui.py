@@ -436,6 +436,23 @@ class TerminalLuma:
         self.command_palette_index = 0
         return True
 
+    def _command_palette_window(
+        self,
+        items: list[tuple[str, str, str, bool]],
+        max_visible: int = 6,
+    ) -> tuple[int, list[tuple[str, str, str, bool]]]:
+        """Keep the highlighted command in place; scroll only at viewport edges."""
+        if not items:
+            return 0, []
+        visible_count = min(max(1, int(max_visible)), len(items))
+        selected = min(
+            max(0, int(getattr(self, "command_palette_index", 0))),
+            len(items) - 1,
+        )
+        last_start = max(0, len(items) - visible_count)
+        start = max(0, min(selected - visible_count + 1, last_start))
+        return start, items[start:start + visible_count]
+
     def _open_conversation_browser(self, mode: str = "open") -> None:
         self.conversation_items = self.memory.conversations(100)
         self.conversation_selected = 0
@@ -1313,7 +1330,8 @@ class TerminalLuma:
             )
         else:
             palette_items = self._command_palette_items()
-            palette_count = min(6, len(palette_items))
+            _palette_start, visible_palette_items = self._command_palette_window(palette_items)
+            palette_count = len(visible_palette_items)
             palette_top = body_bottom - (palette_count + 1) if palette_count else body_bottom
             message_bottom = max(body_top + 1, palette_top)
             lines = self._wrapped_messages(width)
@@ -1354,18 +1372,13 @@ class TerminalLuma:
                     "COMANDOS  ·  ↑/↓ navegar  ·  Tab completar  ·  Enter selecionar",
                     muted,
                 )
-                start_index = min(
-                    max(0, int(getattr(self, "command_palette_index", 0))),
-                    max(0, len(palette_items) - palette_count),
-                )
-                visible_items = palette_items[start_index:start_index + palette_count]
-                for offset, (name, usage, description, _expects_argument) in enumerate(visible_items):
-                    selected = start_index + offset == getattr(self, "command_palette_index", 0)
+                for offset, (name, usage, description, _expects_argument) in enumerate(visible_palette_items):
+                    selected = _palette_start + offset == getattr(self, "command_palette_index", 0)
                     suffix = f" {usage}" if usage else ""
                     line = f"{'›' if selected else ' '} {name}{suffix}  —  {description}"
+                    attr = (cyan | curses.A_REVERSE) if selected else muted
                     self._safe_add(
-                        screen, palette_top + 1 + offset, 3, line,
-                        cyan if selected else muted,
+                        screen, palette_top + 1 + offset, 3, line, attr,
                     )
 
         screen.hline(separator_y, 2, curses.ACS_HLINE, width - 4)
