@@ -1029,7 +1029,7 @@ Pronto: uma lista simples, sem precisar definir preços."""
                 "inventario", "arquitetura", "modulos", "arquivos principais",
             )),
             "oportunidades de melhoria": any(term in normalized_report for term in (
-                "oportunidade", "sugestao", "recomendacao", "ideia", "melhoria",
+                "oportunidade", "sugestao", "recomendacao", "ideia",
             )),
             "implementação realizada": any(term in normalized_report for term in (
                 "implementei", "implementada", "implementado", "corrigi", "corrigida",
