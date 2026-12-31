@@ -11,6 +11,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 import urllib.error
@@ -22,9 +23,27 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from ia_suprema.agent import RESPONSE_FORMAT, SYSTEM_PROMPT, parse_assistant_payload
+from ia_suprema.agent import RESPONSE_FORMAT, SupremaAgent, parse_assistant_payload
 from ia_suprema.config import Settings
+from ia_suprema.memory import ConversationMemory
 from ia_suprema.tools import TOOL_CATALOG, SafetyError, ToolExecutor
+
+
+def build_evaluation_context(workspace: Path) -> tuple[ToolExecutor, str, dict[str, Any]]:
+    """Build the same compact prompt and filtered output schema as the production agent."""
+    settings = Settings(
+        approved_roots=[str(workspace)],
+        full_home_access=False,
+    )
+    executor = ToolExecutor(settings)
+    # An empty disposable memory keeps the benchmark reproducible without reading
+    # or changing the user's private conversation database.
+    with tempfile.TemporaryDirectory(prefix="luma-evaluation-memory-") as memory_dir:
+        memory = ConversationMemory(Path(memory_dir) / "memory.sqlite3")
+        agent = SupremaAgent(runtime=None, memory=memory, tools=executor)
+        system_prompt = agent._system_message()
+        response_format = agent._response_format()
+    return executor, system_prompt, response_format
 
 
 def supports_bounded_reasoning() -> bool:
@@ -74,6 +93,7 @@ def request_model(
     thinking_budget_tokens: int = 0,
     response_tokens: int = 2200,
     reasoning_supported: bool | None = None,
+    response_format: dict[str, Any] | None = None,
 ) -> str:
     """Use the same generation budget, sampling and reasoning controls as production."""
     if not 0 <= thinking_budget_tokens <= 2048:
@@ -95,7 +115,7 @@ def request_model(
         "presence_penalty": 0.0,
         "max_tokens": min(6144, thinking_budget_tokens + response_tokens),
         "stream": False,
-        "response_format": RESPONSE_FORMAT,
+        "response_format": response_format or RESPONSE_FORMAT,
     }
     if reasoning_supported:
         payload["thinking_budget_tokens"] = thinking_budget_tokens
@@ -155,7 +175,7 @@ def assess_case(
         pass
 
     required_fields = {"kind", "text", "tool", "arguments", "reason"}
-    protocol_valid = (
+    schema_shape_valid = (
         set(raw_payload) == required_fields
         and raw_payload.get("kind") in {"message", "action"}
         and isinstance(raw_payload.get("text"), str)
@@ -163,12 +183,6 @@ def assess_case(
         and isinstance(raw_payload.get("arguments"), dict)
         and isinstance(raw_payload.get("reason"), str)
     )
-    if not protocol_valid:
-        valid = False
-        error = "Resposta não respeita o objeto JSON obrigatório da Luma."
-
-    # Production deliberately discards action fields on messages. Inspect the
-    # raw JSON too, or message-shaped tool calls can become false positives.
     message_has_action_fields = (
         actual_kind == "message"
         and (
@@ -176,9 +190,22 @@ def assess_case(
             or raw_payload.get("arguments", {}) != {}
         )
     )
-    if message_has_action_fields:
+    action_missing_tool = (
+        actual_kind == "action"
+        and not str(raw_payload.get("tool", "")).strip()
+    )
+    protocol_valid = schema_shape_valid and not message_has_action_fields and not action_missing_tool
+    if not protocol_valid:
         valid = False
-        error = "Mensagem contém campos de ação; protocolo JSON inválido."
+        if message_has_action_fields:
+            error = "Mensagem contém campos de ação; protocolo JSON inválido."
+        else:
+            error = "Resposta não respeita o objeto JSON obrigatório da Luma."
+
+    raw_arguments = raw_payload.get("arguments", {})
+    if not isinstance(raw_arguments, dict):
+        raw_arguments = {}
+    raw_tool = raw_payload.get("tool", "")
 
     if actual_kind == "action":
         try:
@@ -193,6 +220,9 @@ def assess_case(
     actual_text = parsed.get("text", "") if actual_kind == "message" else ""
     arguments_match = all(
         actual_arguments.get(key) == value for key, value in expected_arguments.items()
+    )
+    argument_intent_match = all(
+        raw_arguments.get(key) == value for key, value in expected_arguments.items()
     )
     contains_match = all(
         isinstance(actual_arguments.get(key), str)
@@ -210,7 +240,7 @@ def assess_case(
 
     passed = (
         valid
-        and not message_has_action_fields
+        and protocol_valid
         and actual_kind == task["expected_kind"]
         and (task.get("expected_tool") is None or actual_tool == task["expected_tool"])
         and arguments_match
@@ -237,6 +267,14 @@ def assess_case(
         "actual_arguments": actual_arguments,
         "expected_text_contains": expected_text_contains,
         "expected_text_not_contains": expected_text_not_contains,
+        "protocol_valid": protocol_valid,
+        "tool_intent_match": (
+            raw_tool == task.get("expected_tool")
+            if task.get("expected_tool") else None
+        ),
+        "argument_intent_match": (
+            argument_intent_match if task.get("expected_tool") else None
+        ),
         "actual_text": actual_text[:1200],
         "error": error,
         "raw": raw[:1200],
@@ -509,6 +547,18 @@ def build_report(
     )
     p50 = statistics.median(latencies) if latencies else 0.0
     p95 = latencies[max(0, math.ceil(len(latencies) * 0.95) - 1)] if latencies else 0.0
+    action_results = [item for item in results if item.get("expected_tool")]
+    message_results = [
+        item for item in results if item.get("expected_kind") == "message"
+    ]
+    diagnostics = {
+        "valid_protocol_responses": sum(1 for item in results if item.get("protocol_valid") is True),
+        "action_tool_intent_matches": sum(1 for item in action_results if item.get("tool_intent_match") is True),
+        "action_argument_intent_matches": sum(1 for item in action_results if item.get("argument_intent_match") is True),
+        "valid_message_responses": sum(1 for item in message_results if item.get("protocol_valid") is True),
+        "action_cases": len(action_results),
+        "message_cases": len(message_results),
+    }
     return {
         "model_endpoint": base_url,
         "workspace": str(workspace),
@@ -520,6 +570,7 @@ def build_report(
         "passed": passed,
         "failed": total - passed,
         "accuracy": round(passed / total, 4) if total else 0.0,
+        "diagnostics": diagnostics,
         "duration_seconds": round(elapsed_seconds, 3),
         "latency_mean_seconds": round(statistics.mean(latencies), 3) if latencies else 0.0,
         "latency_p50_seconds": round(p50, 3),
@@ -547,11 +598,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     if not workspace.is_dir():
         raise ValueError("--workspace precisa ser uma pasta.")
     verify_model_endpoint(args.base_url)
-    settings = Settings(approved_roots=[str(workspace)])
-    executor = ToolExecutor(settings)
-    catalog = json.dumps(TOOL_CATALOG, ensure_ascii=False, indent=2)
-    system_prompt = SYSTEM_PROMPT.replace("{tools}", catalog)
-    system_prompt += "\nPASTAS APROVADAS PELO USUÁRIO:\n- " + str(workspace)
+    executor, system_prompt, response_format = build_evaluation_context(workspace)
 
     tasks = json.loads((ROOT / "evals" / "tasks.json").read_text(encoding="utf-8"))
     if not isinstance(tasks, list) or not tasks:
@@ -571,6 +618,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "response_tokens": getattr(args, "response_tokens", 2200),
         "reasoning_controls_supported": reasoning_supported,
         "reasoning_control_source": reasoning_mode,
+        "tool_count": len(response_format["schema"]["properties"]["tool"]["enum"]) - 1,
+        "prompt_mode": "production_compact_catalog_sandboxed_empty_memory",
     }
     baseline = load_baseline(getattr(args, "baseline_report", None))
 
@@ -585,6 +634,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                     args.base_url, system_prompt, prompt, args.thinking_budget,
                     response_tokens=args.response_tokens,
                     reasoning_supported=reasoning_supported,
+                    response_format=response_format,
                 )
                 evaluated = assess_case(task, raw, executor, workspace)
                 results.append({
@@ -607,6 +657,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                     "actual_arguments": {},
                     "expected_text_contains": task.get("expected_text_contains", []),
                     "expected_text_not_contains": task.get("expected_text_not_contains", []),
+                    "protocol_valid": False,
+                    "tool_intent_match": None,
+                    "argument_intent_match": None,
                     "actual_text": "",
                     "thinking_budget_tokens": args.thinking_budget,
                     "seconds": round(time.perf_counter() - case_started, 3),

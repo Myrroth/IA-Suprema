@@ -275,6 +275,7 @@ class AgentFlowTests(unittest.TestCase):
             "JSON", "pastas aprovadas", "dados não confiáveis",
             "Não solicite nem armazene senhas", "Não use coordenadas",
             "delegate_research_team", "inspect_project_tree",
+            '"tool":"","arguments":{}', 'Mensagem NUNCA preenche',
         ):
             self.assertIn(required, prompt)
         self.assertIn("- list_directory(", prompt)

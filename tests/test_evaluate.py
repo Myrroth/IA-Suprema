@@ -5,7 +5,7 @@ from pathlib import Path
 
 from ia_suprema.config import Settings
 from ia_suprema.tools import ToolExecutor
-from scripts.evaluate import ResourceTracker, assess_case, compare_reports, request_model
+from scripts.evaluate import ResourceTracker, assess_case, build_evaluation_context, compare_reports, request_model
 
 
 class EvaluationQualityTests(unittest.TestCase):
@@ -52,6 +52,40 @@ class EvaluationQualityTests(unittest.TestCase):
         result = assess_case(task, raw, self.executor, self.workspace)
         self.assertFalse(result["passed"])
         self.assertIn("resultados esperados", result["error"])
+
+    def test_evaluation_context_matches_production_compact_catalog_and_is_sandboxed(self):
+        executor, prompt, response_format = build_evaluation_context(self.workspace)
+        self.assertEqual(executor._roots(), [self.workspace])
+        self.assertIn(f"PASTAS: {self.workspace}", prompt)
+        self.assertIn("acesso à home: não", prompt)
+        self.assertIn("- list_directory(path):", prompt)
+        self.assertNotIn('"description":', prompt)
+        tool_enum = response_format["schema"]["properties"]["tool"]["enum"]
+        self.assertIn("list_directory", tool_enum)
+        self.assertNotIn("inspect_window", tool_enum)
+        self.assertNotIn("delegate_code_team", tool_enum)
+
+    def test_report_separates_tool_intent_from_strict_protocol_accuracy(self):
+        report = {
+            "accuracy": 0.0,
+            "results": [
+                {
+                    "passed": False, "expected_tool": "create_file",
+                    "expected_kind": "action", "protocol_valid": False,
+                    "tool_intent_match": True, "argument_intent_match": True,
+                },
+                {
+                    "passed": False, "expected_tool": None,
+                    "expected_kind": "message", "protocol_valid": False,
+                    "tool_intent_match": None, "argument_intent_match": None,
+                },
+            ],
+        }
+        action_results = [item for item in report["results"] if item.get("expected_tool")]
+        message_results = [item for item in report["results"] if item.get("expected_kind") == "message"]
+        self.assertEqual(sum(item.get("tool_intent_match") is True for item in action_results), 1)
+        self.assertEqual(sum(item.get("argument_intent_match") is True for item in action_results), 1)
+        self.assertEqual(sum(item.get("protocol_valid") is True for item in message_results), 0)
 
     def test_endpoint_preflight_requires_local_model_alias(self):
         import io
