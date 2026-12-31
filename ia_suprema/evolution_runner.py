@@ -184,6 +184,7 @@ class EvolutionBenchmarkRunner:
                         state IN ('queued','running','completed','failed','interrupted')
                     ),
                     thinking_budget_tokens INTEGER NOT NULL,
+                    model_id TEXT NOT NULL DEFAULT '',
                     workspace TEXT NOT NULL,
                     report_path TEXT NOT NULL,
                     pid INTEGER,
@@ -202,6 +203,13 @@ class EvolutionBenchmarkRunner:
                     ON evolution_runs((1)) WHERE state IN ('queued','running');
                 """
             )
+            columns = {
+                str(row[1]) for row in db.execute("PRAGMA table_info(evolution_runs)").fetchall()
+            }
+            if "model_id" not in columns:
+                db.execute(
+                    "ALTER TABLE evolution_runs ADD COLUMN model_id TEXT NOT NULL DEFAULT ''"
+                )
         os.chmod(self.database, 0o600)
 
     def _recover_interrupted_runs(self) -> None:
@@ -280,6 +288,7 @@ class EvolutionBenchmarkRunner:
         self._check_memory_headroom()
         with self._lock:
             run_id = uuid.uuid4().hex
+            model_id = Path(Settings.load().model_path).name[:160]
             workspace, report_path = self._private_dirs(run_id, cycle_number)
             try:
                 with self._connect() as db:
@@ -292,10 +301,13 @@ class EvolutionBenchmarkRunner:
                     db.execute(
                         """
                         INSERT INTO evolution_runs(
-                            id,cycle_number,state,thinking_budget_tokens,workspace,report_path
-                        ) VALUES(?,?,'queued',?,?,?)
+                            id,cycle_number,state,thinking_budget_tokens,model_id,workspace,report_path
+                        ) VALUES(?,?,'queued',?,?,?,?)
                         """,
-                        (run_id, cycle_number, thinking_budget_tokens, str(workspace), str(report_path)),
+                        (
+                            run_id, cycle_number, thinking_budget_tokens, model_id,
+                            str(workspace), str(report_path),
+                        ),
                     )
             except sqlite3.IntegrityError as exc:
                 shutil.rmtree(workspace, ignore_errors=True)
@@ -393,10 +405,9 @@ class EvolutionBenchmarkRunner:
             metrics = report_metrics(report)
             version = report.get("version") if isinstance(report.get("version"), dict) else {}
             resources = report.get("resource_metrics") if isinstance(report.get("resource_metrics"), dict) else {}
-            configured_model = Path(Settings.load().model_path).name
             report_summary = {
                 "label": str(version.get("label") or "")[:100],
-                "model_id": configured_model[:160],
+                "model_id": str(run.get("model_id") or "")[:160],
                 "git_commit": version.get("git_commit"),
                 "git_branch": version.get("git_branch"),
                 "python": version.get("python"),
@@ -513,6 +524,7 @@ class EvolutionBenchmarkRunner:
             "cycle_number": int(run["cycle_number"]),
             "state": run["state"],
             "thinking_budget_tokens": int(run["thinking_budget_tokens"]),
+            "model_id": str(run.get("model_id") or ""),
             "exit_code": run["exit_code"],
             "metrics": json.loads(run["metrics_json"]),
             "report_summary": json.loads(run["report_summary_json"]),
