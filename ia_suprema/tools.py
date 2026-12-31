@@ -1762,11 +1762,20 @@ class ToolExecutor:
         except RuntimeError as exc:
             raise SafetyError(str(exc)) from exc
 
-    def enable_desktop_visual_control(self) -> dict[str, int]:
+    def enable_desktop_visual_control(self) -> dict[str, int | bool]:
         if not self.settings.screen_capture_enabled:
             raise SafetyError("Ative /tela on antes de solicitar controle visual.")
         try:
-            return self.desktop_portal.enable_input()
+            return self.desktop_portal.enable_input(
+                persistent=self.settings.desktop_visual_persistence_requested
+            )
+        except RuntimeError as exc:
+            raise SafetyError(str(exc)) from exc
+
+    def clear_desktop_restore_token(self) -> None:
+        try:
+            from .desktop_secrets import clear_restore_token
+            clear_restore_token()
         except RuntimeError as exc:
             raise SafetyError(str(exc)) from exc
 
