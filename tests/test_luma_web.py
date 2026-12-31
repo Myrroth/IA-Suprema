@@ -10,7 +10,7 @@ from ia_suprema.tools import SafetyError
 from ia_suprema.web.luma import LumaWebService
 from ia_suprema.web.server import (
     LumaChatPayload, MissionArtifactCreatePayload, MissionStartRequestCreatePayload,
-    _decode_luma_image, create_app,
+    KnowledgeMemoryPayload, _decode_luma_image, create_app,
 )
 
 
@@ -258,6 +258,30 @@ class LumaWebServiceTests(unittest.TestCase):
             for route in app.routes
         }
         self.assertIn(
+            ("/api/brain/memory", frozenset({"GET"})), routes
+        )
+        self.assertIn(
+            ("/api/brain/memory", frozenset({"POST"})), routes
+        )
+        self.assertIn(
+            ("/api/brain/memory", frozenset({"DELETE"})), routes
+        )
+        self.assertIn(
+            ("/api/brain/memory/{key}", frozenset({"DELETE"})), routes
+        )
+        self.assertIn(
+            ("/api/luma/knowledge", frozenset({"GET"})), routes
+        )
+        self.assertIn(
+            ("/api/luma/knowledge", frozenset({"POST"})), routes
+        )
+        self.assertIn(
+            ("/api/luma/knowledge", frozenset({"DELETE"})), routes
+        )
+        self.assertIn(
+            ("/api/luma/knowledge/{record_id}/revisions", frozenset({"GET"})), routes
+        )
+        self.assertIn(
             ("/api/brain/mission-start-requests", frozenset({"POST"})), routes
         )
         self.assertIn(
@@ -358,6 +382,55 @@ class LumaWebServiceTests(unittest.TestCase):
             ("/api/internal/luma/missions/{mission_id}/artifacts", frozenset({"GET"})),
             routes,
         )
+
+
+
+    def test_knowledge_memory_payload_enforces_field_limits(self):
+        payload = KnowledgeMemoryPayload(
+            kind="decision", title="Memória compartilhada",
+            content="A Luma usa o mesmo SQLite.", project="IA-Suprema",
+        )
+        self.assertEqual(payload.kind, "decision")
+        self.assertEqual(payload.project, "IA-Suprema")
+        with self.assertRaises(Exception):
+            KnowledgeMemoryPayload(
+                kind="decision", title="x" * 121, content="conteúdo",
+            )
+        with self.assertRaises(Exception):
+            KnowledgeMemoryPayload(
+                kind="decision", title="válido", content="x" * 4001,
+            )
+
+class MobileMemoryUiTests(unittest.TestCase):
+    def test_mobile_memory_panel_uses_shared_memory_api_and_safe_dom_text(self):
+        path = Path(__file__).resolve().parents[1] / "ia_suprema" / "web" / "static" / "mobile.html"
+        source = path.read_text(encoding="utf-8")
+        self.assertIn('id="memoryPanel"', source)
+        self.assertIn('id="memoryForm"', source)
+        self.assertIn('"/api/brain/memory"', source)
+        self.assertIn('method:"DELETE"', source)
+        self.assertIn('"/api/brain/memory?key="+encodeURIComponent(String(item.key))', source)
+        self.assertIn("window.confirm(", source)
+        self.assertIn("sharedMemories=Array.isArray(data.memories)", source)
+        self.assertIn("value.textContent=item.value", source)
+        self.assertNotIn(".innerHTML", source)
+
+
+    def test_mobile_structured_memory_uses_authenticated_revision_api_and_safe_text(self):
+        path = Path(__file__).resolve().parents[1] / "ia_suprema" / "web" / "static" / "mobile.html"
+        source = path.read_text(encoding="utf-8")
+        self.assertIn('id="knowledgePanel"', source)
+        self.assertIn('id="refreshKnowledge"', source)
+        self.assertIn('id="knowledgeForm"', source)
+        self.assertIn('api("/api/luma/knowledge?limit=50")', source)
+        self.assertIn('api("/api/luma/knowledge",{method:"POST"', source)
+        self.assertIn('"/revisions"', source)
+        self.assertIn('data.truncated?"Mostrando as 50 revisões mais recentes.', source)
+        self.assertIn("const unchanged=wasEditing&&previous", source)
+        self.assertIn('api("/api/luma/knowledge?"+query.toString(),{method:"DELETE"})', source)
+        self.assertIn("window.confirm(", source)
+        self.assertIn("historyBox.textContent=", source)
+        self.assertNotIn(".innerHTML", source)
 
 if __name__ == "__main__":
     unittest.main()
