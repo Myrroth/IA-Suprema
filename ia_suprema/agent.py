@@ -918,7 +918,7 @@ Pronto: uma lista simples, sem precisar definir preços."""
         """Start the implementation/review team for an explicitly requested self-audit."""
         context = self.tools.project_context()
         repo_match = re.search(
-            r"repositorio github padrao:\s*([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)",
+            r"reposit[oó]rio github padr[aã]o:\s*([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)",
             context,
             re.IGNORECASE,
         )
