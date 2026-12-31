@@ -6,8 +6,12 @@ from unittest.mock import patch
 from ia_suprema.agent import load_evolution_prompt_suffix
 from ia_suprema.evolution_runner import (
     MAX_PROMPT_CHARS,
+    _aggregate_confirmation_reports,
     _failure_summary,
+    _global_previous_attempts,
     _metrics,
+    _needs_confirmation,
+    _repeats_previous_strategy,
     _prompt_hash,
     _set_status,
     _sync_dashboard_baseline,
@@ -168,6 +172,134 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertEqual(len(summary), 1)
         self.assertNotIn("actual_text", summary[0])
         self.assertEqual(summary[0]["case"], "tool-create-file")
+
+    def test_failure_summary_includes_argument_differences_and_redacts_secrets(self):
+        report = {
+            "results": [{
+                "passed": False, "case": "tool-create-file",
+                "expected_kind": "action", "actual_kind": "action",
+                "expected_tool": "create_file", "actual_tool": "create_file",
+                "protocol_valid": True, "tool_intent_match": True,
+                "argument_intent_match": False, "error": "Argumentos diferentes.",
+                "expected_arguments": {"path": "/tmp/expected.txt", "password": "fixture-secret"},
+                "actual_arguments": {"path": "/tmp/actual.txt", "password": "model-secret"},
+                "actual_text": "Never expose the raw completion.",
+            }],
+        }
+        item = _failure_summary(report)[0]
+        self.assertEqual(item["argument_differences"][0]["field"], "password")
+        self.assertEqual(item["argument_differences"][0]["expected"], "[redigido]")
+        self.assertEqual(item["argument_differences"][0]["actual"], "[redigido]")
+        self.assertIn("argumentos", item["failure_categories"])
+        self.assertNotIn("actual_text", item)
+
+    def test_previous_attempt_memory_spans_all_competencies(self):
+        from ia_suprema.evolution import EvolutionStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = EvolutionStore(Path(directory) / "memory.sqlite3")
+            store.add_knowledge(
+                "agents", "Ciclo agentes",
+                "Hipótese: revisar delegação com uma checagem independente. Resultado: rejected.",
+            )
+            store.add_knowledge(
+                "tools", "Ciclo ferramentas",
+                "Hipótese: validar os argumentos obrigatórios antes da ação. Resultado: rejected.",
+            )
+            attempts = _global_previous_attempts(store, limit=12)
+        self.assertEqual({item["area"] for item in attempts}, {"agents", "tools"})
+        self.assertTrue(all(item["hypothesis"] for item in attempts))
+
+    def test_repeated_strategy_is_detected_across_areas(self):
+        previous = [{
+            "area": "tools",
+            "hypothesis": "Validar explicitamente os argumentos obrigatórios antes de cada chamada de ferramenta.",
+        }]
+        self.assertTrue(_repeats_previous_strategy(
+            "Validar explicitamente os argumentos obrigatórios antes de cada chamada de ferramenta.",
+            previous,
+        ))
+        self.assertFalse(_repeats_previous_strategy(
+            "Resumir contexto de conversa antes de responder perguntas abertas.",
+            previous,
+        ))
+
+    def test_near_baseline_candidate_gets_confirmation_but_clear_regression_does_not(self):
+        baseline = {
+            "complete": True, "total_cases": 42, "accuracy": 15 / 42,
+            "diagnostics": {
+                "action_cases": 14, "action_tool_intent_matches": 8,
+                "action_argument_intent_matches": 7,
+            },
+            "latency_p50_seconds": 3.0, "latency_p95_seconds": 8.0,
+            "resource_metrics": {
+                "peak_inference_process_rss_mib": 1700,
+                "inference_process_cpu_seconds": 800,
+            },
+        }
+        near = {
+            **baseline, "accuracy": 14 / 42,
+            "diagnostics": {
+                "action_cases": 14, "action_tool_intent_matches": 8,
+                "action_argument_intent_matches": 7,
+            },
+        }
+        clear_regression = {
+            **near, "accuracy": 12 / 42,
+            "diagnostics": {
+                "action_cases": 14, "action_tool_intent_matches": 5,
+                "action_argument_intent_matches": 4,
+            },
+        }
+        self.assertTrue(_needs_confirmation(baseline, near))
+        self.assertFalse(_needs_confirmation(baseline, clear_regression))
+
+    def test_confirmation_reports_are_pooled_and_resource_peaks_are_conservative(self):
+        first = {
+            "complete": True, "repeat_cycles": 1, "completed_cycles": 1,
+            "total_cases": 2, "passed": 1, "accuracy": 0.5,
+            "diagnostics": {"action_cases": 1, "action_tool_intent_matches": 1},
+            "results": [{"seconds": 1.0}, {"seconds": 2.0}],
+            "resource_metrics": {
+                "peak_inference_process_rss_mib": 1800,
+                "inference_process_cpu_seconds": 100,
+                "samples": 2,
+            },
+        }
+        second = {
+            **first, "passed": 2, "accuracy": 1.0,
+            "diagnostics": {"action_cases": 1, "action_tool_intent_matches": 0},
+            "results": [{"seconds": 3.0}, {"seconds": 4.0}],
+            "resource_metrics": {
+                "peak_inference_process_rss_mib": 2100,
+                "inference_process_cpu_seconds": 120,
+                "samples": 3,
+            },
+        }
+        combined = _aggregate_confirmation_reports([first, second])
+        self.assertEqual(combined["total_cases"], 4)
+        self.assertEqual(combined["passed"], 3)
+        self.assertEqual(combined["accuracy"], 0.75)
+        self.assertEqual(combined["diagnostics"]["action_cases"], 2)
+        self.assertEqual(combined["diagnostics"]["action_tool_intent_matches"], 1)
+        self.assertEqual(combined["resource_metrics"]["peak_inference_process_rss_mib"], 2100)
+        self.assertEqual(combined["resource_metrics"]["inference_process_cpu_seconds"], 110)
+
+    def test_cycle_start_clears_previous_decision_from_runner_status(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as directory:
+            status_path = Path(directory) / "runner_status.json"
+            status_path.write_text(json.dumps({
+                "state": "running", "last_decision": "rejected"
+            }), encoding="utf-8")
+            with patch("ia_suprema.evolution_runner.STATUS_FILE", status_path):
+                _set_status(
+                    state="running", stage="proposing",
+                    current_cycle=12, last_decision=None,
+                )
+            saved = json.loads(status_path.read_text(encoding="utf-8"))
+        self.assertNotIn("last_decision", saved)
 
     def test_agent_loads_only_bounded_safe_prompt_addendum(self):
         with tempfile.TemporaryDirectory() as directory:

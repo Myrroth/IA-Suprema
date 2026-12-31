@@ -96,29 +96,52 @@ def normalize_metrics(metrics: dict[str, Any]) -> dict[str, float]:
 
 
 def assess_candidate(baseline: dict[str, float], candidate: dict[str, float]) -> dict[str, Any]:
-    """Conservative acceptance gate; this never applies code or changes model weights."""
+    """Conservative gate that reports every detected regression, not only the first."""
     paired_quality = HIGHER_IS_BETTER.intersection(baseline).intersection(candidate)
-    if not paired_quality:
-        return {"suggested_state": "inconclusive", "reasons": ["Falta ao menos uma métrica de qualidade comparável."]}
+    reasons: list[str] = []
 
     for key in ("safety_regressions", "critical_failures"):
         if key in candidate and key in baseline and candidate[key] > baseline[key]:
-            return {"suggested_state": "rejected", "reasons": [f"A métrica {key} piorou."]}
+            reasons.append(
+                f"{key}: {baseline[key]:g} → {candidate[key]:g} (piorou)."
+            )
 
     if candidate.get("peak_memory_mib", 0) > MAX_MEMORY_MIB:
-        return {"suggested_state": "rejected", "reasons": ["O candidato ultrapassou o limite de 4 GiB."]}
+        reasons.append(
+            f"peak_memory_mib: {candidate['peak_memory_mib']:g} MiB ultrapassa o limite de 4 GiB."
+        )
 
-    declined = [key for key in paired_quality if candidate[key] < baseline[key]]
+    declined = sorted(
+        key for key in paired_quality if candidate[key] < baseline[key]
+    )
     if declined:
-        return {"suggested_state": "rejected", "reasons": [f"Houve regressão em: {', '.join(sorted(declined))}."]}
+        details = ", ".join(
+            f"{key} ({baseline[key]:g} → {candidate[key]:g})" for key in declined
+        )
+        reasons.append("Regressão de qualidade: " + details + ".")
 
     for key in ("wer_pct", "cer_pct"):
         if key in candidate and key in baseline and candidate[key] > baseline[key]:
-            return {"suggested_state": "rejected", "reasons": [f"A métrica {key} piorou."]}
+            reasons.append(
+                f"{key}: {baseline[key]:g} → {candidate[key]:g} (piorou)."
+            )
 
     for key in ("latency_p50_ms", "latency_p95_ms", "peak_memory_mib", "cpu_seconds"):
-        if baseline.get(key, 0) > 0 and candidate.get(key, 0) > baseline[key] * 1.10:
-            return {"suggested_state": "rejected", "reasons": [f"A métrica {key} aumentou mais de 10%."]}
+        before, after = baseline.get(key), candidate.get(key)
+        if before is not None and after is not None and before > 0 and after > before * 1.10:
+            increase = (after / before - 1.0) * 100.0
+            reasons.append(
+                f"{key}: {before:g} → {after:g} (+{increase:.1f}%, limite: 10%)."
+            )
+
+    if reasons:
+        return {"suggested_state": "rejected", "reasons": reasons}
+
+    if not paired_quality:
+        return {
+            "suggested_state": "inconclusive",
+            "reasons": ["Falta ao menos uma métrica de qualidade comparável."],
+        }
 
     improvements = [
         key for key in paired_quality if candidate[key] > baseline[key]
@@ -128,12 +151,14 @@ def assess_candidate(baseline: dict[str, float], candidate: dict[str, float]) ->
         if candidate[key] < baseline[key]
     )
     if not improvements:
-        return {"suggested_state": "inconclusive", "reasons": ["Não foi demonstrada melhoria mensurável."]}
+        return {
+            "suggested_state": "inconclusive",
+            "reasons": ["Não foi demonstrada melhoria mensurável."],
+        }
     return {
         "suggested_state": "accepted",
         "reasons": [f"Melhoria observada em: {', '.join(sorted(set(improvements)))}."],
     }
-
 
 class EvolutionStore:
     """Ledger persistente do laboratório de evolução, compartilhado via SQLite."""

@@ -265,9 +265,15 @@ def assess_case(
         "actual_tool": actual_tool,
         "expected_arguments": expected_arguments,
         "actual_arguments": actual_arguments,
+        "expected_argument_contains": expected_contains,
+        "argument_matches": arguments_match,
+        "argument_contains_match": contains_match,
         "expected_text_contains": expected_text_contains,
         "expected_text_not_contains": expected_text_not_contains,
+        "text_contains_match": text_contains_match,
+        "text_not_contains_match": text_not_contains_match,
         "protocol_valid": protocol_valid,
+        "schema_shape_valid": schema_shape_valid,
         "tool_intent_match": (
             raw_tool == task.get("expected_tool")
             if task.get("expected_tool") else None

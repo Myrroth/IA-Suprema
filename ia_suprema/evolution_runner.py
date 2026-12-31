@@ -12,10 +12,12 @@ import argparse
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import signal
 import subprocess
+import statistics
 import sys
 import tempfile
 import time
@@ -147,20 +149,211 @@ def _metrics(report: dict[str, Any]) -> dict[str, float]:
     return metrics
 
 
+_SENSITIVE_DIAGNOSTIC_KEY = re.compile(
+    r"(?i)(password|passwd|secret|token|credential|api[_-]?key|private[_-]?key)"
+)
+
+
+def _safe_diagnostic_value(value: Any, key: str = "", depth: int = 0) -> Any:
+    """Keep actionable synthetic argument details while redacting secret-like values."""
+    if _SENSITIVE_DIAGNOSTIC_KEY.search(key):
+        return "[redigido]"
+    if depth >= 3:
+        return "[estrutura omitida]"
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        safe = value
+        home = str(Path.home())
+        if home and home != "/":
+            safe = safe.replace(home, "~")
+        for pattern in _SECRET_PATTERNS:
+            safe = pattern.sub("[redigido]", safe)
+        return safe[:120]
+    if isinstance(value, dict):
+        return {
+            str(name)[:60]: _safe_diagnostic_value(item, str(name), depth + 1)
+            for name, item in list(value.items())[:8]
+        }
+    if isinstance(value, (list, tuple)):
+        return [_safe_diagnostic_value(item, key, depth + 1) for item in value[:6]]
+    return f"[{type(value).__name__}]"
+
+
 def _failure_summary(report: dict[str, Any]) -> list[dict[str, Any]]:
+    """Expose expected-vs-actual fixture diagnostics, never raw model completions."""
     failed = [item for item in report.get("results", []) if not item.get("passed")]
     summary = []
-    for item in failed[:12]:
+    for item in failed[:16]:
+        expected = item.get("expected_arguments")
+        actual = item.get("actual_arguments")
+        expected = expected if isinstance(expected, dict) else {}
+        actual = actual if isinstance(actual, dict) else {}
+        differences = []
+        for key in sorted(set(expected) | set(actual)):
+            if key not in expected or key not in actual or expected[key] != actual[key]:
+                differences.append({
+                    "field": str(key)[:60],
+                    "expected": _safe_diagnostic_value(expected.get(key), str(key))
+                    if key in expected else "[ausente]",
+                    "actual": _safe_diagnostic_value(actual.get(key), str(key))
+                    if key in actual else "[ausente]",
+                })
+        categories = []
+        if item.get("protocol_valid") is False:
+            categories.append("protocolo")
+        if item.get("expected_kind") != item.get("actual_kind"):
+            categories.append("tipo_de_resposta")
+        if item.get("expected_tool") != item.get("actual_tool"):
+            categories.append("selecao_de_ferramenta")
+        if differences:
+            categories.append("argumentos")
+        if item.get("text_contains_match") is False:
+            categories.append("conteudo_da_resposta")
         summary.append({
             "case": str(item.get("case", ""))[:100],
+            "failure_categories": categories,
             "expected_kind": item.get("expected_kind"),
             "actual_kind": item.get("actual_kind"),
             "expected_tool": item.get("expected_tool"),
             "actual_tool": item.get("actual_tool"),
+            "tool_intent_match": item.get("tool_intent_match"),
+            "argument_intent_match": item.get("argument_intent_match"),
             "protocol_valid": item.get("protocol_valid"),
-            "error": str(item.get("error") or "")[:180],
+            "argument_differences": differences[:8],
+            "expected_argument_contains": _safe_diagnostic_value(
+                item.get("expected_argument_contains", {})
+            ),
+            "error": _safe_diagnostic_value(str(item.get("error") or ""))[:180],
         })
     return summary
+
+
+def _global_previous_attempts(store: EvolutionStore, limit: int = 12) -> list[dict[str, str]]:
+    """Return recent learning across all competencies, not only the current area."""
+    items = store.knowledge(limit=min(250, max(limit * 3, limit)))
+    attempts = []
+    for item in items:
+        content = str(item.get("content") or "")
+        match = re.search(r"Hipótese:\\s*(.*?)\\s+Resultado:", content, re.I | re.S)
+        hypothesis = match.group(1).strip()[:400] if match else content[:350]
+        attempts.append({
+            "area": str(item.get("area") or "unknown")[:40],
+            "title": str(item.get("title") or "")[:150],
+            "hypothesis": hypothesis,
+            "result": content[:850],
+        })
+        if len(attempts) >= limit:
+            break
+    return attempts
+
+
+def _strategy_tokens(value: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9áéíóúâêôãõç]{4,}", str(value).casefold()))
+
+
+def _repeats_previous_strategy(hypothesis: str, previous_attempts: list[dict[str, str]]) -> bool:
+    proposed = _strategy_tokens(hypothesis)
+    if len(proposed) < 5:
+        return False
+    for attempt in previous_attempts:
+        previous = _strategy_tokens(attempt.get("hypothesis", ""))
+        if len(previous) < 5:
+            continue
+        similarity = len(proposed & previous) / max(1, len(proposed | previous))
+        if similarity >= 0.78:
+            return True
+    return False
+
+
+def _needs_confirmation(baseline: dict[str, Any], candidate: dict[str, Any]) -> bool:
+    """Repeat only candidates within one benchmark case of baseline quality."""
+    if baseline.get("complete") is not True or candidate.get("complete") is not True:
+        return False
+    baseline_total = int(baseline.get("total_cases") or 0)
+    candidate_total = int(candidate.get("total_cases") or 0)
+    if not baseline_total or not candidate_total:
+        return False
+    baseline_accuracy = float(baseline.get("accuracy") or 0) * 100
+    candidate_accuracy = float(candidate.get("accuracy") or 0) * 100
+    accuracy_resolution = 100.0 / max(baseline_total, candidate_total)
+    if abs(candidate_accuracy - baseline_accuracy) > accuracy_resolution + 0.01:
+        return False
+
+    baseline_diagnostics = baseline.get("diagnostics") or {}
+    candidate_diagnostics = candidate.get("diagnostics") or {}
+    action_cases = max(
+        int(baseline_diagnostics.get("action_cases") or 0),
+        int(candidate_diagnostics.get("action_cases") or 0),
+    )
+    if action_cases:
+        resolution = 100.0 / action_cases
+        for key in ("tool_accuracy_pct", "tool_argument_accuracy_pct"):
+            before = _metrics(baseline).get(key)
+            after = _metrics(candidate).get(key)
+            if before is not None and after is not None and abs(after - before) > resolution + 0.01:
+                return False
+
+    before_metrics, after_metrics = _metrics(baseline), _metrics(candidate)
+    for key in ("latency_p50_ms", "latency_p95_ms", "peak_memory_mib", "cpu_seconds"):
+        before, after = before_metrics.get(key), after_metrics.get(key)
+        if before is not None and after is not None and before > 0 and after > before * 1.10:
+            return False
+    return True
+
+
+def _aggregate_confirmation_reports(reports: list[dict[str, Any]]) -> dict[str, Any]:
+    """Pool independent candidate runs so a single lucky sample cannot promote a prompt."""
+    if len(reports) < 2 or any(report.get("complete") is not True for report in reports):
+        raise ValueError("A confirmação exige pelo menos dois relatórios completos.")
+    results = [
+        item for report in reports for item in report.get("results", [])
+        if isinstance(item, dict)
+    ]
+    total = sum(int(report.get("total_cases") or 0) for report in reports)
+    passed = sum(int(report.get("passed") or 0) for report in reports)
+    if not total:
+        raise ValueError("Os relatórios confirmatórios não contêm avaliações.")
+    diagnostics: dict[str, int | float] = {}
+    for report in reports:
+        for key, value in (report.get("diagnostics") or {}).items():
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                diagnostics[key] = diagnostics.get(key, 0) + value
+    latencies = sorted(
+        float(item["seconds"]) for item in results
+        if isinstance(item.get("seconds"), (int, float))
+    )
+    p50 = statistics.median(latencies) if latencies else 0.0
+    p95 = latencies[min(len(latencies) - 1, math.ceil(len(latencies) * 0.95) - 1)] if latencies else 0.0
+    resource_reports = [report.get("resource_metrics") or {} for report in reports]
+    resources = dict(resource_reports[0])
+    for key in ("peak_inference_process_rss_mib", "peak_cgroup_memory_mib", "evaluator_max_rss_mib"):
+        values = [item.get(key) for item in resource_reports if isinstance(item.get(key), (int, float))]
+        if values:
+            resources[key] = max(values)
+    for key in ("inference_process_cpu_seconds", "cgroup_cpu_seconds", "evaluator_cpu_seconds"):
+        values = [item.get(key) for item in resource_reports if isinstance(item.get(key), (int, float))]
+        if values:
+            resources[key] = sum(values) / len(values)
+    resources["samples"] = sum(int(item.get("samples") or 0) for item in resource_reports)
+    return {
+        **reports[0],
+        "repeat_cycles": sum(int(report.get("repeat_cycles") or 1) for report in reports),
+        "completed_cycles": sum(int(report.get("completed_cycles") or 1) for report in reports),
+        "total_cases": total,
+        "passed": passed,
+        "failed": total - passed,
+        "accuracy": passed / total,
+        "diagnostics": diagnostics,
+        "duration_seconds": sum(float(report.get("duration_seconds") or 0) for report in reports),
+        "latency_mean_seconds": statistics.mean(latencies) if latencies else 0.0,
+        "latency_p50_seconds": p50,
+        "latency_p95_seconds": p95,
+        "complete": True,
+        "resource_metrics": resources,
+        "baseline_comparison": {},
+        "results": results,
+    }
 
 
 def _propose(
@@ -174,20 +367,20 @@ def _propose(
     system = (
         "Você é o pesquisador de otimização de prompts da Luma. Sua única saída é um JSON "
         "com hypothesis, rules e rationale. Proponha instruções pequenas, testáveis e "
-        "específicas para reduzir as falhas listadas. Não reescreva o prompt-base. "
-        "Não altere permissões, segurança, privacidade, ferramentas ou formatos JSON. "
+        "específicas para reduzir as falhas listadas. O escopo é somente instruções de prompt. "
+        "Não alegue alterar código, runtime, memória, ferramentas, agentes, voz, modelo ou integrações. "
         "Não sugira shell, código executável, credenciais ou acesso a arquivos."
     )
     user = (
         "Competência-alvo: " + str(area["name"]) + "\n"
         "Foco: " + str(area["focus"]) + "\n"
         "Métricas da melhor versão atual: " + json.dumps(_metrics(baseline), ensure_ascii=False) + "\n"
-        "Falhas observadas (somente IDs e categorias, sem conteúdo privado): "
+        "Falhas observadas (comparação sintética de campos esperados e produzidos; segredos são ocultados): "
         + json.dumps(_failure_summary(baseline), ensure_ascii=False) + "\n"
         "Instruções adicionais já aprovadas: " + (active_prompt or "(nenhuma)") + "\n"
-        "Tentativas e aprendizados anteriores nesta competência: "
-        + json.dumps(previous_attempts[:6], ensure_ascii=False) + "\n\n"
-        "Crie uma hipótese que possa ser testada no benchmark fixo e um sufixo cumulativo "
+        "Histórico global de tentativas em todas as competências (não repita estratégias rejeitadas): "
+        + json.dumps(previous_attempts[:12], ensure_ascii=False) + "\n\n"
+        "Crie uma hipótese nova, distinta das estratégias no histórico, que possa ser testada no benchmark fixo e um sufixo cumulativo "
         "com no máximo 900 caracteres. rules deve conter somente instruções em português "
         "para melhorar as tarefas da competência-alvo. Não inclua cabeçalhos, markdown "
         "decorativo ou explicações. Se não houver melhoria plausível, proponha uma mudança "
@@ -213,6 +406,8 @@ def _propose(
     _validate_prompt(rules)
     combined = (active_prompt + "\n\n" + rules).strip() if active_prompt else rules
     _validate_prompt(combined)
+    if _repeats_previous_strategy(hypothesis, previous_attempts):
+        raise ValueError("A hipótese repete uma estratégia já tentada em outra competência; proposta descartada.")
     return {"hypothesis": hypothesis, "rules": combined, "rationale": rationale[:700]}
 
 
@@ -339,6 +534,10 @@ def _set_status(**changes: Any) -> None:
     # An earlier failed attempt must not contaminate a new or successful run.
     if changes.get("state") in {"starting", "running", "completed", "stopped"}:
         status.pop("last_error", None)
+    if changes.get("state") == "starting" or (
+        changes.get("stage") == "proposing" and changes.get("current_cycle") is not None
+    ):
+        status.pop("last_decision", None)
     status["updated_at"] = _now()
     _atomic_json(STATUS_FILE, status)
 
@@ -385,8 +584,12 @@ def run(
             area = _next_area(store)
             cycle = store.create_cycle(
                 area["id"],
-                f"Evolução autônoma · {area['name']}",
-                f"Melhorar a competência: {area['focus']} Medir uma única alteração de instruções contra a melhor versão validada.",
+                f"Evolução de prompt · {area['name']}",
+                (
+                    f"Teste de instruções de prompt para a competência: {area['focus']} "
+                    "Este operador não altera código, runtime, ferramentas, memória, agentes, "
+                    "voz, modelo ou integrações. Medir uma única alteração isolada."
+                ),
                 change_type="prompt",
             )
             number = int(cycle["cycle_number"])
@@ -394,16 +597,14 @@ def run(
             _set_status(
                 state="running", stage="proposing", current_cycle=number,
                 area=area["name"], message="Analisando falhas e formulando hipótese.",
+                last_decision=None,
                 cycles_completed=completed, cycles_requested=max_cycles,
                 best_accuracy_pct=round(float(best_report.get("accuracy", 0)) * 100, 2),
             )
             candidate_path = EVOLUTION_DIR / "candidates" / f"cycle-{number:04d}.md"
             report_path = EVOLUTION_DIR / "reports" / f"cycle-{number:04d}.json"
             try:
-                previous_attempts = [
-                    {"title": item["title"], "result": item["content"][:650]}
-                    for item in store.knowledge(area=area["id"], limit=6)
-                ]
+                previous_attempts = _global_previous_attempts(store, limit=12)
                 proposal = _propose(
                     base_url, area, best_report, active_prompt,
                     previous_attempts, min(768, max(256, thinking_budget or 256)),
@@ -415,6 +616,23 @@ def run(
                     f"Luma-evolution-candidate-{number:04d}",
                     thinking_budget, report_path,
                 )
+                confirmation_used = False
+                if _needs_confirmation(best_report, candidate_report):
+                    confirmation_used = True
+                    confirmation_path = EVOLUTION_DIR / "reports" / f"cycle-{number:04d}-confirmation.json"
+                    _set_status(
+                        stage="confirming",
+                        message="Candidato próximo da baseline; repetindo o benchmark para confirmar o resultado.",
+                        current_cycle=number,
+                    )
+                    confirmation_report = _run_benchmark(
+                        base_url, candidate_path,
+                        f"Luma-evolution-confirmation-{number:04d}",
+                        thinking_budget, confirmation_path,
+                    )
+                    candidate_report = _aggregate_confirmation_reports(
+                        [candidate_report, confirmation_report]
+                    )
                 baseline_metrics = _metrics(best_report)
                 candidate_metrics = _metrics(candidate_report)
                 if "peak_memory_mib" not in candidate_metrics:
@@ -427,6 +645,7 @@ def run(
                 decision = assessment["suggested_state"]
                 summary = (
                     f"Hipótese: {proposal['hypothesis']} "
+                    f"Racional: {proposal['rationale']} "
                     f"Resultado: {decision}. {' '.join(assessment['reasons'])} "
                     f"Métricas anteriores: {json.dumps(baseline_metrics, ensure_ascii=False)}. "
                     f"Métricas candidatas: {json.dumps(candidate_metrics, ensure_ascii=False)}."
@@ -436,6 +655,11 @@ def run(
                     f"Prompt candidato SHA-256: {_prompt_hash(proposal['rules'])}",
                     f"Modelo/benchmark: {candidate_report.get('version', {}).get('label', 'local')}",
                 ]
+                if confirmation_used:
+                    evidence.append(
+                        f"Confirmação independente: cycle-{number:04d}-confirmation.json; "
+                        "métricas agregadas de duas execuções completas."
+                    )
                 if decision == "accepted":
                     _set_status(stage="promoting", message="Melhoria comprovada; promovendo prompt validado.", current_cycle=number)
                     _atomic_text(ACTIVE_PROMPT, proposal["rules"])
@@ -489,7 +713,8 @@ def main() -> int:
     _set_status(
         state="starting", stage="startup", pid=os.getpid(),
         cycles_requested=args.max_cycles, cycles_completed=0,
-        started_at=_now(), message="Preparando o executor autônomo.",
+        started_at=_now(), last_decision=None,
+        message="Preparando o executor autônomo de otimização de prompts.",
         log_path=str(EVOLUTION_DIR / "runner.log"),
     )
     try:
