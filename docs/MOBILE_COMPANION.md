@@ -4,7 +4,7 @@ O companion Android nativo mantém o chat compartilhado com o cérebro Luma do n
 
 ## O que esta versão implementa
 
-- App Android (Java, min SDK 26, target SDK 35) com chat, histórico e API HTTPS do servidor local.
+- App Android (Java, min SDK 26, target SDK 35) com chat, histórico, seletor de arquivos do Storage Access Framework e API HTTPS do servidor local.
 - Pareamento autenticado pelo login web existente; token aleatório exclusivo do dispositivo, armazenado criptografado com AES-GCM no Android Keystore. O notebook persiste somente SHA-256 do token.
 - Serviço de primeiro plano remoteMessaging, iniciado pelo usuário, com notificação persistente e botão para parar.
 - Heartbeat, fila de comandos por aparelho, resultados, revogação e expiração; comandos atrasados não são repetidos automaticamente.
@@ -21,10 +21,15 @@ O companion Android nativo mantém o chat compartilhado com o cérebro Luma do n
 5. Abra o app. Informe https://cachyos-x8664.local:8443 (ou o hostname HTTPS presente no certificado do servidor) e a senha atual do serviço web.
 6. Toque em Conectar e parear. O token é guardado no Android Keystore e não é mostrado novamente.
 7. Toque em Ativar conexão contínua. O Android exibirá uma notificação persistente enquanto o companion estiver ativo.
+8. No chat, toque em **Anexar** para escolher uma imagem, documento, áudio ou vídeo pelo seletor seguro do Android. Você pode escrever uma instrução junto com o arquivo; o envio usa a sessão HTTPS já autenticada.
 8. Toque em Acessibilidade e habilite Acessibilidade da Luma na lista de serviços instalados.
 9. Opcionalmente, toque em Notificações e habilite o listener da Luma para leitura de notificações.
 
 O app usa somente HTTPS, valida a cadeia e o hostname TLS e aceita autoridades certificadoras do sistema ou instaladas pelo usuário. Se o Android não confiar no certificado local mkcert, instale somente a raiz pública rootCA.pem como CA do usuário. Nunca copie rootCA-key.pem, não desative validação TLS e não use HTTP.
+
+## Anexos pelo companion nativo
+
+O botão **Anexar** usa `ACTION_OPEN_DOCUMENT` e permite ao usuário escolher um arquivo sem conceder acesso amplo ao armazenamento. O app lê o URI selecionado em uma única operação, aplica os limites locais (16 MiB por arquivo; 8 MiB para imagens) e envia o conteúdo pela conexão HTTPS autenticada para o mesmo endpoint de chat usado pelo navegador. O backend valida novamente extensão, MIME, assinatura e tamanho antes de processar o arquivo. Áudios são transcritos localmente; vídeos continuam limitados a um único quadro de amostra, sem alegação de compreensão temporal.
 
 ## Ferramentas Android expostas ao cérebro
 
@@ -47,7 +52,7 @@ Para PDF, áudio e vídeo, execute `bash scripts/install_arch.sh` para instalar 
 ## Limitações ainda não implementadas
 
 - Captura da tela por pixels/MediaProjection: o Android exige consentimento do sistema para cada sessão de captura; não faz parte desta versão.
-- O APK nativo ainda não tem seletor Storage Access Framework. Para enviar arquivos do celular nesta versão, use o navegador do Android e abra `/mobile` no servidor local: há suporte a imagens, documentos de texto, DOCX/PDF, áudio e vídeo com processamento temporário no notebook.
+- O APK nativo permite selecionar um arquivo por mensagem com Storage Access Framework; o URI só é lido durante o envio e não recebe permissão persistente. A validação do servidor continua obrigatória: 16 MiB por arquivo e 8 MiB para imagens. Para formatos ou arquivos que o seletor nativo não exponha, o navegador Android em `/mobile` continua disponível.
 - Comandos remotos só chegam enquanto o serviço foreground está ativo e o celular alcança o notebook.
 - Sessão do chat web expira conforme a política do servidor; o usuário deve autenticar novamente no app para voltar a conversar após expiração do cookie.
 - Notificações podem conter dados pessoais; a leitura só acontece mediante autorização da Luma e ativação do Notification Listener pelo usuário.

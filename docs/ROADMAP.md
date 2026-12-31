@@ -132,7 +132,8 @@ A missão concluída registra execução e revisão das etapas. Ela não faz mer
 - [x] Receber vídeo e encaminhar um quadro de amostra ao modelo visual, declarando que não equivale a compreensão temporal.
 - [x] Validar assinatura, MIME, extensão, nome e limite de 16 MiB (8 MiB para imagens), usando diretórios temporários restritos.
 - [ ] Validar upload real pelo navegador Android, conexões TLS locais e limites no Acer.
-- [ ] Adicionar seletor SAF e envio direto no APK nativo.
+- [x] Adicionar seletor SAF e envio direto no APK nativo, com limites locais de tamanho e endpoint HTTPS autenticado.
+- [ ] Validar envio real de imagem/documento/áudio/vídeo no SM-A075M e medir memória durante uploads.
 - [ ] Adicionar análise temporal de múltiplos quadros e trilha de áudio de vídeo com orçamento explícito de CPU/RAM.
 
 
