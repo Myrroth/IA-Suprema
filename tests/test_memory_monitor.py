@@ -191,5 +191,129 @@ class AggregateLumaCgroupTests(unittest.TestCase):
                 read_luma_cgroup_stats(proc, cgroups, app_memory_budget_bytes=True)
 
 
+class AggregateLumaCgroupTests(unittest.TestCase):
+    @staticmethod
+    def _group(root: Path, relative: str, current: int, limit: int, cpu_usec: int):
+        group = root / relative.lstrip("/")
+        group.mkdir(parents=True, exist_ok=True)
+        (group / "memory.current").write_text(str(current), encoding="ascii")
+        (group / "memory.max").write_text(str(limit), encoding="ascii")
+        (group / "cpu.stat").write_text(f"usage_usec {cpu_usec}\n", encoding="ascii")
+
+    @staticmethod
+    def _proc_entry(root: Path, pid: str, relative: str, command: bytes):
+        process = root / pid
+        process.mkdir(parents=True, exist_ok=True)
+        (process / "cgroup").write_text(f"0::{relative}\n", encoding="utf-8")
+        (process / "cmdline").write_bytes(command)
+        (process / "comm").write_text("llama-server", encoding="utf-8")
+
+    def test_aggregates_current_evaluator_and_model_when_they_share_a_cgroup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            proc, cgroups = root / "proc", root / "cgroupfs"
+            proc.mkdir()
+            cgroups.mkdir()
+            self._group(cgroups, "/user.slice/luma.service", 900_000_000, 4 * 1024**3, 2_000_000)
+            (proc / "self").mkdir()
+            (proc / "self" / "cgroup").write_text(
+                "0::/user.slice/luma.service\n", encoding="utf-8"
+            )
+            self._proc_entry(
+                proc, "101", "/user.slice/luma.service",
+                b"/usr/bin/llama-server\x00--port\x0012345\x00",
+            )
+            stats = read_luma_cgroup_stats(proc_root=proc, cgroup_root=cgroups)
+            self.assertEqual(stats["memory_bytes"], 900_000_000)
+            self.assertEqual(stats["cgroup_count"], 1)
+            self.assertEqual(stats["cpu_seconds"], 2.0)
+            self.assertEqual(
+                read_luma_memory_stats(proc_root=proc, cgroup_root=cgroups),
+                (900_000_000, 4 * 1024**3),
+            )
+
+    def test_parent_cgroup_includes_child_and_is_counted_only_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            proc, cgroups = root / "proc", root / "cgroupfs"
+            proc.mkdir()
+            cgroups.mkdir()
+            self._group(cgroups, "/user.slice/luma.service", 1_800_000_000, 4 * 1024**3, 4_000_000)
+            self._group(cgroups, "/user.slice/luma.service/model.slice", 1_200_000_000, 3 * 1024**3, 3_000_000)
+            (proc / "self").mkdir()
+            (proc / "self" / "cgroup").write_text(
+                "0::/user.slice/luma.service\n", encoding="utf-8"
+            )
+            self._proc_entry(
+                proc, "102", "/user.slice/luma.service/model.slice",
+                b"llama-server\x00--model\x00model.gguf\x00",
+            )
+            stats = read_luma_cgroup_stats(proc_root=proc, cgroup_root=cgroups)
+            self.assertEqual(stats["memory_bytes"], 1_800_000_000)
+            self.assertEqual(stats["cgroup_count"], 1)
+            self.assertEqual(stats["cpu_seconds"], 4.0)
+
+    def test_sibling_runner_and_inference_cgroups_are_aggregated_without_double_count(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            proc, cgroups = root / "proc", root / "cgroupfs"
+            proc.mkdir()
+            cgroups.mkdir()
+            self._group(cgroups, "/user.slice/luma-web.service", 500 * 1024**2, 2 * 1024**3, 1_000_000)
+            self._group(cgroups, "/user.slice/llama.service", 1500 * 1024**2, 3 * 1024**3, 2_000_000)
+            (proc / "self").mkdir()
+            (proc / "self" / "cgroup").write_text(
+                "0::/user.slice/luma-web.service\n", encoding="utf-8"
+            )
+            self._proc_entry(
+                proc, "103", "/user.slice/llama.service",
+                b"/usr/bin/llama-server\x00--model\x00qwen.gguf\x00",
+            )
+            stats = read_luma_cgroup_stats(proc_root=proc, cgroup_root=cgroups)
+            current = 2000 * 1024**2
+            self.assertEqual(stats["memory_bytes"], current)
+            self.assertEqual(stats["memory_limit_bytes"], current + 1500 * 1024**2)
+            self.assertEqual(stats["cgroup_count"], 2)
+            self.assertEqual(stats["cpu_seconds"], 3.0)
+
+    def test_missing_inference_process_or_unlimited_cgroup_is_not_reported_as_measured(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            proc, cgroups = root / "proc", root / "cgroupfs"
+            proc.mkdir()
+            cgroups.mkdir()
+            self._group(cgroups, "/user.slice/luma.service", 100, 4 * 1024**3, 0)
+            (proc / "self").mkdir()
+            (proc / "self" / "cgroup").write_text(
+                "0::/user.slice/luma.service\n", encoding="utf-8"
+            )
+            self.assertIsNone(read_luma_cgroup_stats(proc_root=proc, cgroup_root=cgroups))
+            self._proc_entry(
+                proc, "104", "/user.slice/luma.service",
+                b"llama-server\x00",
+            )
+            (cgroups / "user.slice" / "luma.service" / "memory.max").write_text(
+                "max", encoding="ascii"
+            )
+            self.assertIsNone(read_luma_cgroup_stats(proc_root=proc, cgroup_root=cgroups))
+
+    def test_outside_cgroup_paths_and_invalid_budget_fail_closed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            proc, cgroups = root / "proc", root / "cgroupfs"
+            proc.mkdir()
+            cgroups.mkdir()
+            (proc / "self").mkdir()
+            (proc / "self" / "cgroup").write_text(
+                "0::/../../outside\n", encoding="utf-8"
+            )
+            self._proc_entry(proc, "105", "/../../outside", b"llama-server\x00")
+            self.assertIsNone(read_luma_cgroup_stats(proc_root=proc, cgroup_root=cgroups))
+            with self.assertRaises(ValueError):
+                read_luma_cgroup_stats(
+                    proc_root=proc, cgroup_root=cgroups, app_memory_budget_bytes=True
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
