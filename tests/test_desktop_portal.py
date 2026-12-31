@@ -1,6 +1,10 @@
+import subprocess
 import unittest
+from unittest.mock import patch
 
-from ia_suprema.desktop_portal import normalize_key, scaled_dimensions
+from ia_suprema.desktop_portal import (
+    check_gstreamer_elements, normalize_key, scaled_dimensions,
+)
 
 
 class DesktopPortalHelpersTests(unittest.TestCase):
@@ -17,6 +21,40 @@ class DesktopPortalHelpersTests(unittest.TestCase):
         self.assertEqual(normalize_key("ENTER"), ((), 0xFF0D))
         self.assertEqual(normalize_key("CTRL+SHIFT+T"), ((0xFFE3, 0xFFE1), 0x0074))
         self.assertEqual(normalize_key("ALT+TAB"), ((0xFFE9,), 0xFF09))
+
+    def test_gstreamer_preflight_accepts_pipewire_and_jpeg_elements(self):
+        with (
+            patch("ia_suprema.desktop_portal.shutil.which", return_value="/usr/bin/gst-inspect-1.0"),
+            patch(
+                "ia_suprema.desktop_portal.subprocess.run",
+                return_value=subprocess.CompletedProcess([], 0, "", ""),
+            ) as run,
+        ):
+            check_gstreamer_elements()
+
+        self.assertEqual([call.args[0][-1] for call in run.call_args_list], ["pipewiresrc", "jpegenc"])
+
+    def test_gstreamer_preflight_explains_missing_jpeg_package_and_registry(self):
+        with (
+            patch("ia_suprema.desktop_portal.shutil.which", return_value="/usr/bin/gst-inspect-1.0"),
+            patch(
+                "ia_suprema.desktop_portal.subprocess.run",
+                side_effect=[
+                    subprocess.CompletedProcess([], 0, "", ""),
+                    subprocess.CompletedProcess([], 1, "", "no element"),
+                ],
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "gst-plugins-good") as error:
+                check_gstreamer_elements()
+
+        self.assertIn("registry.*.bin", str(error.exception))
+        self.assertIn("gst-inspect-1.0 jpegenc", str(error.exception))
+
+    def test_gstreamer_preflight_reports_missing_inspector(self):
+        with patch("ia_suprema.desktop_portal.shutil.which", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "gstreamer"):
+                check_gstreamer_elements()
 
     def test_arbitrary_text_and_unlisted_shortcuts_are_rejected(self):
         for value in ("rm -rf /", "a", "CTRL+ALT+DELETE", "F12"):
