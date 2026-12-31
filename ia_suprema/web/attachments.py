@@ -227,8 +227,8 @@ def _video_frame(path: Path, directory: Path) -> tuple[bytes, float]:
         extracted = subprocess.run(
             [
                 ffmpeg, "-nostdin", "-v", "error", "-y", "-ss", str(timestamp),
-                "-i", str(path), "-frames:v", "1", "-vf", "scale=1280:-2",
-                "-q:v", "4", "-vf", "scale=1280:720:force_original_aspect_ratio=decrease", str(frame_path),
+                "-i", str(path), "-frames:v", "1", "-vf", "scale=1280:720:force_original_aspect_ratio=decrease",
+                "-q:v", "4", str(frame_path),
             ],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             timeout=15, check=False,
