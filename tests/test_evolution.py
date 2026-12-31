@@ -188,6 +188,27 @@ class EvolutionStoreTests(unittest.TestCase):
         self.assertTrue(next(item for item in baselines if item["id"] == second["id"])["active"])
         self.assertEqual(self.store.overview()["active_baseline"]["id"], second["id"])
 
+    def test_baseline_rejects_non_sha_commit_identifiers(self):
+        with self.assertRaisesRegex(ValueError, "SHA hexadecimal"):
+            self.store.create_baseline(
+                {"accuracy_pct": 70},
+                model_id="Qwen local",
+                commit_sha="main",
+            )
+
+    def test_baseline_metadata_is_scanned_for_secret_like_content(self):
+        for model_id, commit_sha, environment in (
+            ("ghp_abcdefghijklmnopqrstuvwxyz1234567890", "", {}),
+            ("Qwen local", "", {"token": "Bearer abcdefghijklmnopqrstuvwxyz012345"}),
+        ):
+            with self.subTest(model_id=model_id), self.assertRaisesRegex(ValueError, "credencial"):
+                self.store.create_baseline(
+                    {"accuracy_pct": 70},
+                    model_id=model_id,
+                    commit_sha=commit_sha,
+                    environment=environment,
+                )
+
     def test_knowledge_rejects_secret_like_content(self):
         with self.assertRaisesRegex(ValueError, "credencial"):
             self.store.add_knowledge(
