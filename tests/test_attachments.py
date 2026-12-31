@@ -73,6 +73,10 @@ class AttachmentProcessingTests(unittest.TestCase):
 
             def fake_run(args, **kwargs):
                 calls.append(args)
+                if args[0] == "/usr/bin/ffprobe":
+                    return subprocess.CompletedProcess(
+                        args, 0, json.dumps({"format": {"duration": "1.0"}}).encode(), b""
+                    )
                 if args[0] == "/usr/bin/ffmpeg":
                     output = Path(args[-1])
                     with wave.open(str(output), "wb") as wav:
@@ -91,7 +95,19 @@ class AttachmentProcessingTests(unittest.TestCase):
                     self.encode(fake_wav), "audio/wav", "comando.wav"
                 )
         self.assertEqual(result["text"], "texto transcrito")
-        self.assertEqual([call[0] for call in calls], ["/usr/bin/ffmpeg", "/usr/bin/whisper-cli"])
+        self.assertEqual([call[0] for call in calls], ["/usr/bin/ffprobe", "/usr/bin/ffmpeg", "/usr/bin/whisper-cli"])
+
+    def test_audio_over_120_seconds_is_rejected_before_transcription(self):
+        fake_wav = b"RIFF" + (36).to_bytes(4, "little") + b"WAVE" + (b"\x00" * 36)
+        def probe(args, **kwargs):
+            return subprocess.CompletedProcess(
+                args, 0, json.dumps({"format": {"duration": "121.0"}}).encode(), b""
+            )
+        with patch.object(attachments.shutil, "which", side_effect=lambda name: "/usr/bin/" + name), \
+             patch.object(attachments.subprocess, "run", side_effect=probe) as run:
+            with self.assertRaisesRegex(attachments.AttachmentError, "120 segundos"):
+                attachments.process_attachment(self.encode(fake_wav), "audio/wav", "longo.wav")
+        run.assert_called_once()
 
     def test_video_is_labeled_as_single_frame_sample(self):
         video = b"\x1aE\xdf\xa3" + (b"video" * 10)
