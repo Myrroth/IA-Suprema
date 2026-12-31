@@ -1312,7 +1312,7 @@ Pronto: uma lista simples, sem precisar definir preços."""
             try:
                 if getattr(self.runtime, "vision_enabled", True) is False:
                     raise SafetyError(
-                        "A captura do desktop está autorizada, mas o modelo foi iniciado sem visão multimodal. "
+                        "A captura do desktop está autorizada, mas o modelo foi iniciado sem o projetor visual multimodal. "
                         "Execute 'python scripts/download_vision_model.py', encerre a Luma e abra novamente para carregar o projetor visual."
                     )
                 screenshot, screen_info = self.tools.capture_desktop_image()
