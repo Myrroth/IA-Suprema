@@ -782,7 +782,7 @@ class ToolSecurityTests(unittest.TestCase):
         with patch.object(tools.desktop_portal, "control", return_value="clique enviado") as control:
             result = tools.execute("control_desktop_visual", arguments)
         self.assertEqual(result, "clique enviado")
-        control.assert_called_once_with("click", x=120, y=80, key="", scroll_y=0)
+        control.assert_called_once_with("click", x=120, y=80, key="", scroll_y=0, to_x=None, to_y=None)
 
     def test_visual_desktop_control_rejects_out_of_frame_coordinates_and_unsafe_shortcuts(self):
         tools = ToolExecutor(Settings(
@@ -796,6 +796,26 @@ class ToolSecurityTests(unittest.TestCase):
         with self.assertRaisesRegex(SafetyError, "Tecla não permitida"):
             tools.validate("control_desktop_visual", {
                 "action": "press_key", "x": 0, "y": 0, "key": "CTRL+ALT+DELETE", "scroll_y": 0,
+            })
+
+    def test_visual_desktop_drag_requires_bounded_destination(self):
+        tools = ToolExecutor(Settings(
+            full_home_access=False, screen_capture_enabled=True,
+            desktop_visual_control_enabled=True,
+        ))
+        valid = {
+            "action": "drag", "x": 10, "y": 20, "key": "", "scroll_y": 0,
+            "to_x": 250, "to_y": 200,
+        }
+        tools.validate("control_desktop_visual", valid)
+        with self.assertRaisesRegex(SafetyError, "to_x precisa"):
+            tools.validate("control_desktop_visual", {
+                **valid, "to_x": 960,
+            })
+        with self.assertRaisesRegex(SafetyError, "somente na ação drag"):
+            tools.validate("control_desktop_visual", {
+                "action": "click", "x": 10, "y": 20, "key": "",
+                "scroll_y": 0, "to_x": 250,
             })
 
     def test_code_improvement_team_uses_distinct_implementer_and_read_only_reviewer(self):
