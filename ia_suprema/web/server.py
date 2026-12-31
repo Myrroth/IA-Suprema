@@ -24,6 +24,7 @@ from .brain import BrainService
 from ..evolution import EvolutionStore
 from ..tools import SafetyError
 from ..mobile_companion import MobileCompanionStore
+from ..config import DEFAULT_DB
 
 
 CONFIG_DIR = Path.home() / ".config" / "ia-suprema"
@@ -318,7 +319,7 @@ def create_app(
     app = FastAPI(title="IA-Suprema Web", docs_url=None, redoc_url=None)
     app.state.manager = manager or AgentManager()
     app.state.brain = BrainService(app.state.manager)
-    app.state.evolution = EvolutionStore(app.state.brain.store.database)
+    app.state.evolution = EvolutionStore(DEFAULT_DB)
     app.state.internal_token = ensure_internal_token()
     app.state.mobile_companion = mobile_store or MobileCompanionStore()
     from .luma import LumaWebService
