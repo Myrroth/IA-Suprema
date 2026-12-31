@@ -101,6 +101,42 @@ class AgentFlowTests(unittest.TestCase):
             item["content"] for item in self.memory.recent(20)
         ], ensure_ascii=False))
 
+    def test_plural_imperative_is_recognized_as_a_screen_inspection_request(self):
+        self.assertTrue(SupremaAgent._is_desktop_inspection_request("Olhem a tela."))
+        self.assertTrue(SupremaAgent._is_desktop_inspection_request("Olha o monitor."))
+
+    def test_screen_inspection_ignores_old_chat_descriptions_and_uses_only_fresh_frame(self):
+        self.tools.settings.screen_capture_enabled = True
+        self.memory.add("user", "O que aparece na tela?")
+        self.memory.add("assistant", "A tela antiga mostrava o Backpack.")
+        agent, runtime = self.make_agent([message("A captura atual mostra a página do GPT.")])
+        image = "data:image/jpeg;base64,RlJFU0g="
+        screen = {"image_width": 960, "image_height": 540, "logical_width": 1920, "logical_height": 1080}
+        with patch.object(self.tools, "capture_desktop_image", return_value=(image, screen)) as capture:
+            response = agent.respond("Olhem a tela")
+
+        self.assertEqual(response["kind"], "message")
+        self.assertIn("GPT", response["text"])
+        capture.assert_called_once_with()
+        sent = runtime.message_batches[-1]
+        self.assertEqual(len(sent), 2)  # system prompt + the new screenshot request
+        serialized = json.dumps(sent, ensure_ascii=False)
+        self.assertIn("PEDIDO ATUAL DO USUÁRIO: Olhem a tela", serialized)
+        self.assertIn(image, serialized)
+        self.assertNotIn("Backpack", serialized)
+
+    def test_screen_inspection_fails_closed_when_model_has_no_visual_projector(self):
+        self.tools.settings.screen_capture_enabled = True
+        agent, runtime = self.make_agent([message("O modelo não deve ser chamado.")])
+        runtime.vision_enabled = False
+        with patch.object(self.tools, "capture_desktop_image") as capture:
+            response = agent.respond("Olhem a tela")
+
+        self.assertEqual(response["kind"], "message")
+        self.assertIn("projetor visual multimodal", response["text"])
+        self.assertEqual(runtime.calls, 0)
+        capture.assert_not_called()
+
     def test_visual_control_tool_is_hidden_until_both_portal_permissions_are_enabled(self):
         agent, _runtime = self.make_agent([message("Resposta.")])
         self.assertNotIn("control_desktop_visual(", agent._system_message())

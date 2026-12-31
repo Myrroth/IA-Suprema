@@ -20,6 +20,8 @@ class LocalModelRuntime:
         self.attach_existing = bool(attach_existing)
         self._attached_to_external = False
         self.reasoning_supported = False
+        # True only when this process launched llama-server with the visual projector.
+        self.vision_enabled = False
 
     def start(self, startup_timeout: int = 180) -> None:
         if self.process and self.process.poll() is None and self.ready():
@@ -66,7 +68,8 @@ class LocalModelRuntime:
                 args.extend(["--reasoning", "on"])
             # The visual projector is optional. When installed, llama.cpp enables
             # image input while keeping the encoder on CPU on this CPU-first setup.
-            if VISION_PROJECTOR.is_file():
+            self.vision_enabled = VISION_PROJECTOR.is_file()
+            if self.vision_enabled:
                 args.extend(["--mmproj", str(VISION_PROJECTOR), "--no-mmproj-offload"])
             self.process = subprocess.Popen(
                 args, stdin=subprocess.DEVNULL, stdout=self.log_handle,
@@ -193,6 +196,7 @@ class LocalModelRuntime:
                 self.process.kill()
                 self.process.wait(timeout=3)
         self.process = None
+        self.vision_enabled = False
         if self.log_handle:
             self.log_handle.close()
             self.log_handle = None

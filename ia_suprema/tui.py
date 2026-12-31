@@ -503,8 +503,10 @@ class TerminalLuma:
             if mode == "status":
                 state = "ativa" if self.settings.screen_capture_enabled else "desativada"
                 control = "ativo" if self.settings.desktop_visual_control_enabled else "desativado"
+                vision = "carregada" if getattr(self.runtime, "vision_enabled", False) else "não carregada"
                 self.messages.append(ChatLine(
-                    "system", f"Captura de tela: {state}. Controle visual: {control}."
+                    "system",
+                    f"Captura de tela: {state}. Visão multimodal: {vision}. Controle visual: {control}."
                 ))
                 return True
             if mode == "off":
@@ -516,6 +518,15 @@ class TerminalLuma:
                     "system", "Captura da tela e permissões de entrada revogadas. A sessão do portal foi encerrada."
                 ))
                 self.status = "PRONTA"
+                return True
+            if not getattr(self.runtime, "vision_enabled", False):
+                self.messages.append(ChatLine(
+                    "error",
+                    "O modelo foi iniciado sem o projetor visual multimodal. Execute "
+                    "'python scripts/download_vision_model.py', encerre a Luma e abra novamente. "
+                    "A captura não será ativada até a visão estar carregada."
+                ))
+                self.status = "VISÃO MULTIMODAL INDISPONÍVEL"
                 return True
             self.settings.screen_capture_enabled = True
             self.settings.desktop_visual_control_enabled = False

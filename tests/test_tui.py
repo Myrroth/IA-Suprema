@@ -31,6 +31,30 @@ class TerminalInterfaceTests(unittest.TestCase):
             assert callable(tools.task_merger)
             agent_type.assert_called_once()
 
+    def test_tela_on_refuses_when_multimodal_projector_was_not_loaded(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.settings = Settings()
+        app.runtime = Mock(vision_enabled=False)
+        app.tools = Mock()
+        app.messages = []
+        app.status = "PRONTA"
+        with patch.object(app.settings, "save"):
+            self.assertTrue(app._handle_local_command("/tela on"))
+
+        self.assertFalse(app.settings.screen_capture_enabled)
+        self.assertIn("projetor visual", app.messages[-1].text)
+        app.tools.capture_desktop_image.assert_not_called()
+
+    def test_tela_status_reports_multimodal_model_state(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.settings = Settings()
+        app.runtime = Mock(vision_enabled=True)
+        app.messages = []
+        app.status = "PRONTA"
+
+        self.assertTrue(app._handle_local_command("/tela status"))
+        self.assertIn("Visão multimodal: carregada", app.messages[-1].text)
+
     def test_action_preview_waits_for_explicit_approval(self):
         app = TerminalLuma.__new__(TerminalLuma)
         app.messages = []
