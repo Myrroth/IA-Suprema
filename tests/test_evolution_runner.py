@@ -8,9 +8,11 @@ from ia_suprema.evolution_runner import (
     MAX_PROMPT_CHARS,
     _failure_summary,
     _metrics,
+    _prompt_hash,
     _set_status,
     _sync_dashboard_baseline,
     _validate_prompt,
+    sync_saved_best_baseline,
 )
 
 
@@ -89,6 +91,39 @@ class EvolutionRunnerTests(unittest.TestCase):
             self.assertAlmostEqual(
                 store.overview()["active_baseline"]["metrics"]["accuracy_pct"], 15 / 42 * 100, places=3
             )
+
+    def test_dashboard_recovers_saved_best_baseline_without_running_cycle(self):
+        import json
+
+        from ia_suprema.evolution import EvolutionStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            active_prompt = root / "active_prompt.md"
+            best_report = root / "best_report.json"
+            active_prompt.write_text("validated prompt", encoding="utf-8")
+            report = {
+                "complete": True,
+                "accuracy": 15 / 42,
+                "total_cases": 42,
+                "latency_p50_seconds": 1.1,
+                "latency_p95_seconds": 2.2,
+                "diagnostics": {"action_cases": 0},
+                "resource_metrics": {"peak_inference_process_rss_mib": 1400.0},
+                "version": {"label": "Luma saved best", "git_commit": "deadbeef"},
+            }
+            best_report.write_text(json.dumps({
+                "prompt_sha256": _prompt_hash("validated prompt"),
+                "report": report,
+            }), encoding="utf-8")
+            store = EvolutionStore(root / "memory.sqlite3")
+            with patch("ia_suprema.evolution_runner.ACTIVE_PROMPT", active_prompt), \
+                 patch("ia_suprema.evolution_runner.BEST_REPORT", best_report):
+                baseline = sync_saved_best_baseline(store)
+            self.assertIsNotNone(baseline)
+            self.assertEqual(baseline["metrics"]["evaluations"], 42.0)
+            self.assertAlmostEqual(baseline["metrics"]["accuracy_pct"], 15 / 42 * 100, places=3)
+            self.assertEqual(len(store.cycles()), 0)
 
     def test_candidate_prompt_is_bounded_and_rejects_security_overrides(self):
         _validate_prompt("Responda com clareza e valide os argumentos antes de agir.")
