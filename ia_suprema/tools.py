@@ -61,7 +61,7 @@ TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "inspect_window", "description": "Inspeciona uma única janela identificada pelo nome exato e retorna controles acessíveis, funções, estados e apenas ações seguras disponíveis no AT-SPI. Limita tamanho/profundidade; omite valores digitados, conteúdo de páginas, texto estático e senhas. Use antes de controlar uma aplicação específica.", "arguments": {"window_name": "nome exato da janela/aplicativo"}},
     {"name": "manage_window", "description": "Minimiza, maximiza, restaura ou fecha uma janela pelo nome exato e ação AT-SPI exposta pelo aplicativo. Sempre exige aprovação. Fechar afeta somente a janela; não mata processos nem força encerramento de dados não salvos.", "arguments": {"window_name": "nome exato da janela", "action": "minimize, maximize, restore ou close"}},
     {"name": "control_desktop", "description": "Controla um controle AT-SPI pelo nome exato: ativa um botão/menu/link/opção ou preenche um campo de texto não sensível. Ativar controles exige aprovação; preencher texto só é autônomo com consentimento persistente explícito. Não usa coordenadas, não lê o conteúdo preenchido e nunca manipula senhas.", "arguments": {"window_name": "nome exato da janela", "control_name": "nome exato do controle", "action": "activate ou set_text", "text": "texto obrigatório somente para set_text"}},
-    {"name": "control_desktop_visual", "description": "Controle visual pontual pelas coordenadas do último quadro: click, double_click, right_click, scroll ou press_key. Usa somente teclas/atalhos permitidos e exige confirmação Y em cada ação.", "arguments": {"action": "click, double_click, right_click, scroll ou press_key", "x": "coordenada horizontal no último quadro até 960x540", "y": "coordenada vertical no último quadro até 960x540", "key": "atalho permitido ou texto vazio", "scroll_y": "rolagem inteira entre -600 e 600; zero quando não usada"}},
+    {"name": "control_desktop_visual", "description": "Controle visual pelo último quadro: click, double_click, right_click, scroll, drag ou press_key. Arraste usa destino no mesmo quadro; cada ação exige confirmação Y.", "arguments": {"action": "ação visual permitida", "x": "coordenada inicial horizontal 0–959", "y": "coordenada inicial vertical 0–539", "key": "atalho permitido ou vazio", "scroll_y": "inteiro -600 a 600 ou zero", "to_x": "destino horizontal 0–959 (somente drag)", "to_y": "destino vertical 0–539 (somente drag)"}},
     {"name": "inspect_self", "description": "Inspeciona o estado real da própria Luma: versão, branch e commit locais, módulos presentes, interface ativa, modelo, servidor de inferência, memória, ferramentas habilitadas, limites configurados e conexão com o Cérebro. Somente leitura; não adivinha nem revela credenciais.", "arguments": {}},
     {"name": "list_available_agents", "description": "Detecta CLIs instaladas, conectores de delegação ACP/Codex e estado da ponte com o Cérebro. Distingue agentes delegáveis de CLIs manuais; não presume autenticação: login e handshake só são verificados ao iniciar uma tarefa. Mostra modelos Ollama locais. Somente leitura.", "arguments": {}},
     {"name": "read_file", "description": "Lê texto aprovado até 256 KiB e retorna SHA-256; pode ler intervalo por linha.", "arguments": {"path": "caminho", "start_line": "linha inicial opcional", "end_line": "linha final opcional"}},
@@ -264,9 +264,10 @@ class ToolExecutor:
             optional.add("text")
             required.discard("text")
         if name == "control_desktop_visual":
+            optional.update({"to_x", "to_y"})
             action = arguments.get("action")
             x, y, scroll_y = arguments.get("x"), arguments.get("y"), arguments.get("scroll_y")
-            if action not in {"click", "double_click", "right_click", "scroll", "press_key"}:
+            if action not in {"click", "double_click", "right_click", "scroll", "drag", "press_key"}:
                 raise SafetyError("Ação visual não permitida.")
             for label, value, maximum in (("x", x, 959), ("y", y, 539)):
                 if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= maximum:
@@ -276,6 +277,15 @@ class ToolExecutor:
             key = arguments.get("key")
             if not isinstance(key, str) or len(key) > 32:
                 raise SafetyError("key deve ser um atalho de até 32 caracteres.")
+            to_x, to_y = arguments.get("to_x"), arguments.get("to_y")
+            if action == "drag":
+                for label, value, maximum in (("to_x", to_x, 959), ("to_y", to_y, 539)):
+                    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= maximum:
+                        raise SafetyError(f"{label} precisa ser um inteiro dentro do último quadro (0 a {maximum}).")
+                if scroll_y or key:
+                    raise SafetyError("Arraste não aceita tecla nem rolagem.")
+            elif to_x is not None or to_y is not None:
+                raise SafetyError("to_x e to_y só são permitidos na ação drag.")
             if action == "press_key":
                 try:
                     normalize_key(key)
@@ -1529,10 +1539,12 @@ class ToolExecutor:
 
     def _tool_control_desktop_visual(
         self, action: str, x: int, y: int, key: str, scroll_y: int,
+        to_x: int | None = None, to_y: int | None = None,
     ) -> str:
         try:
             return self.desktop_portal.control(
                 action, x=x, y=y, key=key, scroll_y=scroll_y,
+                to_x=to_x, to_y=to_y,
             )
         except (RuntimeError, ValueError) as exc:
             raise SafetyError(str(exc)) from exc
