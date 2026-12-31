@@ -917,14 +917,15 @@ Pronto: uma lista simples, sem precisar definir preços."""
     def _request_self_improvement(self, user_request: str) -> dict[str, Any]:
         """Start the implementation/review team for an explicitly requested self-audit."""
         context = self.tools.project_context()
-        normalized_context = self._normalize_intent(context)
         repo_match = re.search(
             r"repositorio github padrao:\s*([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)",
-            normalized_context,
+            context,
+            re.IGNORECASE,
         )
         branch_match = re.search(
             r"branch git local atual:\s*([a-zA-Z0-9_./-]+)",
-            normalized_context,
+            context,
+            re.IGNORECASE,
         )
         if not repo_match or not branch_match:
             answer = (
