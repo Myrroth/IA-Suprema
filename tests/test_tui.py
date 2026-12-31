@@ -1043,6 +1043,33 @@ class TerminalInterfaceTests(unittest.TestCase):
             "arguments": {"prompt": "Melhoria", "agent_ids": "auto"},
         }))
 
+    def test_publication_confirmation_displays_the_audit_report_before_arguments(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.messages = []
+        app.status = "PRONTA"
+        app.pending_action = None
+        app.pending_action_source = None
+
+        app._show_action({
+            "kind": "action",
+            "tool": "github_publish_verified_pr",
+            "reason": "Confirme para enviar a branch e abrir a PR.",
+            "arguments": {"repo": "Myrroth/IA-Suprema"},
+            "user_summary": (
+                "INVENTÁRIO: ia_suprema/agent.py e ia_suprema/tools.py\\n"
+                "MELHORIA: correção de segurança.\\n"
+                "TESTES: passed. REVISÃO: APROVADO."
+            ),
+        })
+
+        self.assertIn("INVENTÁRIO:", app.messages[-1].text)
+        self.assertIn("TESTES: passed", app.messages[-1].text)
+        self.assertIn("Confirme para enviar", app.messages[-1].text)
+        self.assertLess(
+            app.messages[-1].text.index("INVENTÁRIO:"),
+            app.messages[-1].text.index("Ferramenta:"),
+        )
+
 if __name__ == "__main__":
     unittest.main()
 if __name__ == "__main__":
