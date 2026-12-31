@@ -203,7 +203,7 @@ class TaskVerificationTests(unittest.TestCase):
         ], capture_output=True, check=True)
         return root, worktree, base, branch
 
-    def _review_task(self, temporary, *, reviewer_changes=False):
+    def _review_task(self, temporary, *, reviewer_changes=False, reviewer_commits=False):
         root, worktree, base, branch = self._git_review_task(temporary)
         service = BrainService(FakeManager(root), database=Path(temporary) / "brain.sqlite3")
         task = {
@@ -218,10 +218,15 @@ class TaskVerificationTests(unittest.TestCase):
         class Reviewer:
             async def run(self, prompt):
                 self_prompt = prompt
-                if reviewer_changes:
+                if reviewer_changes or reviewer_commits:
                     (worktree / "reviewer-change.txt").write_text(
                         "revisor modificou o código\n", encoding="utf-8"
                     )
+                if reviewer_commits:
+                    subprocess.run(["git", "-C", str(worktree), "add", "-A"], check=True)
+                    subprocess.run([
+                        "git", "-C", str(worktree), "commit", "-m", "unauthorized review change"
+                    ], capture_output=True, check=True)
                 return "APROVADO: revisão concluída."
 
         service._commands = lambda: {"goose": ("fake-goose",)}
@@ -245,6 +250,16 @@ class TaskVerificationTests(unittest.TestCase):
             task = service.store.task(task_id)
             self.assertEqual(task["state"], "completed")
             self.assertIn("revisor modificou arquivos", task["diff_check"])
+            self.assertIn("reviewer-change.txt", task["diff"])
+            with self.assertRaisesRegex(ValueError, "verificação automática falhou"):
+                service.merge_task(task_id)
+
+    def test_review_task_that_commits_files_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            service, task_id = self._review_task(tmp, reviewer_commits=True)
+            task = service.store.task(task_id)
+            self.assertEqual(task["state"], "completed")
+            self.assertIn("criou commits", task["diff_check"])
             self.assertIn("reviewer-change.txt", task["diff"])
             with self.assertRaisesRegex(ValueError, "verificação automática falhou"):
                 service.merge_task(task_id)
