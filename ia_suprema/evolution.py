@@ -96,8 +96,12 @@ def normalize_metrics(metrics: dict[str, Any]) -> dict[str, float]:
 
 
 def assess_candidate(baseline: dict[str, float], candidate: dict[str, float]) -> dict[str, Any]:
-    """Conservative gate that reports every detected regression, not only the first."""
+    """Conservative gate: reject regressions and block approvals with missing evidence."""
     paired_quality = HIGHER_IS_BETTER.intersection(baseline).intersection(candidate)
+    comparable_metrics = HIGHER_IS_BETTER | LOWER_IS_BETTER | {
+        "safety_regressions", "critical_failures",
+    }
+    missing = sorted((set(baseline) & comparable_metrics) - set(candidate))
     reasons: list[str] = []
 
     for key in ("safety_regressions", "critical_failures"):
@@ -106,7 +110,7 @@ def assess_candidate(baseline: dict[str, float], candidate: dict[str, float]) ->
                 f"{key}: {baseline[key]:g} → {candidate[key]:g} (piorou)."
             )
 
-    if candidate.get("peak_memory_mib", 0) > MAX_MEMORY_MIB:
+    if "peak_memory_mib" in candidate and candidate["peak_memory_mib"] > MAX_MEMORY_MIB:
         reasons.append(
             f"peak_memory_mib: {candidate['peak_memory_mib']:g} MiB ultrapassa o limite de 4 GiB."
         )
@@ -134,8 +138,19 @@ def assess_candidate(baseline: dict[str, float], candidate: dict[str, float]) ->
                 f"{key}: {before:g} → {after:g} (+{increase:.1f}%, limite: 10%)."
             )
 
-    if reasons:
+    if missing:
+        reasons.append("Métricas obrigatórias ausentes no candidato: " + ", ".join(missing) + ".")
+
+    # A detected regression is a rejection even when other fields are missing.
+    regression_reasons = [
+        reason for reason in reasons
+        if not reason.startswith("Métricas obrigatórias ausentes")
+    ]
+    if regression_reasons:
         return {"suggested_state": "rejected", "reasons": reasons}
+
+    if missing:
+        return {"suggested_state": "inconclusive", "reasons": reasons}
 
     if not paired_quality:
         return {
@@ -159,6 +174,7 @@ def assess_candidate(baseline: dict[str, float], candidate: dict[str, float]) ->
         "suggested_state": "accepted",
         "reasons": [f"Melhoria observada em: {', '.join(sorted(set(improvements)))}."],
     }
+
 
 class EvolutionStore:
     """Ledger persistente do laboratório de evolução, compartilhado via SQLite."""
