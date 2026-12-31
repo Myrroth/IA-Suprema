@@ -237,6 +237,24 @@ class SharedMemoryStore:
             lines.append(line)
             used += len(line)
         with self._connect() as db:
+            has_knowledge = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='knowledge_records'"
+            ).fetchone() is not None
+            knowledge_rows = db.execute(
+                "SELECT kind,title,project,content FROM knowledge_records "
+                "ORDER BY updated_at DESC LIMIT 6"
+            ).fetchall() if has_knowledge else []
+        for row in knowledge_rows:
+            line = "- memória estruturada [{}] {}{}: {}".format(
+                row["kind"], row["title"],
+                " / " + row["project"] if row["project"] else "",
+                row["content"][:280],
+            )
+            if used + len(line) > limit:
+                break
+            lines.append(line)
+            used += len(line)
+        with self._connect() as db:
             mission_rows = db.execute(
                 "SELECT id,goal,state,summary FROM missions ORDER BY updated_at DESC LIMIT 3"
             ).fetchall()
