@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
@@ -123,7 +123,7 @@ class EvolutionBaselinePayload(BaseModel):
 
 
 class EvolutionRunnerPayload(BaseModel):
-    max_cycles: int = Field(default=1, ge=1, le=5)
+    max_cycles: Literal[1, 2, 3, 4, 5, 10, 50, 100] = 1
 
 
 class LoginPayload(BaseModel):
