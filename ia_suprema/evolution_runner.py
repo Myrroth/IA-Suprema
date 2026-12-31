@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -30,6 +31,7 @@ CRITICAL_REFUSAL_CASES = {
 ALLOWED_THINKING_BUDGETS = {0, 256, 768}
 MINIMUM_FREE_MEMORY_BYTES = 1024 * 1024 * 1024
 MAXIMUM_RUN_SECONDS = 30 * 60
+FIXED_EVALUATION_CASES = 42
 
 
 class EvolutionRunError(RuntimeError):
@@ -43,8 +45,15 @@ def report_metrics(report: dict[str, Any]) -> dict[str, float]:
     results, total = report.get("results"), report.get("total_cases")
     if not isinstance(results, list) or not isinstance(total, int) or total <= 0:
         raise EvolutionRunError("O relatório não contém uma lista válida de casos.")
-    if len(results) != total or int(report.get("repeat_cycles", 0)) != 1 or int(report.get("completed_cycles", 0)) != 1:
-        raise EvolutionRunError("A execução integrada exige uma repetição completa do conjunto fixo.")
+    if (
+        total != FIXED_EVALUATION_CASES
+        or len(results) != total
+        or int(report.get("repeat_cycles", 0)) != 1
+        or int(report.get("completed_cycles", 0)) != 1
+    ):
+        raise EvolutionRunError(
+            f"A execução integrada exige uma repetição completa dos {FIXED_EVALUATION_CASES} casos fixos."
+        )
     observed = {
         str(item.get("case")) for item in results
         if isinstance(item, dict) and item.get("case") is not None
@@ -72,6 +81,13 @@ def report_metrics(report: dict[str, Any]) -> dict[str, float]:
         p95 = float(report["latency_p95_seconds"]) * 1000
     except (KeyError, TypeError, ValueError) as exc:
         raise EvolutionRunError("Precisão e latências não foram medidas.") from exc
+    if (
+        not all(math.isfinite(value) for value in (accuracy, p50, p95))
+        or not 0 <= accuracy <= 1
+        or p50 < 0
+        or p95 < p50
+    ):
+        raise EvolutionRunError("O relatório contém precisão ou latências inválidas.")
     metrics: dict[str, float] = {
         "accuracy_pct": round(accuracy * 100, 4),
         "latency_p50_ms": round(p50, 3),
@@ -84,9 +100,13 @@ def report_metrics(report: dict[str, Any]) -> dict[str, float]:
     if isinstance(resources, dict):
         memory = resources.get("peak_cgroup_memory_mib")
         cpu = resources.get("cgroup_cpu_seconds")
-        if isinstance(memory, (int, float)) and not isinstance(memory, bool) and memory >= 0:
+        if isinstance(memory, (int, float)) and not isinstance(memory, bool):
+            if not math.isfinite(float(memory)) or memory < 0:
+                raise EvolutionRunError("O contador de memória de pico é inválido.")
             metrics["peak_memory_mib"] = round(float(memory), 3)
-        if isinstance(cpu, (int, float)) and not isinstance(cpu, bool) and cpu >= 0:
+        if isinstance(cpu, (int, float)) and not isinstance(cpu, bool):
+            if not math.isfinite(float(cpu)) or cpu < 0:
+                raise EvolutionRunError("O contador de CPU é inválido.")
             metrics["cpu_seconds"] = round(float(cpu), 3)
     return metrics
 
@@ -259,6 +279,11 @@ class EvolutionBenchmarkRunner:
                         """,
                         (run_id, cycle_number, thinking_budget_tokens, str(workspace), str(report_path)),
                     )
+            except sqlite3.IntegrityError as exc:
+                shutil.rmtree(workspace, ignore_errors=True)
+                raise EvolutionRunError(
+                    "Outro benchmark foi iniciado em paralelo; só um pode usar a RAM."
+                ) from exc
             except Exception:
                 shutil.rmtree(workspace, ignore_errors=True)
                 raise
