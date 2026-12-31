@@ -1214,5 +1214,53 @@ class ToolSecurityTests(unittest.TestCase):
             {"url": "URL de fonte aprovada"},
         )
 
+
+    def test_trusted_source_tools_are_wired_and_open_is_not_autonomous(self):
+        from ia_suprema.agent import AUTONOMOUS_TOOL_NAMES
+
+        names = {item["name"] for item in TOOL_CATALOG}
+        self.assertIn("list_trusted_sources", names)
+        self.assertIn("open_trusted_source", names)
+        self.assertIn("list_trusted_sources", AUTONOMOUS_TOOL_NAMES)
+        self.assertNotIn("open_trusted_source", AUTONOMOUS_TOOL_NAMES)
+
+        with patch(
+            "ia_suprema.research.list_trusted_sources",
+            return_value="Fontes registradas.",
+        ) as listing:
+            self.assertEqual(
+                self.tools.execute(
+                    "list_trusted_sources", {"query": "Python", "limit": "5"}
+                ),
+                "Fontes registradas.",
+            )
+        listing.assert_called_once_with("Python", "5")
+
+        with patch(
+            "ia_suprema.research.open_trusted_source",
+            return_value="Fonte aberta no Brave.",
+        ) as opening:
+            self.assertEqual(
+                self.tools.execute(
+                    "open_trusted_source", {"source_id": "0123456789ab"}
+                ),
+                "Fonte aberta no Brave.",
+            )
+        opening.assert_called_once_with(
+            "0123456789ab", self.tools.settings.trusted_research_domains
+        )
+
+    def test_trusted_source_tools_reject_invalid_ids_and_limits(self):
+        with self.assertRaisesRegex(SafetyError, "ID de fonte inválido"):
+            self.tools.validate("open_trusted_source", {"source_id": "../bad"})
+        with self.assertRaisesRegex(SafetyError, "limite de fontes"):
+            self.tools.validate(
+                "list_trusted_sources", {"query": "", "limit": "999"}
+            )
+        with self.assertRaisesRegex(SafetyError, "filtro de fontes"):
+            self.tools.validate(
+                "list_trusted_sources", {"query": "x" * 121, "limit": "5"}
+            )
+
 if __name__ == "__main__":
     unittest.main()
