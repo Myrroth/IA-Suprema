@@ -22,6 +22,7 @@ class EvolutionRunnerTests(unittest.TestCase):
             "diagnostics": {
                 "action_cases": 10,
                 "action_tool_intent_matches": 7,
+                "action_argument_intent_matches": 6,
             },
             "resource_metrics": {
                 "peak_inference_process_rss_mib": 2300.0,
@@ -32,6 +33,7 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertEqual(result["accuracy_pct"], 25.0)
         self.assertEqual(result["latency_p95_ms"], 5000.0)
         self.assertEqual(result["tool_accuracy_pct"], 70.0)
+        self.assertEqual(result["tool_argument_accuracy_pct"], 60.0)
         self.assertEqual(result["peak_memory_mib"], 2300.0)
         self.assertEqual(result["evaluations"], 42.0)
 
