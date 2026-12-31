@@ -22,6 +22,7 @@ VOICE_MODEL_DIR = Path.home() / ".local/share/ia-suprema/voice/vosk-model-small-
 TTS_MODEL_PATH = Path.home() / ".local/share/ia-suprema/voice/tiny-voca-ptbr.onnx"
 ASR_MODEL_PATH = Path.home() / ".local/share/ia-suprema/voice/ggml-base.bin"
 SAMPLE_RATE = 16000
+VOICE_FOLLOWUP_SECONDS = 30
 TTS_SAMPLE_RATE = 24000
 WAKE_PHRASES = ("ei luma", "hey luma", "luma", "ei luna", "hey luna", "luna", "ei lu ma", "hey lu ma", "lu ma")
 CONFIRM_PHRASES = {"confirmar acao", "confirmar e executar", "confirmo a acao"}
@@ -631,7 +632,7 @@ class VoiceController:
             return True, time.monotonic() + 20
         if action == "command":
             self._emit("command", payload)
-            return False, 0.0
+            return True, time.monotonic() + VOICE_FOLLOWUP_SECONDS
         if action == "confirm":
             self._emit("confirm")
         elif action == "cancel":
@@ -769,7 +770,7 @@ class VoiceController:
                             cleaned = normalize_common_asr_mishearing(normalize_known_software_terms(strip_asr_wake_prefix(transcript)))
                             if cleaned:
                                 self._emit("command", cleaned)
-                                waiting, waiting_until = False, 0.0
+                                waiting, waiting_until = True, time.monotonic() + VOICE_FOLLOWUP_SECONDS
                                 self._emit("listening")
                             else:
                                 # Empty audio or only the wake phrase is not a
@@ -786,9 +787,10 @@ class VoiceController:
                                 cleaned = normalize_common_asr_mishearing(normalize_known_software_terms(strip_asr_wake_prefix(transcript)))
                                 if cleaned:
                                     self._emit("command", cleaned)
+                                    waiting, waiting_until = True, time.monotonic() + VOICE_FOLLOWUP_SECONDS
                                 else:
                                     self._emit("wake")
-                                    waiting, waiting_until = True, time.monotonic() + 30
+                                    waiting, waiting_until = True, time.monotonic() + VOICE_FOLLOWUP_SECONDS
                             elif is_wake_trigger(phrase):
                                 # Vosk may write "luna" instead of "Luma".
                                 # Preserve the command if it followed the wake name.
