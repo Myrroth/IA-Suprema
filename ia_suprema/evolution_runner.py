@@ -294,7 +294,7 @@ _STRATEGY_ALIASES = {
     "geracao": "generation", "gera": "generation", "gerar": "generation",
     "generate": "generation", "generating": "generation",
     "modelo": "model", "contexto": "context", "execucao": "execution",
-    "execuções": "execution", "execution": "execution",
+    "execucoes": "execution", "execution": "execution",
 }
 
 
@@ -690,12 +690,16 @@ def run(
         store = EvolutionStore(DEFAULT_DB)
         active_prompt = _read_active_prompt()
         best_report = _load_best(active_prompt)
-        if best_report is None:
-            _set_status(state="running", stage="baseline", message="Medindo a versão ativa antes de propor mudanças.")
-            baseline_path = EVOLUTION_DIR / "reports" / "baseline.json"
+        if best_report is None or not _has_comparable_resource_measurement(best_report):
+            _set_status(
+                state="running", stage="baseline",
+                message="Medindo a versão ativa com aquecimento padronizado antes de propor mudanças.",
+            )
+            baseline_path = EVOLUTION_DIR / "reports" / "baseline-warmed.json"
             baseline_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             best_report = _run_benchmark(
-                base_url, None, "Luma-evolution-baseline", thinking_budget, baseline_path
+                base_url, None, "Luma-evolution-baseline-warmed",
+                thinking_budget, baseline_path,
             )
             _save_best(active_prompt, best_report)
         _sync_dashboard_baseline(store, best_report)
