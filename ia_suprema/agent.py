@@ -1025,6 +1025,7 @@ Pronto: uma lista simples, sem precisar definir preços."""
             and bool(str(implementation.get("task_id", "")).strip())
             and bool(str(implementation.get("branch", "")).strip())
             and bool(str(implementation.get("worktree", "")).strip())
+            and bool(str(implementation.get("result", "")).strip())
         )
         review_text = str(review.get("result", "")).casefold()
         review_ok = (
@@ -1079,6 +1080,16 @@ Pronto: uma lista simples, sem precisar definir preços."""
                 "title": "Melhorias verificadas após auditoria do IA-Suprema",
                 "body": body[:10000],
             },
+            "user_summary": (
+                "RESULTADO DA AUDITORIA DO REPOSITÓRIO\\n"
+                + (implementation_summary or "O implementador não forneceu um resumo utilizável.")
+                + "\\n\\nVERIFICAÇÃO AUTOMATIZADA\\n"
+                + "Implementação: completed; gate de testes/verificação: passed."
+                + "\\n\\nREVISÃO INDEPENDENTE\\n"
+                + review_summary
+                + "\\n\\nA branch ainda não foi enviada. Confirme abaixo para publicar a branch "
+                + "e abrir a PR; nenhuma integração/merge será feita."
+            )[:6500],
             "reason": (
                 "Implementação concluída com verificação automática aprovada e revisão independente "
                 "APROVADO sem ressalvas. Esta única confirmação enviará a branch verificada e abrirá "
