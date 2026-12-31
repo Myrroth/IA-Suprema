@@ -100,7 +100,7 @@ class LumaWebService:
             if not visible_message and image_data_url:
                 visible_message = "Analise a imagem anexada."
             if image_name:
-                visible_message = (visible_message + "\\n" if visible_message else "") + f"[Imagem anexada: {image_name}]"
+                visible_message = (visible_message + "\n" if visible_message else "") + f"[Imagem anexada: {image_name}]"
             self.memory.record_chat_message("user", visible_message)
             result = agent.respond(
                 message,
