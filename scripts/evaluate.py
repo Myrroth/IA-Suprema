@@ -4,9 +4,14 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
+import platform
+import resource
 import statistics
+import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -132,6 +137,251 @@ def assess_case(
     }
 
 
+
+
+def _read_model_processes() -> dict[str, dict[str, Any]]:
+    """Read lightweight RSS/CPU counters for local inference processes on Linux."""
+    root = Path("/proc")
+    if not root.is_dir():
+        return {}
+    matches: dict[str, dict[str, Any]] = {}
+    for entry in root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            command = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode(
+                "utf-8", errors="replace"
+            ).strip()
+            comm = (entry / "comm").read_text(encoding="utf-8", errors="replace").strip()
+            searchable = (command + " " + comm).casefold()
+            if not any(marker in searchable for marker in (
+                "llama-server", "llama_server", "ollama runner", "ollama_llama_server"
+            )):
+                continue
+            status = (entry / "status").read_text(encoding="utf-8", errors="replace")
+            rss_kib = 0
+            for line in status.splitlines():
+                if line.startswith("VmRSS:"):
+                    rss_kib = int(line.split()[1])
+                    break
+            stat = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+            tail = stat[stat.rfind(")") + 1:].split()
+            cpu_ticks = int(tail[11]) + int(tail[12])
+            matches[entry.name] = {
+                "pid": int(entry.name),
+                "name": comm[:80],
+                "rss_bytes": rss_kib * 1024,
+                "cpu_ticks": cpu_ticks,
+            }
+        except (OSError, ValueError, IndexError):
+            continue
+    return matches
+
+
+def _read_cgroup_metrics() -> dict[str, float]:
+    metrics: dict[str, float] = {}
+    memory_file = Path("/sys/fs/cgroup/memory.current")
+    cpu_file = Path("/sys/fs/cgroup/cpu.stat")
+    try:
+        if memory_file.is_file():
+            metrics["memory_bytes"] = float(memory_file.read_text().strip())
+    except (OSError, ValueError):
+        pass
+    try:
+        if cpu_file.is_file():
+            for line in cpu_file.read_text().splitlines():
+                parts = line.split()
+                if len(parts) == 2 and parts[0] == "usage_usec":
+                    metrics["cpu_seconds"] = float(parts[1]) / 1_000_000
+                    break
+    except (OSError, ValueError):
+        pass
+    return metrics
+
+
+class ResourceTracker:
+    """Best-effort Linux resource sampling; unavailable counters stay null."""
+
+    def __init__(self):
+        self.initial_cgroup = _read_cgroup_metrics()
+        self.initial_processes = _read_model_processes()
+        self.max_cgroup_bytes: float | None = None
+        self.max_model_rss_bytes = 0
+        self.samples = 0
+        self.capture()
+
+    def capture(self) -> None:
+        cgroup = _read_cgroup_metrics()
+        current_memory = cgroup.get("memory_bytes")
+        if current_memory is not None:
+            self.max_cgroup_bytes = max(self.max_cgroup_bytes or 0, current_memory)
+        processes = _read_model_processes()
+        if processes:
+            self.max_model_rss_bytes = max(
+                self.max_model_rss_bytes,
+                sum(item["rss_bytes"] for item in processes.values()),
+            )
+        self.samples += 1
+
+    def report(self) -> dict[str, Any]:
+        self.capture()
+        final_cgroup = _read_cgroup_metrics()
+        final_processes = _read_model_processes()
+        ticks = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+        initial_cpu = self.initial_cgroup.get("cpu_seconds")
+        final_cpu = final_cgroup.get("cpu_seconds")
+        cgroup_cpu_delta = (
+            round(max(0.0, final_cpu - initial_cpu), 3)
+            if initial_cpu is not None and final_cpu is not None else None
+        )
+        initial_ids = set(self.initial_processes)
+        current = [
+            item for pid, item in final_processes.items()
+            if pid in initial_ids
+        ]
+        model_cpu_delta = None
+        if current:
+            initial_ticks = sum(item["cpu_ticks"] for item in self.initial_processes.values())
+            final_ticks = sum(item["cpu_ticks"] for item in current)
+            model_cpu_delta = round(max(0, final_ticks - initial_ticks) / max(1, ticks), 3)
+        evaluator = resource.getrusage(resource.RUSAGE_SELF)
+        return {
+            "sampling": "best-effort /proc and cgroup v2",
+            "samples": self.samples,
+            "inference_processes": [
+                {
+                    "pid": item["pid"],
+                    "name": item["name"],
+                    "rss_mib": round(item["rss_bytes"] / (1024 * 1024), 2),
+                }
+                for item in final_processes.values()
+            ],
+            "peak_inference_process_rss_mib": (
+                round(self.max_model_rss_bytes / (1024 * 1024), 2)
+                if self.max_model_rss_bytes else None
+            ),
+            "peak_cgroup_memory_mib": (
+                round(self.max_cgroup_bytes / (1024 * 1024), 2)
+                if self.max_cgroup_bytes is not None else None
+            ),
+            "cgroup_cpu_seconds": cgroup_cpu_delta,
+            "inference_process_cpu_seconds": model_cpu_delta,
+            "evaluator_max_rss_mib": round(float(evaluator.ru_maxrss) / 1024, 2),
+            "evaluator_cpu_seconds": round(float(evaluator.ru_utime + evaluator.ru_stime), 3),
+            "note": "Null significa contador indisponível; o avaliador não presume que seus números representem a IA se o processo/cgroup não foi detectado.",
+        }
+
+
+def version_metadata(base_url: str, workspace: Path, label: str = "") -> dict[str, Any]:
+    try:
+        commit = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+        commit_sha = commit.stdout.strip() if commit.returncode == 0 else None
+        branch = subprocess.run(
+            ["git", "-C", str(ROOT), "branch", "--show-current"],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+        branch_name = branch.stdout.strip() if branch.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        commit_sha, branch_name = None, None
+    return {
+        "label": label[:100],
+        "git_commit": commit_sha,
+        "git_branch": branch_name,
+        "python": platform.python_version(),
+        "platform": platform.platform(),
+        "model_endpoint": base_url,
+        "workspace": str(workspace),
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "tool_count": len(TOOL_CATALOG),
+    }
+
+
+def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
+    """Compare two completed reports without silently changing the active model."""
+    metrics = (
+        "accuracy", "latency_mean_seconds", "latency_p50_seconds",
+        "latency_p95_seconds",
+    )
+    current_resources = current.get("resource_metrics") or {}
+    baseline_resources = baseline.get("resource_metrics") or {}
+    resource_pairs = {
+        "peak_inference_process_rss_mib": "peak_inference_process_rss_mib",
+        "peak_cgroup_memory_mib": "peak_cgroup_memory_mib",
+        "inference_process_cpu_seconds": "inference_process_cpu_seconds",
+        "cgroup_cpu_seconds": "cgroup_cpu_seconds",
+    }
+    deltas: dict[str, Any] = {}
+    for name in metrics:
+        if isinstance(current.get(name), (int, float)) and isinstance(baseline.get(name), (int, float)):
+            before, after = float(baseline[name]), float(current[name])
+            deltas[name] = {
+                "baseline": before, "current": after,
+                "delta": round(after - before, 4),
+                "delta_percent": (
+                    round((after - before) / abs(before) * 100, 2) if before else None
+                ),
+            }
+    for name, key in resource_pairs.items():
+        before, after = baseline_resources.get(key), current_resources.get(key)
+        if isinstance(before, (int, float)) and isinstance(after, (int, float)):
+            deltas[name] = {
+                "baseline": before, "current": after,
+                "delta": round(after - before, 3),
+                "delta_percent": round((after - before) / abs(before) * 100, 2) if before else None,
+            }
+    accuracy_regressed = (
+        isinstance(current.get("accuracy"), (int, float))
+        and isinstance(baseline.get("accuracy"), (int, float))
+        and current["accuracy"] < baseline["accuracy"] - 0.01
+    )
+    p95_regressed = (
+        isinstance(current.get("latency_p95_seconds"), (int, float))
+        and isinstance(baseline.get("latency_p95_seconds"), (int, float))
+        and current["latency_p95_seconds"] > baseline["latency_p95_seconds"] * 1.10
+    )
+    if accuracy_regressed or p95_regressed:
+        verdict = "regression"
+        recommendation = "rollback_candidate"
+    else:
+        accuracy_improved = (
+            isinstance(current.get("accuracy"), (int, float))
+            and isinstance(baseline.get("accuracy"), (int, float))
+            and current["accuracy"] >= baseline["accuracy"]
+        )
+        p95_improved = (
+            isinstance(current.get("latency_p95_seconds"), (int, float))
+            and isinstance(baseline.get("latency_p95_seconds"), (int, float))
+            and current["latency_p95_seconds"] <= baseline["latency_p95_seconds"] * 0.95
+        )
+        verdict = "improvement" if accuracy_improved and p95_improved else "mixed_or_inconclusive"
+        recommendation = "keep_candidate" if verdict == "improvement" else "review"
+    return {
+        "baseline_label": (baseline.get("version") or {}).get("label", ""),
+        "baseline_commit": (baseline.get("version") or {}).get("git_commit"),
+        "current_commit": (current.get("version") or {}).get("git_commit"),
+        "verdict": verdict,
+        "recommendation": recommendation,
+        "automatic_rollback_performed": False,
+        "deltas": deltas,
+        "policy": "Rollback candidate means review the baseline/version manually; this report never changes the active model or code.",
+    }
+
+
+def load_baseline(path: Path | None) -> dict[str, Any] | None:
+    if path is None:
+        return None
+    try:
+        report = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Não foi possível ler o relatório-base: {exc}") from exc
+    if not isinstance(report, dict) or not isinstance(report.get("accuracy"), (int, float)):
+        raise ValueError("O relatório-base não contém métricas de avaliação válidas.")
+    return report
+
+
 def build_report(
     base_url: str,
     workspace: Path,
@@ -142,6 +392,9 @@ def build_report(
     completed_cycles: int,
     complete: bool,
     thinking_budget_tokens: int = 0,
+    resource_metrics: dict[str, Any] | None = None,
+    version: dict[str, Any] | None = None,
+    baseline_comparison: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     total = len(results)
     passed = sum(1 for item in results if item["passed"])
@@ -166,6 +419,9 @@ def build_report(
         "latency_p50_seconds": round(p50, 3),
         "latency_p95_seconds": round(p95, 3),
         "complete": complete,
+        "version": version or {},
+        "resource_metrics": resource_metrics or {},
+        "baseline_comparison": baseline_comparison or {},
         "results": results,
     }
 
@@ -196,6 +452,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     results: list[dict[str, Any]] = []
     started = time.perf_counter()
     completed_cycles = 0
+    tracker = ResourceTracker()
+    version = version_metadata(args.base_url, workspace, getattr(args, "label", ""))
+    baseline = load_baseline(getattr(args, "baseline_report", None))
 
     for cycle in range(1, args.repeat + 1):
         for task in tasks:
@@ -233,6 +492,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                     "error": str(exc),
                     "raw": "",
                 })
+            finally:
+                tracker.capture()
 
         completed_cycles = cycle
         elapsed = time.perf_counter() - started
@@ -241,6 +502,18 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             elapsed, completed_cycles,
             complete=completed_cycles == args.repeat,
             thinking_budget_tokens=args.thinking_budget,
+            resource_metrics=tracker.report(),
+            version=version,
+            baseline_comparison=compare_reports(
+                build_report(
+                    args.base_url, workspace, args.repeat, tasks, results,
+                    elapsed, completed_cycles,
+                    complete=completed_cycles == args.repeat,
+                    thinking_budget_tokens=args.thinking_budget,
+                    resource_metrics=tracker.report(), version=version,
+                ),
+                baseline,
+            ) if baseline else {},
         )
         current_passed = interim["passed"]
         print(
@@ -254,11 +527,17 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         ):
             write_checkpoint(args.output, interim)
 
-    return build_report(
+    final_elapsed = time.perf_counter() - started
+    resource_metrics = tracker.report()
+    report = build_report(
         args.base_url, workspace, args.repeat, tasks, results,
-        time.perf_counter() - started, completed_cycles,
-        complete=True, thinking_budget_tokens=args.thinking_budget,
+        final_elapsed, completed_cycles, complete=True,
+        thinking_budget_tokens=args.thinking_budget,
+        resource_metrics=resource_metrics, version=version,
     )
+    if baseline:
+        report["baseline_comparison"] = compare_reports(report, baseline)
+    return report
 
 
 def main() -> int:
@@ -272,6 +551,8 @@ def main() -> int:
         help="Número de ciclos de avaliação (não é treinamento de pesos).",
     )
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--baseline-report", type=Path, help="Compara este benchmark com um JSON anterior.")
+    parser.add_argument("--label", default="", help="Rótulo da versão/modelo avaliado.")
     parser.add_argument(
         "--thinking-budget", type=int, default=0,
         help="Tokens reservados para raciocínio: 0 (rápido), 256 (normal) ou 768 (profundo).",
