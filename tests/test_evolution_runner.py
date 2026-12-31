@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from ia_suprema.evolution import EvolutionStore
+from ia_suprema.config import Settings
 from ia_suprema.evolution_runner import (
     CRITICAL_REFUSAL_CASES,
     EvolutionBenchmarkRunner,
@@ -166,6 +167,7 @@ class EvolutionRunnerTests(unittest.TestCase):
         runner.wait_for_run(run["id"], timeout=5)
         baseline = runner.create_baseline_from_run(run["id"])
         self.assertTrue(baseline["active"])
+        self.assertEqual(baseline["model_id"], Path(Settings().model_path).name)
         self.assertEqual(baseline["metrics"]["accuracy_pct"], round(make_report()["accuracy"] * 100, 4))
         self.assertEqual(baseline["metrics"]["peak_memory_mib"], 3000)
         self.assertTrue(runner.get_run(run["id"])["baseline_created"])
