@@ -122,7 +122,7 @@ class MissionToolTests(unittest.TestCase):
         self.assertEqual(result["state"], "completed")
         self.assertEqual([step["state"] for step in mission["steps"]], ["completed", "completed"])
         self.assertEqual(mission["steps"][1]["implementation_task_id"], "0123456789ab")
-        self.assertIn("não foi integrada", result["merge_policy"])
+        self.assertIn("Nenhuma alteração foi integrada automaticamente", result["merge_policy"])
 
     def test_review_remarks_pause_the_mission(self):
         with patch.object(self.tools, "_tool_delegate_code_team",
