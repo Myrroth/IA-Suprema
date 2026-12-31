@@ -919,11 +919,11 @@ Pronto: uma lista simples, sem precisar definir preços."""
         context = self.tools.project_context()
         normalized_context = self._normalize_intent(context)
         repo_match = re.search(
-            r"repositorio github padrao:\\s*([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)",
+            r"repositorio github padrao:\s*([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)",
             normalized_context,
         )
         branch_match = re.search(
-            r"branch git local atual:\\s*([a-zA-Z0-9_./-]+)",
+            r"branch git local atual:\s*([a-zA-Z0-9_./-]+)",
             normalized_context,
         )
         if not repo_match or not branch_match:
