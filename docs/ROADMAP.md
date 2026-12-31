@@ -74,11 +74,11 @@ O protocolo dos ciclos e a separação entre benchmark e fine-tuning estão desc
 - [ ] Manter proteção adicional para exclusão permanente, compras, envio de mensagens, alterações administrativas e ações externas.
 
 ## Marco 7 — Pesquisa interna com fontes confiáveis
-- [ ] Implementar pesquisa web local, com busca e leitura de páginas sem abrir painéis ou links na conversa.
-- [ ] Usar lista configurável de domínios confiáveis: documentação oficial, órgãos públicos, universidades, artigos científicos e veículos jornalísticos com padrões editoriais identificáveis.
-- [ ] Validar domínio final após redirecionamentos, data de publicação, data do acontecimento e autoria; rejeitar páginas fora da lista para respostas factuais.
+- [x] Implementar pesquisa web local, com ferramentas genéricas e ferramentas factuais separadas para busca/leitura de páginas sem abrir painéis ou links na conversa.
+- [x] Usar lista configurável de domínios confiáveis em settings.json, com defaults para documentação oficial, órgãos públicos, universidades, organismos internacionais e veículos/editoriais identificados.
+- [x] Validar o domínio inicial e cada redirecionamento; extrair autor e datas publicadas pela página, e instruir a Luma a distinguir publicação de acontecimento e declarar metadados ausentes.
 - [ ] Guardar internamente título, domínio, data e trecho usado para auditoria e verificação.
-- [ ] Mostrar por padrão somente uma síntese própria, em linguagem natural, sem links ou citações visíveis; nunca inventar fatos quando fontes confiáveis não sustentarem a resposta.
+- [x] Mostrar por padrão uma síntese própria, sem URLs; declarar explicitamente quando a allowlist não sustentar a resposta e nunca promover busca genérica a fonte confiável.
 - [ ] Permitir que o usuário peça para ver as fontes ou abra a página no Brave, sem exibi-las automaticamente.
 
 
