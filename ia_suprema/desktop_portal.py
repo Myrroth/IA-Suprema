@@ -571,16 +571,25 @@ class DesktopPortal:
     async def _enable_input(self, *, persistent: bool = False) -> dict[str, int | bool]:
         await self._open_session(with_input=True, persistent=persistent)
         if self._devices & 3 != 3:
+            cleanup_error = ""
             if persistent and self._persistence_active:
                 try:
                     from .desktop_secrets import clear_restore_token
                     await asyncio.to_thread(clear_restore_token)
+                except Exception as exc:
+                    cleanup_error = str(exc)[:220]
                 finally:
                     self._persistence_active = False
+            # Always close the live session even when the keyring is unavailable.
             await self._close_session()
+            detail = (
+                " Não consegui remover o token do cofre: " + cleanup_error
+                if cleanup_error else ""
+            )
             raise RuntimeError(
                 "O portal não concedeu teclado e ponteiro. Sem os dois dispositivos, "
-                "a sessão e qualquer token persistente parcial foram descartados."
+                "a sessão é encerrada e a autorização persistente fica desativada."
+                + detail
             )
         return {
             "logical_width": (self._logical_size or (960, 540))[0],
