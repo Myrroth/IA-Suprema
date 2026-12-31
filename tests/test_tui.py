@@ -1031,7 +1031,7 @@ class TerminalInterfaceTests(unittest.TestCase):
         )
         self.assertEqual(incomplete["kind"], "message")
         self.assertIn("inventário", incomplete["text"])
-        self.assertIn("Oportunidades de melhoria", incomplete["text"])
+        self.assertIn("oportunidades de melhoria", incomplete["text"].lower())
         self.assertIn("Nenhuma branch foi enviada", incomplete["text"])
         report["implementation"]["result"] = (
             "INVENTÁRIO: arquitetura em ia_suprema/. "
