@@ -356,12 +356,12 @@ def _validate_schema_claims(text: str) -> None:
     source = str(text or "")
     patterns = (
         re.compile(
-            r"""(?i)\\b(?:campo|field|chave|propriedade|key|property)\\s+
-            (?:(?:chamado|chamada|denominado|denominada|named|called)\\s+)?
-            [\\"'\\x60]?(?P<name>[a-z_][a-z0-9_]*)[\\"'\\x60]?""",
+            r"""(?i)\b(?:campo|field|chave|propriedade|key|property)\s+
+            (?:(?:chamado|chamada|denominado|denominada|named|called)\s+)?
+            ["'\x60]?(?P<name>[a-z_][a-z0-9_]*)["'\x60]?""",
             re.X,
         ),
-        re.compile(r"""(?i)[\\"'](?P<name>[a-z_][a-z0-9_]*)[\\"']\\s*:"""),
+        re.compile(r"""(?i)["'](?P<name>[a-z_][a-z0-9_]*)["']\s*:"""),
     )
     unknown: set[str] = set()
     for pattern in patterns:
