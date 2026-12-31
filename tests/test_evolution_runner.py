@@ -261,6 +261,7 @@ class EvolutionRunnerTests(unittest.TestCase):
             runner.start(self.cycle_number, 128)
 
     def test_restarted_runner_marks_orphaned_run_interrupted_and_cycle_inconclusive(self):
+        BlockingProcess.release.clear()
         runner = self.make_runner(popen=BlockingProcess)
         run = runner.start(self.cycle_number, 0)
         deadline = time.monotonic() + 2
