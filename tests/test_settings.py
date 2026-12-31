@@ -24,6 +24,46 @@ class SettingsTests(unittest.TestCase):
         self.assertFalse(settings.screen_capture_enabled)
         self.assertFalse(settings.desktop_visual_control_enabled)
 
+    def test_persistent_desktop_permission_is_explicit_opt_in(self):
+        self.assertFalse(Settings().desktop_visual_persistence_requested)
+
+    def test_persistent_desktop_preference_is_saved_without_portal_session_state(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            config_dir = root / "config"
+            data_dir = root / "data"
+            model_dir = data_dir / "models"
+            with (
+                patch("ia_suprema.config.APP_CONFIG_DIR", config_dir),
+                patch("ia_suprema.config.APP_DATA_DIR", data_dir),
+                patch("ia_suprema.config.MODEL_DIR", model_dir),
+            ):
+                settings = Settings(desktop_visual_persistence_requested=True)
+                settings.save()
+                loaded = Settings.load()
+                self.assertTrue(loaded.desktop_visual_persistence_requested)
+                self.assertFalse(loaded.desktop_visual_control_enabled)
+                saved = json.loads((config_dir / "settings.json").read_text(encoding="utf-8"))
+                self.assertNotIn("desktop_restore_token", saved)
+
+    def test_invalid_persistent_desktop_preference_defaults_to_off(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            config_dir = root / "config"
+            data_dir = root / "data"
+            model_dir = data_dir / "models"
+            config_dir.mkdir()
+            (config_dir / "settings.json").write_text(json.dumps({
+                "desktop_visual_persistence_requested": "yes",
+            }), encoding="utf-8")
+            with (
+                patch("ia_suprema.config.APP_CONFIG_DIR", config_dir),
+                patch("ia_suprema.config.APP_DATA_DIR", data_dir),
+                patch("ia_suprema.config.MODEL_DIR", model_dir),
+            ):
+                loaded = Settings.load()
+                self.assertFalse(loaded.desktop_visual_persistence_requested)
+
     def test_portal_permissions_are_not_restored_after_process_restart(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
