@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
+from pydantic import ValidationError
 
 from ia_suprema.web.server import EvolutionRunnerPayload, create_app
 
@@ -17,7 +18,7 @@ class EvolutionStaticDeliveryTests(unittest.TestCase):
                 self.assertEqual(EvolutionRunnerPayload(max_cycles=count).max_cycles, count)
         for count in (6, 9, 11, 49, 51, 99, 101):
             with self.subTest(count=count):
-                with self.assertRaises(Exception):
+                with self.assertRaises(ValidationError):
                     EvolutionRunnerPayload(max_cycles=count)
 
     @patch("ia_suprema.web.server.verify_password", return_value=True)
