@@ -534,7 +534,7 @@ class SupremaAgent:
             context_normalized = unicodedata.normalize("NFKD", project_context.casefold())
             context_normalized = "".join(char for char in context_normalized if not unicodedata.combining(char))
             default_match = re.search(
-                r"repositorio github padrao:\s*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)",
+            r"reposit[oó]rio github padr[aã]o:\s*([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)",
                 context_normalized,
             )
             repo = default_match.group(1) if default_match else ""
