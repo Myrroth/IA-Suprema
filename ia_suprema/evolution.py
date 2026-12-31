@@ -472,8 +472,12 @@ class EvolutionStore:
         environment = environment or {}
         if not isinstance(environment, dict) or len(_json(environment)) > 4000:
             raise ValueError("O ambiente precisa ser um objeto JSON de até 4.000 caracteres.")
-        model_id, commit_sha, note = str(model_id)[:160], str(commit_sha)[:64], str(note).strip()[:1000]
-        _check_secret(note + "\n" + _json(environment))
+        model_id = str(model_id).strip()[:160]
+        commit_sha = str(commit_sha).strip()[:64]
+        note = str(note).strip()[:1000]
+        if commit_sha and not re.fullmatch(r"[0-9a-fA-F]{7,64}", commit_sha):
+            raise ValueError("O commit da baseline precisa ser um SHA hexadecimal de 7 a 64 caracteres.")
+        _check_secret(model_id + "\n" + commit_sha + "\n" + note + "\n" + _json(environment))
         baseline_id = uuid.uuid4().hex
         with self._connect() as db:
             db.execute("UPDATE evolution_baselines SET active=0 WHERE active=1")
