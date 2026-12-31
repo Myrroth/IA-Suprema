@@ -31,6 +31,11 @@ textarea{resize:none;min-height:48px;max-height:130px;padding:12px;background:#0
 #missionHeader{display:flex;align-items:center;justify-content:space-between;gap:8px}
 #missionHeader strong{font-size:13px}#missionHeader button{padding:6px 9px;font-size:11px}
 #missionList{display:grid;gap:8px;margin-top:9px}
+#missionStartPanel{margin:4px 0 12px;padding:11px;border:1px solid var(--line);border-radius:12px;background:#0d1723}
+#missionStartPanel strong{font-size:13px}
+#missionGoal{display:block;width:100%;min-height:74px;max-height:150px;margin-top:8px;padding:10px;border:1px solid var(--line);background:#09131f;color:var(--text);resize:vertical}
+#missionStartForm button{margin-top:7px;width:100%;padding:9px}
+#missionStartRequests{display:grid;gap:6px;margin-top:9px}
 .missionCard{padding:9px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}
 .missionCard strong{display:block;font-size:12px;overflow-wrap:anywhere}
 .missionMeta{font-size:11px;color:var(--muted);margin-top:3px}
@@ -67,6 +72,15 @@ form#composer{display:grid;grid-template-columns:1fr;gap:8px;padding-top:10px;bo
 <div id="missionHeader"><strong>Missões</strong><button id="refreshMissions" type="button">Atualizar</button></div>
 <div id="missionList"><div class="missionEmpty">Carregando missões…</div></div>
 </section>
+<section id="missionStartPanel" aria-label="Criar uma missão">
+<strong>Nova missão</strong>
+<p>Descreva um objetivo complexo. A Luma prepara o plano no notebook e só executa depois da sua confirmação no terminal.</p>
+<form id="missionStartForm">
+<textarea id="missionGoal" maxlength="4000" rows="3" placeholder="Ex.: Desenvolva um organizador de estudos com calendário, tarefas e testes."></textarea>
+<button id="missionStartSubmit" type="submit">Enviar objetivo para a Luma</button>
+</form>
+<div id="missionStartRequests"><div class="missionEmpty">Nenhuma solicitação nova.</div></div>
+</section>
 <form id="composer">
 <div id="imagePreview" aria-live="polite"></div>
 <div class="attach-row"><label class="attach-button" for="imageInput">＋ Enviar arquivo</label><input id="imageInput" type="file" accept="image/png,image/jpeg,image/webp,.txt,.md,.csv,.json,.pdf,.docx,.wav,.mp3,.m4a,.ogg,.mp4,.webm,.mov,.mkv"><span id="attachmentName">Imagem, documento, áudio ou vídeo · até 16 MiB</span></div>
@@ -87,6 +101,30 @@ function renderHistory(messages){const signature=JSON.stringify(messages||[]);if
 async function refreshHistory(force=false){if(busy&&!force)return;const d=await api("/api/luma/history");const changed=renderHistory(d.messages||[]);if(changed&&!busy&&($("notice").textContent.startsWith("Ação aguardando")||$("notice").textContent.startsWith("Reconectando")))$("notice").textContent="";}
 function startSync(){if(syncTimer!==null)clearInterval(syncTimer);syncTimer=setInterval(()=>{if(document.hidden||busy)return;refreshHistory().catch(()=>{$("notice").textContent="Reconectando à Luma…";});},1500);}
 function connected(){$("login").style.display="none";$("chat").style.display="flex";$("logout").hidden=false;}
+async function refreshMissionStartRequests(){
+ const data=await api("/api/brain/mission-start-requests");
+ const root=$("missionStartRequests");root.replaceChildren();
+ const requests=data.requests||[];
+ if(!requests.length){const empty=document.createElement("div");empty.className="missionEmpty";empty.textContent="Nenhuma solicitação nova.";root.append(empty);return;}
+ for(const request of requests.slice(0,6)){
+  const card=document.createElement("article");card.className="missionCard";
+  const goal=document.createElement("strong");goal.textContent=request.goal||"Objetivo sem título";card.append(goal);
+  const line=document.createElement("div");line.className="missionMeta";
+  const labels={
+   pending:"Aguardando a Luma no notebook",
+   running:"Luma planejando ou executando após autorização",
+   created:"Missão criada no notebook",
+   rejected:"Solicitação recusada no terminal",
+   failed:"Falha ao preparar a missão"
+  };
+  line.textContent=(labels[request.state]||request.state)
+   +(request.mission_id?" · ID "+request.mission_id:"");
+  card.append(line);
+  if(request.error){const error=document.createElement("div");error.className="missionStep";error.textContent=request.error;card.append(error);}
+  if(request.result){const result=document.createElement("div");result.className="missionStep";result.textContent=request.result;card.append(result);}
+  root.append(card);
+ }
+}
 async function refreshMissions(){
  const data=await api("/api/brain/missions");
  const root=$("missionList");root.replaceChildren();
@@ -133,13 +171,33 @@ async function refreshMissions(){
   root.append(card);
  }
 }
-function startSync(){if(syncTimer!==null)clearInterval(syncTimer);if(missionSyncTimer!==null)clearInterval(missionSyncTimer);syncTimer=setInterval(()=>{if(document.hidden||busy)return;refreshHistory().catch(()=>{$("notice").textContent="Reconectando à Luma…";});},1500);missionSyncTimer=setInterval(()=>{if(!document.hidden)refreshMissions().catch(()=>{});},7000);}
-async function load(){const d=await api("/api/luma/history");renderHistory(d.messages||[]);connected();startSync();await refreshMissions().catch(()=>{});}
+function startSync(){if(syncTimer!==null)clearInterval(syncTimer);if(missionSyncTimer!==null)clearInterval(missionSyncTimer);syncTimer=setInterval(()=>{if(document.hidden||busy)return;refreshHistory().catch(()=>{$("notice").textContent="Reconectando à Luma…";});},1500);missionSyncTimer=setInterval(()=>{if(!document.hidden){refreshMissions().catch(()=>{});refreshMissionStartRequests().catch(()=>{});}},7000);}
+async function load(){const d=await api("/api/luma/history");renderHistory(d.messages||[]);connected();startSync();await refreshMissions().catch(()=>{});await refreshMissionStartRequests().catch(()=>{});}
 function clearImage(){if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}$("imageInput").value="";$("imagePreview").replaceChildren();$("imagePreview").style.display="none";$("attachmentName").textContent="Imagem, documento, áudio ou vídeo · até 16 MiB";}
 function selectedImage(){return $("imageInput").files&&$("imageInput").files[0]||null;}
 $("imageInput").addEventListener("change",()=>{const file=selectedImage();if(!file){clearImage();return;}if(file.size>16*1024*1024){clearImage();$("notice").textContent="O arquivo ultrapassa o limite de 16 MiB.";return;}if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}$("imagePreview").replaceChildren();if(file.type.startsWith("image/")){previewUrl=URL.createObjectURL(file);const img=document.createElement("img");img.src=previewUrl;img.alt="Prévia da imagem anexada";$("imagePreview").append(img);}else{const details=document.createElement("div");details.textContent=file.name+" · "+Math.max(1,Math.ceil(file.size/1024))+" KiB · conteúdo processado localmente";$("imagePreview").append(details);}const remove=document.createElement("button");remove.type="button";remove.textContent="Remover arquivo";remove.addEventListener("click",clearImage);$("imagePreview").append(remove);$("imagePreview").style.display="block";$("attachmentName").textContent=file.name;});
 function readImage(file){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(new Error("Não consegui ler o arquivo do celular."));reader.onload=()=>{const result=String(reader.result||"");const comma=result.indexOf(",");if(comma<0)return reject(new Error("Arquivo inválido."));resolve(result.slice(comma+1));};reader.readAsDataURL(file);});}
 $("refreshMissions").addEventListener("click",()=>refreshMissions().catch(err=>{$("notice").textContent="Missões: "+err.message;}));
+
+$("missionStartForm").addEventListener("submit",async e=>{
+ e.preventDefault();
+ const goal=$("missionGoal").value.trim();
+ const button=$("missionStartSubmit");
+ if(!goal||button.disabled)return;
+ button.disabled=true;button.textContent="Enviando objetivo…";
+ try{
+  const result=await api("/api/brain/mission-start-requests",{
+   method:"POST",body:JSON.stringify({goal})
+  });
+  $("missionGoal").value="";
+  $("notice").textContent=result.message||"Objetivo enviado ao notebook.";
+  await refreshMissionStartRequests();
+ }catch(err){
+  $("notice").textContent="Não foi possível enviar o objetivo: "+err.message;
+ }finally{
+  button.disabled=false;button.textContent="Enviar objetivo para a Luma";
+ }
+});
 $("loginForm").addEventListener("submit",async e=>{e.preventDefault();$("loginError").textContent="Conectando…";try{await api("/api/login",{method:"POST",body:JSON.stringify({password:$("password").value})});await load();$("password").value="";}catch(err){$("loginError").textContent=err.message;}});
 $("composer").addEventListener("submit",async e=>{e.preventDefault();const message=$("message").value.trim();const file=selectedImage();if((!message&&!file)||busy)return;busy=true;$("send").disabled=true;$("message").disabled=true;$("imageInput").disabled=true;const oldMessage=$("message").value;$("message").value="";$("notice").textContent="Enviando para a Luma…";try{const payload={message};let visible=message||"Analise o arquivo anexado.";if(file){payload.attachment_base64=await readImage(file);payload.attachment_mime=file.type;payload.attachment_name=file.name;visible+="\n[Arquivo anexado: "+file.name+"]";}add("user",visible);$("notice").textContent="Luma está processando o anexo localmente…";const result=await api("/api/luma/chat",{method:"POST",body:JSON.stringify(payload)});clearImage();await refreshHistory(true);$("notice").textContent=result.kind==="action"?"Ação aguardando autorização no notebook.":"Arquivo processado e conversa sincronizada.";}catch(err){if($("message").value==="")$("message").value=oldMessage;await refreshHistory(true).catch(()=>{});$("notice").textContent="Não consegui concluir: "+err.message;}finally{busy=false;$("send").disabled=false;$("message").disabled=false;$("imageInput").disabled=false;$("message").focus();}});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)refreshHistory().catch(()=>{});});

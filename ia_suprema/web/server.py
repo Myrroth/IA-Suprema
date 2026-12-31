@@ -107,6 +107,7 @@ class BrainMemoryPayload(BaseModel):
 class MissionCreatePayload(BaseModel):
     goal: str = Field(min_length=1, max_length=4000)
     steps: list[dict[str, Any]] = Field(min_length=1, max_length=8)
+    start_request_id: str = Field(default="", max_length=12)
 
 
 class MissionUpdatePayload(BaseModel):
@@ -127,6 +128,17 @@ class BrainPermissionPayload(BaseModel):
 
 class MissionResumeRequestUpdatePayload(BaseModel):
     state: str = Field(min_length=1, max_length=20)
+    result: str = Field(default="", max_length=1200)
+    error: str = Field(default="", max_length=1200)
+
+
+class MissionStartRequestCreatePayload(BaseModel):
+    goal: str = Field(min_length=1, max_length=4000)
+
+
+class MissionStartRequestUpdatePayload(BaseModel):
+    state: str = Field(min_length=1, max_length=20)
+    mission_id: str = Field(default="", max_length=32)
     result: str = Field(default="", max_length=1200)
     error: str = Field(default="", max_length=1200)
 
@@ -456,6 +468,42 @@ def create_app(
         return {"ok": True}
 
     @app.get(
+        "/api/internal/luma/mission-start-requests/by-id/{request_id}",
+        dependencies=[Depends(require_internal)],
+    )
+    async def internal_get_mission_start_request(request_id: str):
+        try:
+            request = app.state.brain.store.mission_start_request(request_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if request is None:
+            raise HTTPException(status_code=404, detail="Solicitação de missão não encontrada.")
+        return {"request": request}
+
+    @app.get(
+        "/api/internal/luma/mission-start-requests/pending",
+        dependencies=[Depends(require_internal)],
+    )
+    async def internal_pending_mission_start_request():
+        return {"request": app.state.brain.store.pending_mission_start_request()}
+
+    @app.patch(
+        "/api/internal/luma/mission-start-requests/{request_id}",
+        dependencies=[Depends(require_internal)],
+    )
+    async def internal_update_mission_start_request(
+        request_id: str, payload: MissionStartRequestUpdatePayload
+    ):
+        try:
+            request = app.state.brain.store.update_mission_start_request(
+                request_id, payload.state, mission_id=payload.mission_id,
+                result=payload.result, error=payload.error
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"request": request}
+
+    @app.get(
         "/api/internal/luma/mission-resume-requests/pending",
         dependencies=[Depends(require_internal)],
     )
@@ -480,7 +528,9 @@ def create_app(
     @app.post("/api/internal/luma/missions", dependencies=[Depends(require_internal)])
     async def internal_mission_create(payload: MissionCreatePayload):
         try:
-            return {"mission": app.state.brain.store.create_mission(payload.goal, payload.steps)}
+            return {"mission": app.state.brain.store.create_mission(
+                payload.goal, payload.steps, start_request_id=payload.start_request_id
+            )}
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -529,6 +579,21 @@ def create_app(
         if mission is None:
             raise HTTPException(status_code=404, detail="Missão não encontrada.")
         return {"mission": mission}
+
+    @app.get("/api/brain/mission-start-requests", dependencies=[Depends(require_login)])
+    async def brain_mission_start_requests():
+        return {"requests": app.state.brain.store.mission_start_requests(10)}
+
+    @app.post("/api/brain/mission-start-requests", dependencies=[Depends(require_login)])
+    async def brain_create_mission_start_request(payload: MissionStartRequestCreatePayload):
+        try:
+            request = app.state.brain.store.create_mission_start_request(payload.goal)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {
+            "request": request,
+            "message": "Objetivo enviado. A Luma vai preparar um plano e solicitar sua confirmação no terminal.",
+        }
 
     @app.post(
         "/api/brain/missions/{mission_id}/resume-request",

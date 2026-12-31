@@ -1205,5 +1205,168 @@ class TerminalInterfaceTests(unittest.TestCase):
         self.assertEqual(kind, "mission_resume_rejected")
         self.assertIn("recusada", result.casefold())
 
+
+    def test_terminal_plans_mobile_objective_and_surfaces_y_n_preview(self):
+        class InlineThread:
+            def __init__(self, target, **_kwargs):
+                self.target = target
+            def start(self):
+                self.target()
+
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.bridge_ready = True
+        app.busy = False
+        app.pending_action = None
+        app.pending_permission = None
+        app.pending_action_source = None
+        app._last_mission_start_request_id = None
+        app.messages = []
+        app.status = "PRONTA"
+        app.events = queue.Queue()
+        app.task_client = Mock()
+        app.task_client.pending_mission_start_request.return_value = {
+            "id": "c" * 12,
+            "goal": "Criar um aplicativo de estudos",
+            "state": "pending",
+        }
+        app.agent = Mock()
+        app.agent.plan_mission_from_goal.return_value = [
+            {
+                "title": "Investigar requisitos", "prompt": "Pesquise requisitos.",
+                "kind": "research", "depends_on": [],
+            },
+            {
+                "title": "Implementar", "prompt": "Implemente e teste.",
+                "kind": "implementation", "depends_on": [0],
+            },
+        ]
+
+        with patch("ia_suprema.tui.threading.Thread", InlineThread):
+            app._poll_remote_mission_start_request(now=10.0)
+
+        app.task_client.update_mission_start_request.assert_called_once_with("c" * 12, "running")
+        app.agent.plan_mission_from_goal.assert_called_once_with("Criar um aplicativo de estudos")
+        kind, action = app.events.get_nowait()
+        self.assertEqual(kind, "mission_start_planned")
+        self.assertEqual(action["tool"], "start_mission")
+        self.assertEqual(action["mission_start_request_id"], "c" * 12)
+        self.assertIn("Pressione Y", action["user_summary"])
+        self.assertIn("Investigar requisitos", action["user_summary"])
+        self.assertFalse(app.agent.execute_approved.called)
+
+    def test_mobile_mission_start_executes_only_after_terminal_approval(self):
+        class InlineThread:
+            def __init__(self, target, **_kwargs):
+                self.target = target
+            def start(self):
+                self.target()
+
+        app = TerminalLuma.__new__(TerminalLuma)
+        action = {
+            "kind": "action",
+            "tool": "start_mission",
+            "arguments": {"goal": "Criar app", "steps_json": "[]"},
+            "mission_start_request_id": "c" * 12,
+        }
+        app.pending_action = action
+        app.pending_action_source = "mission_start_remote"
+        app.pending_permission = None
+        app.busy = False
+        app.status = "AGUARDANDO AUTORIZAÇÃO"
+        app.task_client = Mock()
+        app.task_client.get_mission_start_request.return_value = {
+            "id": "c" * 12, "state": "created", "mission_id": "d" * 12,
+        }
+        app.events = queue.Queue()
+        app.agent = Mock()
+        app.agent.tools.mission_start_request_id = None
+        app.agent.execute_approved.return_value = {
+            "result": '{"mission_id":"dddddddddddd"}',
+            "next": {"kind": "message", "text": "Missão criada e executada."},
+        }
+
+        with patch.object(app, "_set_voice_confirmation"), \
+             patch("ia_suprema.tui.threading.Thread", InlineThread):
+            app._approve_action()
+
+        app.task_client.update_mission_start_request.assert_called_once_with("c" * 12, "running")
+        app.agent.execute_approved.assert_called_once_with(action)
+        self.assertIsNone(app.agent.tools.mission_start_request_id)
+        app.task_client.get_mission_start_request.assert_called_once_with("c" * 12)
+        kind, payload = app.events.get_nowait()
+        self.assertEqual(kind, "mission_start_result")
+        self.assertEqual(payload["mission_id"], "d" * 12)
+        self.assertIn("Missão criada", payload["answer"])
+
+    def test_mobile_mission_start_rejection_never_executes_tool(self):
+        class InlineThread:
+            def __init__(self, target, **_kwargs):
+                self.target = target
+            def start(self):
+                self.target()
+
+        app = TerminalLuma.__new__(TerminalLuma)
+        action = {
+            "kind": "action", "tool": "start_mission",
+            "arguments": {"goal": "Criar app", "steps_json": "[]"},
+            "mission_start_request_id": "c" * 12,
+        }
+        app.pending_action = action
+        app.pending_action_source = "mission_start_remote"
+        app.pending_permission = None
+        app.busy = False
+        app.status = "AGUARDANDO AUTORIZAÇÃO"
+        app.task_client = Mock()
+        app.events = queue.Queue()
+        app.agent = Mock()
+
+        with patch.object(app, "_set_voice_confirmation"), \
+             patch("ia_suprema.tui.threading.Thread", InlineThread):
+            app._reject_action()
+
+        app.task_client.update_mission_start_request.assert_called_once_with(
+            "c" * 12, "rejected", error="Recusada no terminal."
+        )
+        app.agent.execute_approved.assert_not_called()
+        app.agent.cancel_chain.assert_called_once()
+        kind, message = app.events.get_nowait()
+        self.assertEqual(kind, "mission_start_rejected")
+        self.assertIn("recusada", message.casefold())
+
+    def test_mobile_mission_planning_failure_is_recorded_without_execution(self):
+        class InlineThread:
+            def __init__(self, target, **_kwargs):
+                self.target = target
+            def start(self):
+                self.target()
+
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.bridge_ready = True
+        app.busy = False
+        app.pending_action = None
+        app.pending_permission = None
+        app._last_mission_start_request_id = None
+        app.messages = []
+        app.status = "PRONTA"
+        app.events = queue.Queue()
+        app.task_client = Mock()
+        app.task_client.pending_mission_start_request.return_value = {
+            "id": "c" * 12, "goal": "Criar app", "state": "pending",
+        }
+        app.agent = Mock()
+        app.agent.plan_mission_from_goal.side_effect = RuntimeError("Modelo local indisponível.")
+
+        with patch("ia_suprema.tui.threading.Thread", InlineThread):
+            app._poll_remote_mission_start_request(now=10.0)
+
+        app.task_client.update_mission_start_request.assert_any_call("c" * 12, "running")
+        app.task_client.update_mission_start_request.assert_any_call(
+            "c" * 12, "failed", error="Modelo local indisponível."
+        )
+        app.agent.execute_approved.assert_not_called()
+        kind, error = app.events.get_nowait()
+        self.assertEqual(kind, "mission_start_error")
+        self.assertIn("indisponível", error)
+
 if __name__ == "__main__":
     unittest.main()

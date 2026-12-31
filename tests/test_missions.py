@@ -138,6 +138,31 @@ class MissionToolTests(unittest.TestCase):
         self.assertEqual(result["state"], "paused")
         self.assertEqual(mission["steps"][0]["state"], "review_needed")
 
+
+    def test_mobile_start_request_is_linked_atomically_when_mission_is_created(self):
+        goal = "Construir um organizador de estudos"
+        request = self.store.create_mission_start_request(goal)
+        self.store.update_mission_start_request(request["id"], "running")
+        self.tools.mission_start_request_id = request["id"]
+        steps = [
+            {"title": "Pesquisa", "prompt": "Investigue requisitos.", "kind": "research", "depends_on": []},
+            {"title": "Implementação", "prompt": "Implemente e teste.", "kind": "implementation", "depends_on": [0]},
+        ]
+
+        with patch.object(self.tools, "_execute_mission", return_value="missão executada") as execute:
+            output = self.tools.execute("start_mission", {
+                "goal": goal,
+                "steps_json": json.dumps(steps),
+            })
+
+        linked = self.store.mission_start_request(request["id"])
+        self.assertEqual(output, "missão executada")
+        self.assertEqual(linked["state"], "created")
+        self.assertEqual(linked["mission_id"], self.store.missions()[0]["id"])
+        execute.assert_called_once()
+        self.assertEqual(execute.call_args.args[0]["id"], linked["mission_id"])
+        self.tools.mission_start_request_id = None
+
     def test_tool_refuses_malformed_dependency_plan(self):
         with self.assertRaises(SafetyError):
             self.tools.validate("start_mission", {

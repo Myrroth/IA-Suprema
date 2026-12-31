@@ -143,6 +143,8 @@ class ToolExecutor:
         self.mission_reader = None
         self.mission_lister = None
         self.mission_resumer = None
+        # Set only while the TUI executes a terminal-approved mobile mission request.
+        self.mission_start_request_id: str | None = None
         self.desktop_portal = DesktopPortal()
         self.mobile_companion = MobileCompanionStore()
 
@@ -726,7 +728,13 @@ class ToolExecutor:
 
     def _tool_start_mission(self, goal: str, steps_json: str) -> str:
         steps = json.loads(steps_json)
-        mission = self.mission_creator(goal, steps)
+        request_id = self.mission_start_request_id
+        if request_id:
+            # The local bridge atomically creates the mission and links this request
+            # in the same SQLite transaction, preventing duplicates after a crash.
+            mission = self.mission_creator(goal, steps, start_request_id=request_id)
+        else:
+            mission = self.mission_creator(goal, steps)
         if not isinstance(mission, dict) or not mission.get("id"):
             raise SafetyError("O Cérebro não confirmou a criação da missão.")
         return self._execute_mission(mission)

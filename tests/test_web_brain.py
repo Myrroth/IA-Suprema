@@ -574,5 +574,117 @@ class MissionResumeRequestStoreTests(unittest.TestCase):
             self.store.update_mission_resume_request(request["id"], "rejected")
 
 
+
+class MissionStartRequestStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.store = SharedMemoryStore(Path(self.temp.name) / "brain.sqlite3")
+        self.goal = "Criar um aplicativo de estudos com calendário e testes"
+
+    def test_mobile_goal_request_is_idempotent_and_persisted(self):
+        first = self.store.create_mission_start_request(self.goal)
+        second = self.store.create_mission_start_request("  " + self.goal + "  ")
+        self.assertEqual(first["id"], second["id"])
+        self.assertEqual(first["state"], "pending")
+        self.assertEqual(self.store.pending_mission_start_request()["id"], first["id"])
+        reopened = SharedMemoryStore(Path(self.temp.name) / "brain.sqlite3")
+        self.assertEqual(reopened.pending_mission_start_request()["goal"], self.goal)
+
+    def test_goal_requests_are_deduplicated_under_concurrent_mobile_submissions(self):
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            requests = list(pool.map(
+                self.store.create_mission_start_request,
+                [self.goal] * 8,
+            ))
+        self.assertEqual(len({item["id"] for item in requests}), 1)
+        self.assertEqual(self.store.pending_mission_start_request()["id"], requests[0]["id"])
+
+    def test_planning_failure_and_rejection_are_terminal_states(self):
+        request = self.store.create_mission_start_request(self.goal)
+        running = self.store.update_mission_start_request(request["id"], "running")
+        self.assertEqual(running["state"], "running")
+        self.assertIsNone(self.store.pending_mission_start_request())
+        failed = self.store.update_mission_start_request(
+            request["id"], "failed", error="Planejador local indisponível."
+        )
+        self.assertEqual(failed["state"], "failed")
+        retry = self.store.create_mission_start_request(self.goal)
+        self.assertNotEqual(retry["id"], request["id"])
+        rejected = self.store.update_mission_start_request(
+            retry["id"], "rejected", error="Recusada no terminal."
+        )
+        self.assertEqual(rejected["state"], "rejected")
+
+    def test_mission_and_mobile_request_are_linked_atomically(self):
+        request = self.store.create_mission_start_request(self.goal)
+        self.store.update_mission_start_request(request["id"], "running")
+        mission = self.store.create_mission(
+            self.goal,
+            [{
+                "title": "Implementar",
+                "prompt": "Implemente e teste o aplicativo.",
+                "kind": "implementation",
+                "depends_on": [],
+            }],
+            start_request_id=request["id"],
+        )
+        linked = self.store.mission_start_request(request["id"])
+        self.assertEqual(linked["state"], "created")
+        self.assertEqual(linked["mission_id"], mission["id"])
+        self.assertEqual(self.store.mission(mission["id"])["state"], "queued")
+        self.assertIsNone(self.store.pending_mission_start_request())
+
+        # Recovery after creation keeps the mission/request link and never queues
+        # a second copy of the same objective.
+        self.store.recover()
+        recovered = self.store.mission_start_request(request["id"])
+        self.assertEqual(recovered["state"], "created")
+        self.assertEqual(recovered["mission_id"], mission["id"])
+        self.assertEqual(len(self.store.missions()), 1)
+
+    def test_atomic_link_failure_rolls_back_the_new_mission(self):
+        request = self.store.create_mission_start_request(self.goal)
+        with self.assertRaisesRegex(ValueError, "não está em execução"):
+            self.store.create_mission(
+                self.goal,
+                [{
+                    "title": "Implementar", "prompt": "Implemente e teste.",
+                    "kind": "implementation", "depends_on": [],
+                }],
+                start_request_id=request["id"],
+            )
+        self.assertEqual(self.store.missions(), [])
+        self.assertEqual(self.store.mission_start_request(request["id"])["state"], "pending")
+
+
+    def test_stale_unlinked_planning_request_is_requeued_after_lease_expiry(self):
+        import sqlite3
+        request = self.store.create_mission_start_request(self.goal)
+        self.store.update_mission_start_request(request["id"], "running")
+        with sqlite3.connect(self.store.database) as db:
+            db.execute(
+                "UPDATE mission_start_requests SET updated_at=? WHERE id=?",
+                ("2000-01-01 00:00:00", request["id"]),
+            )
+        pending = self.store.pending_mission_start_request()
+        self.assertEqual(pending["id"], request["id"])
+        self.assertEqual(pending["state"], "pending")
+        self.assertIn("cinco minutos", pending["error"])
+
+    def test_invalid_goal_and_request_transitions_are_rejected(self):
+        with self.assertRaises(ValueError):
+            self.store.create_mission_start_request(" ")
+        with self.assertRaises(ValueError):
+            self.store.create_mission_start_request("x" * 4001)
+        request = self.store.create_mission_start_request(self.goal)
+        with self.assertRaisesRegex(ValueError, "Transição inválida"):
+            self.store.update_mission_start_request(request["id"], "created")
+        self.store.update_mission_start_request(request["id"], "running")
+        with self.assertRaisesRegex(ValueError, "Transição inválida"):
+            self.store.update_mission_start_request(request["id"], "rejected")
+
+
 if __name__ == "__main__":
     unittest.main()

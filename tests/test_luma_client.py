@@ -268,5 +268,50 @@ class LumaTaskClientTests(unittest.TestCase):
                 client.update_mission_resume_request("a" * 12, "always")
             open_url.assert_not_called()
 
+
+    def test_create_mission_atomically_links_the_mobile_start_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token = Path(tmp) / "luma-internal-token"
+            token.write_text("secret-local-token", encoding="utf-8")
+            body = json.dumps({"mission": {"id": "d" * 12, "state": "queued"}}).encode()
+            client = LumaTaskClient()
+            steps = [{
+                "title": "Implementar",
+                "prompt": "Implemente e teste.",
+                "kind": "implementation",
+                "depends_on": [],
+            }]
+            with patch("ia_suprema.web.luma_client.TOKEN_FILE", token), \
+                 patch("ia_suprema.web.luma_client.urllib.request.urlopen",
+                       return_value=_Response(body)) as open_url:
+                result = client.create_mission("Criar app", steps, start_request_id="c" * 12)
+            request = open_url.call_args.args[0]
+            self.assertEqual(request.full_url, "https://127.0.0.1:8443/api/internal/luma/missions")
+            self.assertEqual(request.get_header("X-luma-internal-token"), "secret-local-token")
+            self.assertEqual(json.loads(request.data), {
+                "goal": "Criar app", "steps": steps, "start_request_id": "c" * 12,
+            })
+            self.assertEqual(result["id"], "d" * 12)
+
+    def test_get_mission_start_request_uses_non_conflicting_internal_route(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token = Path(tmp) / "luma-internal-token"
+            token.write_text("secret-local-token", encoding="utf-8")
+            body = json.dumps({
+                "request": {"id": "c" * 12, "state": "created", "mission_id": "d" * 12}
+            }).encode()
+            client = LumaTaskClient()
+            with patch("ia_suprema.web.luma_client.TOKEN_FILE", token), \
+                 patch("ia_suprema.web.luma_client.urllib.request.urlopen",
+                       return_value=_Response(body)) as open_url:
+                result = client.get_mission_start_request("c" * 12)
+            request = open_url.call_args.args[0]
+            self.assertEqual(
+                request.full_url,
+                "https://127.0.0.1:8443/api/internal/luma/mission-start-requests/by-id/" + "c" * 12,
+            )
+            self.assertEqual(request.method, "GET")
+            self.assertEqual(result["mission_id"], "d" * 12)
+
 if __name__ == "__main__":
     unittest.main()

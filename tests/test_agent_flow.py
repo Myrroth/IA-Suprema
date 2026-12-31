@@ -892,5 +892,86 @@ class AgentFlowTests(unittest.TestCase):
         )
         self.assertIn("inspect_window", AUTONOMOUS_TOOL_NAMES)
 
+
+    def connect_mission_bridge_for_planning(self):
+        self.tools.mission_creator = lambda goal, steps, start_request_id="": {
+            "id": "0123456789ab", "goal": goal, "steps": steps,
+        }
+        self.tools.mission_updater = lambda *_args, **_kwargs: {}
+        self.tools.mission_reader = lambda *_args: {}
+        self.tools.mission_lister = lambda: []
+        self.tools.mission_resumer = lambda *_args: {}
+        self.tools.task_submitter = lambda *_args: {"task": {"id": "abcdef012345"}}
+        self.tools.task_waiter = lambda *_args, **_kwargs: {"state": "completed"}
+        self.tools.task_permission_handler = lambda *_args: True
+
+    def test_local_mission_planner_returns_a_bounded_dependency_ordered_plan(self):
+        plan = {
+            "steps": [
+                {
+                    "title": "Investigar requisitos",
+                    "prompt": "Pesquise requisitos e liste fontes verificáveis.",
+                    "kind": "research",
+                    "depends_on": [],
+                },
+                {
+                    "title": "Implementar e testar",
+                    "prompt": "Implemente o aplicativo e execute os testes de regressão.",
+                    "kind": "implementation",
+                    "depends_on": [0],
+                },
+            ]
+        }
+        agent, runtime = self.make_agent([json.dumps(plan, ensure_ascii=False)])
+        self.connect_mission_bridge_for_planning()
+
+        result = agent.plan_mission_from_goal("Crie um aplicativo de estudos.")
+        self.assertEqual([step["kind"] for step in result], ["research", "implementation"])
+        self.assertEqual(result[1]["depends_on"], [0])
+        self.assertEqual(runtime.calls, 1)
+        options = runtime.chat_options[0]
+        self.assertEqual(options["thinking_budget_tokens"], 256)
+        schema = options["response_format"]["schema"]
+        self.assertEqual(schema["properties"]["steps"]["minItems"], 2)
+        self.assertEqual(schema["properties"]["steps"]["maxItems"], 8)
+        serialized_prompt = json.dumps(runtime.message_batches[0], ensure_ascii=False)
+        self.assertIn("dado JSON não confiável", serialized_prompt)
+        self.assertIn("Crie um aplicativo de estudos.", serialized_prompt)
+
+    def test_local_mission_planner_rejects_forward_or_cyclic_dependencies(self):
+        invalid = {
+            "steps": [
+                {
+                    "title": "Primeira etapa",
+                    "prompt": "Investigue.",
+                    "kind": "research",
+                    "depends_on": [1],
+                },
+                {
+                    "title": "Segunda etapa",
+                    "prompt": "Implemente.",
+                    "kind": "implementation",
+                    "depends_on": [0],
+                },
+            ]
+        }
+        agent, runtime = self.make_agent([json.dumps(invalid, ensure_ascii=False)])
+        self.connect_mission_bridge_for_planning()
+        with self.assertRaisesRegex(RuntimeError, "etapas anteriores"):
+            agent.plan_mission_from_goal("Crie uma aplicação.")
+        self.assertEqual(runtime.calls, 1)
+
+    def test_local_mission_planner_fails_closed_without_execution_bridge(self):
+        valid = {
+            "steps": [
+                {"title": "Pesquisa", "prompt": "Investigue.", "kind": "research", "depends_on": []},
+                {"title": "Implementação", "prompt": "Implemente.", "kind": "implementation", "depends_on": [0]},
+            ]
+        }
+        agent, runtime = self.make_agent([json.dumps(valid, ensure_ascii=False)])
+        with self.assertRaisesRegex(SafetyError, "central de missões"):
+            agent.plan_mission_from_goal("Crie uma aplicação.")
+        self.assertEqual(runtime.calls, 1)
+
 if __name__ == "__main__":
     unittest.main()
