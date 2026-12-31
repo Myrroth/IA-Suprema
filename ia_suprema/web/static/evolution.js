@@ -18,22 +18,64 @@
   }
   async function api(url,options){
     options=options||{};
-    const config={credentials:"same-origin",method:options.method||"GET",headers:Object.assign({"Content-Type":"application/json"},options.headers||{})};
+    const config={
+      credentials:"include",
+      cache:"no-store",
+      method:options.method||"GET",
+      headers:Object.assign({"Accept":"application/json","Content-Type":"application/json"},options.headers||{})
+    };
     if(options.body!==undefined)config.body=options.body;
     const response=await fetch(url,config);
     const data=await response.json().catch(()=>({}));
-    if(response.status===401&&url!=="/api/login"){showLogin();throw new Error("Sessão expirada. Entre novamente.");}
-    if(!response.ok)throw new Error(data.detail||"Não foi possível concluir a operação.");
+    if(response.status===401&&url!=="/api/login"){
+      showLogin();
+      throw new Error(data.detail||"Sua sessão expirou. Entre novamente.");
+    }
+    if(!response.ok)throw new Error(data.detail||("Falha HTTP "+response.status+"."));
     return data;
   }
-  function showLogin(){$("#app").classList.add("hidden");$("#loginScreen").classList.remove("hidden");$("#passwordInput").focus();}
-  function showApp(){$("#loginScreen").classList.add("hidden");$("#app").classList.remove("hidden");}
+  function showLogin(){
+    $("#app").classList.add("hidden");
+    $("#loginScreen").classList.remove("hidden");
+    $("#loginError").textContent="";
+    window.setTimeout(()=>$("#passwordInput").focus(),0);
+  }
+  function showApp(){
+    $("#loginScreen").classList.add("hidden");
+    $("#app").classList.remove("hidden");
+  }
   async function login(event){
-    event.preventDefault();$("#loginError").textContent="";
+    event.preventDefault();
+    const errorNode=$("#loginError");
+    const button=$("#loginForm button[type='submit']");
+    const password=$("#passwordInput").value;
+    errorNode.textContent="";
+    if(location.protocol!=="https:"){
+      errorNode.textContent="Abra o Evolution Engine pelo endereço HTTPS do servidor. A sessão protegida exige HTTPS.";
+      return;
+    }
+    if(!password){
+      errorNode.textContent="Digite a senha do servidor.";
+      return;
+    }
+    button.disabled=true;
+    button.textContent="Verificando…";
     try{
-      await api("/api/login",{method:"POST",body:JSON.stringify({password:$("#passwordInput").value})});
-      $("#passwordInput").value="";showApp();await refresh();toast("Acesso ao laboratório autorizado.");
-    }catch(error){$("#loginError").textContent=error.message;}
+      await api("/api/login",{method:"POST",body:JSON.stringify({password})});
+      await api("/api/status");
+      $("#passwordInput").value="";
+      showApp();
+      await refresh();
+      toast("Sessão autenticada. Evolution Engine conectado.");
+    }catch(error){
+      showLogin();
+      errorNode.textContent=error.message==="Failed to fetch"
+        ?"Não foi possível alcançar o servidor. Confira a conexão HTTPS local."
+        :error.message;
+    }finally{
+      button.disabled=false;
+      button.innerHTML='Entrar <span aria-hidden="true">↗</span>';
+    }
   }
   function switchView(view){
     if(!viewNames[view])return;
@@ -57,6 +99,7 @@
   function renderOverview(){
     const o=state.overview||{};
     $("#completedCycles").textContent=o.completed_cycles||0;
+    $("#experimentNavCount").textContent=(o.planned||0)+(o.running||0);
     $("#targetCycles").textContent=(o.target_cycles||1500).toLocaleString("pt-BR");
     $("#completionPct").textContent=(o.completion_pct||0).toLocaleString("pt-BR")+"%";
     $("#bestFitness").textContent=o.best_fitness_pct==null?"—":Number(o.best_fitness_pct).toLocaleString("pt-BR",{maximumFractionDigits:1})+"%";
@@ -116,6 +159,16 @@
   function renderGraph(){
     $("#graphList").innerHTML=state.graph.length?state.graph.slice().reverse().map(item=>'<div class="graph-row"><b>#'+String(item.cycle_number).padStart(4,"0")+'</b><span>'+escapeHtml(areaNames[item.area]||item.area)+' <small>· '+escapeHtml(stateNames[item.state]||item.state)+'</small></span><span class="graph-score">'+(item.score_pct==null?"sem score":Number(item.score_pct).toLocaleString("pt-BR")+"%")+'</span></div>').join(""):'<div class="empty-state">O EvoGraph será preenchido conforme os ciclos receberem evidências.</div>';
   }
+  function renderHomeMutations(){
+    const node=$("#homeMutationList");
+    if(!node)return;
+    const rows=state.mutations.slice(0,6);
+    node.innerHTML=rows.length?rows.map(item=>{
+      const label=String(item.change_type||"unknown").replace(/[_-]/g," ");
+      const rate=Math.max(0,Math.min(100,Number(item.success_rate_pct)||0));
+      return '<div class="mutation-row"><span class="mutation-name">'+escapeHtml(label)+'</span><div class="mutation-track-wrap"><div class="mutation-track"><span style="width:'+rate+'%"></span></div><span class="mutation-count">'+item.accepted+'/'+item.attempts+'</span></div><span class="mutation-rate">'+rate.toLocaleString("pt-BR")+'%<small>aprovação</small></span></div>';
+    }).join(""):'<div class="empty-state">Os operadores aparecerão após os primeiros resultados.</div>';
+  }
   function renderMutations(){
     $("#mutationGrid").innerHTML=state.mutations.length?state.mutations.map(m=>'<article class="mutation-card"><h3>'+escapeHtml(m.change_type)+'</h3><p>'+m.attempts+' tentativas · '+m.accepted+' aprovadas · '+m.rejected+' rejeitadas · '+m.inconclusive+' inconclusivas</p><div class="mutation-track"><span style="width:'+m.success_rate_pct+'%"></span></div><div class="mutation-meta"><span>Taxa de aprovação</span><b>'+m.success_rate_pct+'%</b></div></article>').join(""):'<div class="empty-state">Os operadores aparecerão depois que os primeiros resultados forem registrados.</div>';
   }
@@ -140,7 +193,7 @@
       ]);
       state.overview=results[0];state.cycles=results[1].cycles||[];state.knowledge=results[2].knowledge||[];
       state.baselines=results[3].baselines||[];state.mutations=results[4].mutations||[];state.graph=results[5].graph||[];
-      renderOverview();renderCycles();renderKnowledge();renderGraph();renderMutations();renderMetrics();renderBaselines();
+      renderOverview();renderCycles();renderKnowledge();renderGraph();renderMutations();renderHomeMutations();renderMetrics();renderBaselines();
     }catch(error){if(!/Sessão expirada/i.test(error.message))toast(error.message,true);}
   }
   async function createNext(){
@@ -192,7 +245,6 @@
     const detail=event.target.closest("[data-detail]");if(detail){openDetail(Number(detail.dataset.detail));return;}
   });
   document.addEventListener("submit",event=>{
-    if(event.target.id==="loginForm")login(event);
     if(event.target.id==="cycleForm")submitCycle(event);
     if(event.target.id==="resultForm")submitResult(event);
     if(event.target.id==="knowledgeForm")submitKnowledge(event);
@@ -207,5 +259,6 @@
   $("#closeResult").addEventListener("click",()=>$("#resultDialog").classList.add("hidden"));
   $("#cancelResult").addEventListener("click",()=>$("#resultDialog").classList.add("hidden"));
   populateAreas();
-  api("/api/evolution/overview").then(()=>{showApp();refresh();}).catch(()=>showLogin());
+  $("#loginForm").addEventListener("submit",login);
+  api("/api/status").then(()=>{showApp();return refresh();}).catch(()=>showLogin());
 })();
