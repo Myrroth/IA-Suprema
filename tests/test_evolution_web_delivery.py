@@ -7,10 +7,19 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 
-from ia_suprema.web.server import create_app
+from ia_suprema.web.server import EvolutionRunnerPayload, create_app
 
 
 class EvolutionStaticDeliveryTests(unittest.TestCase):
+    def test_runner_api_accepts_only_supported_batch_sizes(self):
+        for count in (1, 2, 3, 4, 5, 10, 50, 100):
+            with self.subTest(count=count):
+                self.assertEqual(EvolutionRunnerPayload(max_cycles=count).max_cycles, count)
+        for count in (6, 9, 11, 49, 51, 99, 101):
+            with self.subTest(count=count):
+                with self.assertRaises(Exception):
+                    EvolutionRunnerPayload(max_cycles=count)
+
     @patch("ia_suprema.web.server.verify_password", return_value=True)
     def test_evolution_page_loads_css_javascript_and_authenticates(self, verify_password):
         with tempfile.TemporaryDirectory() as temporary:
@@ -38,6 +47,9 @@ class EvolutionStaticDeliveryTests(unittest.TestCase):
                     self.assertEqual(page.status_code, 200)
                     self.assertIn("/static/evolution.css?v=", page.text)
                     self.assertIn("/static/evolution.js?v=", page.text)
+                    for count in (10, 50, 100):
+                        self.assertIn('<option value="' + str(count) + '">' + str(count) + ' ciclos</option>', page.text)
+                    self.assertIn("em sequência", page.text)
 
                     stylesheet = await client.get("/static/evolution.css")
                     script = await client.get("/static/evolution.js")
