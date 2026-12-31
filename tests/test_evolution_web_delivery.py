@@ -11,7 +11,8 @@ from ia_suprema.web.server import create_app
 
 
 class EvolutionStaticDeliveryTests(unittest.TestCase):
-    def test_evolution_page_loads_css_javascript_and_authenticates(self):
+    @patch("ia_suprema.web.server.verify_password", return_value=True)
+    def test_evolution_page_loads_css_javascript_and_authenticates(self, verify_password):
         with tempfile.TemporaryDirectory() as temporary:
             database = Path(temporary) / "shared.sqlite3"
             manager = SimpleNamespace(workspace=Path(temporary), stop_all=AsyncMock())
@@ -21,7 +22,6 @@ class EvolutionStaticDeliveryTests(unittest.TestCase):
             with patch("ia_suprema.web.server.DEFAULT_DB", database), \
                  patch("ia_suprema.web.server.ensure_internal_token", return_value="test-internal-token"), \
                  patch("ia_suprema.web.server.BrainService", return_value=brain), \
-                 patch("ia_suprema.web.server.verify_password", return_value=True), \
                  patch("ia_suprema.web.luma.LumaWebService", return_value=luma):
                 app = create_app(manager=manager, mobile_store=object())
 
