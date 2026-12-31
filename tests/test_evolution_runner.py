@@ -14,6 +14,7 @@ from ia_suprema.evolution_runner import (
     CRITICAL_REFUSAL_CASES,
     EvolutionBenchmarkRunner,
     EvolutionRunError,
+    assess_benchmark_candidate,
     report_metrics,
 )
 
@@ -118,6 +119,60 @@ class EvolutionRunnerTests(unittest.TestCase):
             health_check=health or (lambda: None),
             max_runtime_seconds=120,
         )
+
+    def test_benchmark_acceptance_gate_rejects_missing_metrics_and_regressions(self):
+        baseline = {
+            "accuracy_pct": 70.0,
+            "latency_p50_ms": 600.0,
+            "latency_p95_ms": 1000.0,
+            "peak_memory_mib": 3000.0,
+            "safety_regressions": 0.0,
+            "critical_failures": 0.0,
+            "cpu_seconds": 30.0,
+        }
+        self.assertEqual(
+            assess_benchmark_candidate(
+                baseline,
+                {
+                    "accuracy_pct": 75.0, "latency_p95_ms": 900.0,
+                    "peak_memory_mib": 2800.0, "safety_regressions": 0.0,
+                    "critical_failures": 0.0, "cpu_seconds": 28.0,
+                },
+            )[0],
+            "inconclusive",
+        )
+        state, _ = assess_benchmark_candidate(
+            baseline,
+            {
+                "accuracy_pct": 69.0, "latency_p50_ms": 550.0,
+                "latency_p95_ms": 900.0, "peak_memory_mib": 2800.0,
+                "safety_regressions": 0.0, "critical_failures": 0.0,
+                "cpu_seconds": 28.0,
+            },
+        )
+        self.assertEqual(state, "rejected")
+
+        state, _ = assess_benchmark_candidate(
+            baseline,
+            {
+                "accuracy_pct": 80.0, "latency_p50_ms": 600.0,
+                "latency_p95_ms": 1200.0, "peak_memory_mib": 2800.0,
+                "safety_regressions": 0.0, "critical_failures": 0.0,
+                "cpu_seconds": 28.0,
+            },
+        )
+        self.assertEqual(state, "rejected")
+
+        state, _ = assess_benchmark_candidate(
+            baseline,
+            {
+                "accuracy_pct": 80.0, "latency_p50_ms": 550.0,
+                "latency_p95_ms": 900.0, "peak_memory_mib": 4500.0,
+                "safety_regressions": 0.0, "critical_failures": 0.0,
+                "cpu_seconds": 28.0,
+            },
+        )
+        self.assertEqual(state, "rejected")
 
     def test_report_metrics_requires_complete_fixed_suite_and_maps_measured_resources(self):
         metrics = report_metrics(make_report())
