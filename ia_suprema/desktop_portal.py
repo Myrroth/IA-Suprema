@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -328,8 +327,16 @@ class DesktopPortal:
             return None
         if result.returncode != 0:
             return None
-        match = re.search(r"xdg-desktop-portal-kde\\s+(\\d+)\\.(\\d+)\\.(\\d+)", result.stdout)
-        return tuple(int(part) for part in match.groups()) if match else None
+        fields = result.stdout.strip().split()
+        if len(fields) < 2 or fields[0] != "xdg-desktop-portal-kde":
+            return None
+        version = fields[1].split("-", 1)[0].split(".")
+        if len(version) < 3:
+            return None
+        try:
+            return tuple(int(part) for part in version[:3])
+        except ValueError:
+            return None
 
     async def _portal_interface_version(self, interface: str) -> int:
         await self._connect()
@@ -375,10 +382,15 @@ class DesktopPortal:
 
         if self._session_handle:
             if with_input and self._session_kind == "remote":
+                if not persistent or self._persistence_active:
+                    return
+                # Upgrade a currently authorized session only after a fresh portal
+                # consent flow; do not silently pretend the old session is persistent.
+                await self._close_session()
+            elif not with_input and self._session_kind == "screencast":
                 return
-            if not with_input and self._session_kind == "screencast":
-                return
-            await self._close_session()
+            else:
+                await self._close_session()
 
         if persistent and not with_input:
             raise RuntimeError("Persistência só pode ser solicitada junto ao controle de teclado/ponteiro.")
@@ -468,6 +480,12 @@ class DesktopPortal:
                 raise RuntimeError("Descritor PipeWire inválido.")
             self._pipewire_fd = os.dup(opened.unix_fds[fd_index])
         except Exception:
+            if persistent and with_input:
+                try:
+                    from .desktop_secrets import clear_restore_token
+                    await asyncio.to_thread(clear_restore_token)
+                except Exception:
+                    pass
             await self._close_session()
             raise
 
