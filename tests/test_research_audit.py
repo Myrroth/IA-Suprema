@@ -108,9 +108,9 @@ class ResearchEvidenceStoreTests(unittest.TestCase):
             "python", url="https://docs.python.org/3/library/sqlite3.html",
             domain="docs.python.org", title="sqlite3",
         )
-        with patch("ia_suprema.research._research_audit_store", return_value=self.store), \\
-             patch("ia_suprema.research._validate_public_url", side_effect=lambda value: value), \\
-             patch("ia_suprema.research.shutil.which", side_effect=lambda name: "/usr/bin/brave" if name == "brave" else None), \\
+        with patch("ia_suprema.research._research_audit_store", return_value=self.store), \
+             patch("ia_suprema.research._validate_public_url", side_effect=lambda value: value), \
+             patch("ia_suprema.research.shutil.which", side_effect=lambda name: "/usr/bin/brave" if name == "brave" else None), \
              patch("ia_suprema.research.subprocess.Popen") as popen:
             result = open_trusted_source(source_id, ["docs.python.org"])
         self.assertIn(source_id, result)
@@ -125,7 +125,7 @@ class ResearchEvidenceStoreTests(unittest.TestCase):
             "python", url="https://docs.python.org/sqlite",
             domain="docs.python.org", title="SQLite",
         )
-        with patch("ia_suprema.research._research_audit_store", return_value=self.store), \\
+        with patch("ia_suprema.research._research_audit_store", return_value=self.store), \
              patch("ia_suprema.research._validate_public_url", side_effect=lambda value: value):
             with self.assertRaisesRegex(ValueError, "allowlist atual"):
                 open_trusted_source(source_id, ["example.org"])
