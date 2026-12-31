@@ -71,7 +71,7 @@ O campo `baseline_comparison` mostra deltas de precisão, latência e recursos d
 
 ## Integração com o Evolution Engine
 
-O painel e o ledger dos experimentos estão descritos em [docs/EVOLUTION_ENGINE.md](EVOLUTION_ENGINE.md). A primeira entrega registra ciclos e resultados manualmente; ela ainda não inicia `scripts/evaluate.py` nem delega automaticamente aos agentes. Use os mesmos critérios de hardware, modelo, commit e conjunto de casos ao registrar baseline e candidato. Aprovação no ledger não significa que um patch foi integrado ou que os pesos mudaram.
+O painel, o ledger e o runner local estão descritos em [docs/EVOLUTION_ENGINE.md](EVOLUTION_ENGINE.md). O painel agora pode iniciar `scripts/evaluate.py` em workspace descartável, com uma repetição dos 42 casos, servidor loopback saudável, pelo menos 1 GiB livre e somente um benchmark ativo. A saída é registrada automaticamente no ciclo; uma primeira execução sem baseline pode ser salva explicitamente como baseline quando a memória e as métricas de segurança foram medidas e estão limpas. O runner não delega agentes, não executa ferramentas sugeridas, não aplica patches e não altera pesos. Aprovação no ledger não significa que um patch foi integrado ou que os pesos mudaram.
 
 ## Como interpretar 1.500 ciclos
 
