@@ -79,6 +79,7 @@ class TerminalLuma:
         self._last_chat_history = self.memory.chat_history(120)
         self._last_history_sync = time.monotonic()
         self._last_remote_action_id: str | None = None
+        self._last_mission_resume_request_id: str | None = None
         self.messages = [
             ChatLine(item["role"], item["content"])
             for item in self._last_chat_history
@@ -420,6 +421,53 @@ class TerminalLuma:
         self.messages.append(ChatLine(
             "system",
             "Esta ação veio do chat móvel. Revise e autorize ou recuse neste notebook.",
+        ))
+
+
+    def _poll_remote_mission_resume_request(self, now: float | None = None) -> None:
+        """Surface phone resume requests for explicit Y/N approval in the terminal."""
+        now = time.monotonic() if now is None else now
+        if not self.bridge_ready or self.busy or self.pending_action is not None or self.pending_permission is not None:
+            return
+        last_poll = getattr(self, "_last_mission_resume_poll", 0.0)
+        if now - last_poll < 1.0:
+            return
+        self._last_mission_resume_poll = now
+        try:
+            request = self.task_client.pending_mission_resume_request()
+        except Exception:
+            return
+        if not request:
+            self._last_mission_resume_request_id = None
+            return
+        request_id = request.get("id")
+        mission_id = request.get("mission_id")
+        if (
+            not isinstance(request_id, str) or len(request_id) != 12
+            or not isinstance(mission_id, str) or len(mission_id) != 12
+            or request_id == self._last_mission_resume_request_id
+        ):
+            return
+        goal = str(request.get("goal", "Missão sem título"))[:240]
+        mission_state = str(request.get("mission_state", "paused"))
+        action = {
+            "kind": "action",
+            "tool": "resume_mission",
+            "arguments": {"mission_id": mission_id},
+            "reason": "O celular solicitou retomar uma missão pausada.",
+            "user_summary": (
+                "RETOMADA SOLICITADA PELO CELULAR\n"
+                f"Missão: {goal}\nID: {mission_id}\nEstado atual: {mission_state}\n"
+                "A execução só começa depois desta confirmação no notebook."
+            ),
+            "mission_request_id": request_id,
+        }
+        self._last_mission_resume_request_id = request_id
+        self.agent._pending_action = action
+        self._show_action(action, source="mission_remote")
+        self.messages.append(ChatLine(
+            "system",
+            "Pedido de retomada recebido do celular. Autorize ou recuse nesta TUI.",
         ))
 
     def _command_palette_items(self) -> list[tuple[str, str, str, bool]]:
@@ -1109,6 +1157,23 @@ class TerminalLuma:
                         True, str(action.get("action_id", ""))
                     )
                     self.events.put(("remote_action_result", result))
+                elif source == "mission_remote":
+                    request_id = str(action.get("mission_request_id", ""))
+                    self.task_client.update_mission_resume_request(request_id, "running")
+                    outcome = self.agent.execute_approved(action)
+                    next_step = outcome.get("next") or {
+                        "kind": "message", "text": "Missão retomada."
+                    }
+                    if next_step.get("kind") == "action":
+                        raise RuntimeError(
+                            "A retomada gerou uma nova ação que exige revisão separada; "
+                            "a solicitação não pode ser marcada como concluída."
+                        )
+                    answer = str(next_step.get("text", "")).strip() or "Missão retomada."
+                    self.task_client.update_mission_resume_request(
+                        request_id, "completed", result=answer
+                    )
+                    self.events.put(("mission_resume_result", answer))
                 else:
                     self.events.put(("action_result", (
                         action.get("tool", ""), self.agent.execute_approved(action)
@@ -1116,6 +1181,17 @@ class TerminalLuma:
             except Exception as exc:
                 if source == "remote":
                     self.events.put(("remote_action_error", (action, str(exc))))
+                elif source == "mission_remote":
+                    try:
+                        self.agent.cancel_chain()
+                        self.task_client.update_mission_resume_request(
+                            str(action.get("mission_request_id", "")),
+                            "failed",
+                            error=str(exc)[:1200],
+                        )
+                    except Exception:
+                        pass
+                    self.events.put(("mission_resume_error", str(exc)))
                 else:
                     self.events.put(("error", str(exc)))
 
@@ -1150,6 +1226,21 @@ class TerminalLuma:
                     except Exception as exc:
                         self.events.put(("remote_action_error", (action, str(exc))))
                 threading.Thread(target=worker, name="luma-remote-reject", daemon=True).start()
+                return
+            if source == "mission_remote":
+                self.agent.cancel_chain()
+                self.busy = True
+                self.status = "RECUSANDO RETOMADA REMOTA"
+                def worker() -> None:
+                    try:
+                        request_id = str(action.get("mission_request_id", ""))
+                        self.task_client.update_mission_resume_request(
+                            request_id, "rejected", error="Recusada no terminal."
+                        )
+                        self.events.put(("mission_resume_rejected", "Solicitação do celular recusada."))
+                    except Exception as exc:
+                        self.events.put(("mission_resume_error", str(exc)))
+                threading.Thread(target=worker, name="luma-mission-resume-reject", daemon=True).start()
                 return
             self.agent.cancel_chain()
             self.status = "PRONTA"
@@ -1237,6 +1328,30 @@ class TerminalLuma:
             self._last_remote_action_id = None
             self.messages.append(ChatLine("error", str(error)))
             self.status = "PONTE REMOTA INDISPONÍVEL"
+        elif kind == "mission_resume_result":
+            self.busy = False
+            self.pending_action = None
+            self.pending_action_source = None
+            self._last_mission_resume_request_id = None
+            answer = str(payload).strip() or "A missão terminou a retomada."
+            self.messages.append(ChatLine("assistant", answer))
+            self._record_visible_message("assistant", answer)
+            self._speak(answer)
+            self.status = "PRONTA"
+        elif kind == "mission_resume_rejected":
+            self.busy = False
+            self.pending_action = None
+            self.pending_action_source = None
+            self._last_mission_resume_request_id = None
+            self.messages.append(ChatLine("system", str(payload)))
+            self.status = "PRONTA"
+        elif kind == "mission_resume_error":
+            self.busy = False
+            self.pending_action = None
+            self.pending_action_source = None
+            self._set_voice_confirmation(False)
+            self.messages.append(ChatLine("error", str(payload)))
+            self.status = "ERRO NA RETOMADA DA MISSÃO"
         elif kind == "permission":
             permission, event, decision = payload
             self.pending_permission = (permission, event, decision)
@@ -1522,6 +1637,7 @@ class TerminalLuma:
                         break
                     self._handle_event(kind, payload)
                 self._poll_remote_action(now)
+                self._poll_remote_mission_resume_request(now)
                 self._poll_voice_events()
                 if (
                     self._queued_voice_command

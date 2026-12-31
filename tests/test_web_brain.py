@@ -506,5 +506,73 @@ class RoutingTests(unittest.TestCase):
         asyncio.run(scenario())
 
 
+
+class MissionResumeRequestStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.store = SharedMemoryStore(Path(self.temp.name) / "brain.sqlite3")
+        self.mission = self.store.create_mission(
+            "Retomar do celular",
+            [{"title": "Implementação", "prompt": "Implemente com testes.", "kind": "implementation"}],
+        )
+        self.store.update_mission(self.mission["id"], state="paused")
+
+    def test_mobile_resume_request_is_idempotent_and_does_not_execute(self):
+        first = self.store.create_mission_resume_request(self.mission["id"])
+        second = self.store.create_mission_resume_request(self.mission["id"])
+        self.assertEqual(first["id"], second["id"])
+        self.assertEqual(first["state"], "pending")
+        self.assertEqual(first["mission_state"], "paused")
+        pending = self.store.pending_mission_resume_request()
+        self.assertEqual(pending["id"], first["id"])
+        self.assertEqual(self.store.mission(self.mission["id"])["state"], "paused")
+
+    def test_request_transitions_require_terminal_approval_and_are_recoverable(self):
+        request = self.store.create_mission_resume_request(self.mission["id"])
+        running = self.store.update_mission_resume_request(request["id"], "running")
+        self.assertEqual(running["state"], "running")
+        self.assertIsNone(self.store.pending_mission_resume_request())
+
+        # A server restart pauses the mission and re-queues an in-progress approval.
+        self.store.recover()
+        pending = self.store.pending_mission_resume_request()
+        self.assertEqual(pending["id"], request["id"])
+        self.assertEqual(pending["state"], "pending")
+
+        rejected = self.store.update_mission_resume_request(
+            request["id"], "rejected", error="Recusada no terminal."
+        )
+        self.assertEqual(rejected["state"], "rejected")
+        self.assertIsNone(self.store.pending_mission_resume_request())
+
+    def test_completed_or_running_mission_cannot_receive_resume_request(self):
+        self.store.update_mission(self.mission["id"], state="running")
+        with self.assertRaisesRegex(ValueError, "em execução"):
+            self.store.create_mission_resume_request(self.mission["id"])
+        self.store.update_mission(self.mission["id"], state="completed")
+        with self.assertRaisesRegex(ValueError, "concluída"):
+            self.store.create_mission_resume_request(self.mission["id"])
+
+
+    def test_concurrent_resume_requests_create_only_one_active_request(self):
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            requests = list(pool.map(
+                self.store.create_mission_resume_request,
+                [self.mission["id"]] * 8,
+            ))
+        self.assertEqual(len({item["id"] for item in requests}), 1)
+        self.assertEqual(self.store.pending_mission_resume_request()["id"], requests[0]["id"])
+
+    def test_request_state_machine_rejects_skipped_transitions(self):
+        request = self.store.create_mission_resume_request(self.mission["id"])
+        with self.assertRaisesRegex(ValueError, "Transição inválida"):
+            self.store.update_mission_resume_request(request["id"], "completed")
+        self.store.update_mission_resume_request(request["id"], "running")
+        with self.assertRaisesRegex(ValueError, "Transição inválida"):
+            self.store.update_mission_resume_request(request["id"], "rejected")
+
+
 if __name__ == "__main__":
     unittest.main()

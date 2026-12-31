@@ -35,6 +35,8 @@ textarea{resize:none;min-height:48px;max-height:130px;padding:12px;background:#0
 .missionCard strong{display:block;font-size:12px;overflow-wrap:anywhere}
 .missionMeta{font-size:11px;color:var(--muted);margin-top:3px}
 .missionStep{font-size:11px;color:var(--muted);padding-top:4px;overflow-wrap:anywhere}
+.missionAction{margin-top:9px;padding:7px 10px;font-size:11px;border-color:#39717a;background:#142b38}
+.missionAction:disabled{opacity:.65;cursor:default}
 .missionEmpty{font-size:12px;color:var(--muted)}
 #loginError{color:#ffaaa8;min-height:20px}
 form#composer{display:grid;grid-template-columns:1fr;gap:8px;padding-top:10px;border-top:1px solid var(--line)}
@@ -102,6 +104,32 @@ async function refreshMissions(){
    line.textContent=(step.position+1)+". ["+step.state+"] "+step.title;card.append(line);
   }
   if(mission.summary){const summary=document.createElement("div");summary.className="missionStep";summary.textContent=mission.summary;card.append(summary);}
+  if(["paused","failed","queued"].includes(mission.state)){
+   const resume=document.createElement("button");resume.type="button";resume.className="missionAction";
+   const request=mission.resume_request||{};
+   const requestActive=["pending","running"].includes(request.state);
+   resume.disabled=requestActive;
+   resume.textContent=request.state==="running"?"Retomada em execução no notebook":
+    request.state==="pending"?"Aguardando confirmação no notebook":
+    request.state==="rejected"||request.state==="failed"?"Tentar solicitar novamente":
+    "Solicitar retomada no notebook";
+   resume.addEventListener("click",async()=>{
+    resume.disabled=true;resume.textContent="Enviando solicitação…";
+    try{
+     const answer=await api("/api/brain/missions/"+encodeURIComponent(mission.id)+"/resume-request",{
+      method:"POST",body:JSON.stringify({})
+     });
+     const state=answer.request&&answer.request.state;
+     resume.textContent=state==="running"?"Retomada em execução no notebook":"Aguardando confirmação no notebook";
+     $("notice").textContent=answer.message||"A solicitação foi enviada ao terminal.";
+     await refreshMissions();
+    }catch(err){
+     resume.disabled=false;resume.textContent="Solicitar retomada no notebook";
+     $("notice").textContent="Não foi possível solicitar a retomada: "+err.message;
+    }
+   });
+   card.append(resume);
+  }
   root.append(card);
  }
 }

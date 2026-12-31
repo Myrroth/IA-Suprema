@@ -14,7 +14,7 @@ O companion Android nativo mantém o chat compartilhado com o cérebro Luma do n
 
 ## Instalação
 
-1. No notebook, atualize o branch feat/android-companion-control, instale as alterações e reinicie ia-suprema-web.
+1. No notebook, atualize o branch feat/web-control-prototype, instale as alterações e reinicie ia-suprema-web.
 2. Baixe o artefato luma-android-companion-debug na execução bem-sucedida do workflow android-companion no GitHub Actions.
 3. Instale app-debug.apk no Android.
 4. Mantenha notebook e celular na mesma rede Wi-Fi privada.
@@ -26,6 +26,8 @@ O companion Android nativo mantém o chat compartilhado com o cérebro Luma do n
 10. Opcionalmente, toque em Notificações e habilite o listener da Luma para leitura de notificações.
 
 O app usa somente HTTPS, valida a cadeia e o hostname TLS e aceita autoridades certificadoras do sistema ou instaladas pelo usuário. Se o Android não confiar no certificado local mkcert, instale somente a raiz pública rootCA.pem como CA do usuário. Nunca copie rootCA-key.pem, não desative validação TLS e não use HTTP.
+
+O painel de missões em `/mobile` também pode solicitar a retomada de missões pausadas ou falhas. O celular não executa nem aprova a retomada: o pedido é persistido no Cérebro e aparece na TUI do notebook como uma ação pendente. A Luma só retoma depois de uma confirmação **Y** no terminal; **N** recusa. Permissões pedidas pelos agentes durante a retomada continuam sendo exibidas e decididas no notebook. Se a TUI estiver fechada, o pedido permanece pendente até que ela seja aberta.
 
 ## Anexos pelo companion nativo
 

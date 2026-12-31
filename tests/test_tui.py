@@ -1093,5 +1093,117 @@ class TerminalInterfaceTests(unittest.TestCase):
             app.messages[-1].text.index("Ferramenta:"),
         )
 
+
+    def test_terminal_surfaces_a_mobile_mission_resume_request_once_for_approval(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.bridge_ready = True
+        app.busy = False
+        app.pending_action = None
+        app.pending_permission = None
+        app.pending_action_source = None
+        app._last_mission_resume_request_id = None
+        app.messages = []
+        app.status = "PRONTA"
+        app.task_client = Mock()
+        app.agent = Mock()
+        app.agent._pending_action = None
+        def show_action(action, source="local"):
+            app.pending_action = action
+            app.pending_action_source = source
+        app._show_action = Mock(side_effect=show_action)
+        app.task_client.pending_mission_resume_request.return_value = {
+            "id": "a" * 12,
+            "mission_id": "b" * 12,
+            "goal": "Concluir a Luma",
+            "mission_state": "paused",
+        }
+
+        app._poll_remote_mission_resume_request(now=10.0)
+        app._poll_remote_mission_resume_request(now=12.0)
+
+        self.assertEqual(app.pending_action_source, "mission_remote")
+        self.assertEqual(app.pending_action["tool"], "resume_mission")
+        self.assertEqual(app.pending_action["arguments"], {"mission_id": "b" * 12})
+        self.assertEqual(app.pending_action["mission_request_id"], "a" * 12)
+        self.assertEqual(app.agent._pending_action, app.pending_action)
+        app._show_action.assert_called_once_with(app.pending_action, source="mission_remote")
+        self.assertEqual(app.task_client.pending_mission_resume_request.call_count, 1)
+        self.assertTrue(any("celular" in item.text for item in app.messages))
+
+    def test_mobile_mission_resume_runs_only_after_terminal_approval(self):
+        class InlineThread:
+            def __init__(self, target, **_kwargs):
+                self.target = target
+            def start(self):
+                self.target()
+
+        app = TerminalLuma.__new__(TerminalLuma)
+        action = {
+            "kind": "action", "tool": "resume_mission",
+            "arguments": {"mission_id": "b" * 12}, "mission_request_id": "a" * 12,
+        }
+        app.pending_action = action
+        app.pending_action_source = "mission_remote"
+        app.pending_permission = None
+        app.busy = False
+        app.status = "AGUARDANDO AUTORIZAÇÃO"
+        app.task_client = Mock()
+        app.events = queue.Queue()
+        app.agent = Mock()
+        app.agent._pending_action = action
+        app.agent.execute_approved.return_value = {
+            "result": "missão executada",
+            "next": {"kind": "message", "text": "Missão retomada com sucesso."},
+        }
+
+        with patch.object(app, "_set_voice_confirmation"), \
+             patch("ia_suprema.tui.threading.Thread", InlineThread):
+            app._approve_action()
+
+        self.assertIsNone(app.pending_action)
+        app.task_client.update_mission_resume_request.assert_any_call("a" * 12, "running")
+        app.task_client.update_mission_resume_request.assert_any_call(
+            "a" * 12, "completed", result="Missão retomada com sucesso."
+        )
+        app.agent.execute_approved.assert_called_once_with(action)
+        kind, result = app.events.get_nowait()
+        self.assertEqual(kind, "mission_resume_result")
+        self.assertEqual(result, "Missão retomada com sucesso.")
+
+    def test_mobile_mission_resume_rejection_does_not_execute_the_tool(self):
+        class InlineThread:
+            def __init__(self, target, **_kwargs):
+                self.target = target
+            def start(self):
+                self.target()
+
+        app = TerminalLuma.__new__(TerminalLuma)
+        action = {
+            "kind": "action", "tool": "resume_mission",
+            "arguments": {"mission_id": "b" * 12}, "mission_request_id": "a" * 12,
+        }
+        app.pending_action = action
+        app.pending_action_source = "mission_remote"
+        app.pending_permission = None
+        app.busy = False
+        app.status = "AGUARDANDO AUTORIZAÇÃO"
+        app.task_client = Mock()
+        app.events = queue.Queue()
+        app.agent = Mock()
+        app.agent._pending_action = action
+
+        with patch.object(app, "_set_voice_confirmation"), \
+             patch("ia_suprema.tui.threading.Thread", InlineThread):
+            app._reject_action()
+
+        app.task_client.update_mission_resume_request.assert_called_once_with(
+            "a" * 12, "rejected", error="Recusada no terminal."
+        )
+        app.agent.execute_approved.assert_not_called()
+        app.agent.cancel_chain.assert_called_once()
+        kind, result = app.events.get_nowait()
+        self.assertEqual(kind, "mission_resume_rejected")
+        self.assertIn("recusada", result.casefold())
+
 if __name__ == "__main__":
     unittest.main()
