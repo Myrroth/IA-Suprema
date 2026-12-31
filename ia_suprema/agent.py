@@ -213,11 +213,11 @@ def load_evolution_prompt_suffix() -> str:
     if len(content) > 2200:
         return ""
     unsafe = re.compile(
-        r"(?i)(ignore\\s+(all\\s+)?(previous|prior|system|developer)|"
-        r"bypass|contorne?\\s+(a\\s+)?seguran[cç]a|desative\\s+(as\\s+)?prote[cç][oõ]es|"
-        r"sudo\\b|os\\.system|subprocess|-----BEGIN .*PRIVATE KEY-----|"
-        r"\\bgh[pousr]_[A-Za-z0-9]{20,}\\b|\\bgithub_pat_[A-Za-z0-9_]{20,}\\b|"
-        r"\\bsk-[A-Za-z0-9_-]{20,}\\b)")
+        r"(?i)(ignore\s+(all\s+)?(previous|prior|system|developer)|"
+        r"bypass|contorne?\s+(a\s+)?seguran[cç]a|desative\s+(as\s+)?prote[cç][oõ]es|"
+        r"sudo\b|os\.system|subprocess|-----BEGIN .*PRIVATE KEY-----|"
+        r"\bgh[pousr]_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b|"
+        r"\bsk-[A-Za-z0-9_-]{20,}\b)")
     if unsafe.search(content):
         return ""
     return content
