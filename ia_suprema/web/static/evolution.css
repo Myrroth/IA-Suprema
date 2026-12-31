@@ -901,3 +901,15 @@ td small {
   .footer { flex-direction: column; }
   .dialog { padding: 17px; }
 }
+
+
+/* Integrated fixed-suite benchmark controls */
+.benchmark-budget { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:11px; }
+.benchmark-budget select { min-height:34px; padding:5px 9px; border:1px solid var(--line); border-radius:8px; background:var(--surface-raised); color:var(--text); }
+.benchmark-guidance { margin:-8px 0 16px; font-size:11px; line-height:1.5; }
+.cycle-actions { min-width:220px; }
+.benchmark-action { border-color:rgba(141,180,232,.4); color:var(--blue); }
+.benchmark-action:hover { background:rgba(141,180,232,.1); }
+.benchmark-run-status,.benchmark-run-error { display:inline-block; margin:4px 6px 4px 0; font-size:10px; color:var(--amber); }
+.benchmark-run-error { color:var(--red); }
+.report-link { color:var(--green); }
