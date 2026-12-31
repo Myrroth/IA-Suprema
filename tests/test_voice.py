@@ -276,5 +276,38 @@ class VoiceEchoSafetyTests(unittest.TestCase):
         controller = VoiceController()
         self.assertFalse(controller._handle_speech_echo("confirmar ação"))
 
+
+class VoiceFollowupWindowTests(unittest.TestCase):
+    def test_followup_window_is_bounded_and_expires(self):
+        controller = VoiceController()
+        controller._running.set()
+        with patch("ia_suprema.voice.time.monotonic", return_value=100.0):
+            self.assertTrue(controller.open_followup_window(12))
+            self.assertEqual(controller._followup_remaining(), 12.0)
+        with patch("ia_suprema.voice.time.monotonic", return_value=111.0):
+            self.assertEqual(controller._followup_remaining(), 1.0)
+        with patch("ia_suprema.voice.time.monotonic", return_value=113.0):
+            self.assertEqual(controller._followup_remaining(), 0.0)
+
+    def test_confirmation_pending_closes_followup(self):
+        controller = VoiceController()
+        controller._running.set()
+        with patch("ia_suprema.voice.time.monotonic", return_value=100.0):
+            controller.open_followup_window(20)
+            controller.set_confirmation_pending(True)
+            self.assertEqual(controller._followup_remaining(), 0.0)
+
+    def test_followup_end_phrase_returns_to_wake_word_mode(self):
+        self.assertEqual(
+            parse_voice_utterance("encerrar conversa", waiting_for_command=True),
+            ("end_followup", ""),
+        )
+        self.assertEqual(parse_voice_utterance("Luma, encerrar conversa"), ("end_followup", ""))
+        self.assertEqual(
+            parse_voice_utterance("continuar o que estávamos fazendo", waiting_for_command=True),
+            ("command", "continuar o que estávamos fazendo"),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

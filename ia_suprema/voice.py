@@ -26,6 +26,8 @@ TTS_SAMPLE_RATE = 24000
 WAKE_PHRASES = ("ei luma", "hey luma", "luma", "ei luna", "hey luna", "luna", "ei lu ma", "hey lu ma", "lu ma")
 CONFIRM_PHRASES = {"confirmar acao", "confirmar e executar", "confirmo a acao"}
 CANCEL_PHRASES = {"cancelar acao", "cancela acao", "cancelar", "cancela"}
+FOLLOWUP_END_PHRASES = {"encerrar conversa", "finalizar conversa", "fim da conversa", "voltar ao modo de ativacao", "voltar para o modo de ativacao"}
+FOLLOWUP_WINDOW_SECONDS = 25.0
 MAX_UTTERANCE_FRAMES = 600  # 60 seconds at 100 ms per frame.
 VOSK_ENDPOINT_START_MAX = 5.0
 VOSK_ENDPOINT_SILENCE = 0.75
@@ -243,6 +245,8 @@ def parse_voice_utterance(text: str, *, waiting_for_command: bool = False,
             remainder = " ".join(original_words[wake_word_count:]).strip()
             if confirmation_pending:
                 return parse_voice_utterance(remainder, confirmation_pending=True)
+            if normalize_phrase(remainder) in FOLLOWUP_END_PHRASES:
+                return "end_followup", ""
             return ("command", remainder) if remainder else ("wake", "")
 
     if confirmation_pending:
@@ -252,6 +256,8 @@ def parse_voice_utterance(text: str, *, waiting_for_command: bool = False,
             return "cancel", ""
         return "ignore", ""
     if waiting_for_command:
+        if phrase in FOLLOWUP_END_PHRASES:
+            return "end_followup", ""
         return "command", text.strip()
     return "ignore", ""
 
@@ -272,6 +278,8 @@ class VoiceController:
         self._stop = threading.Event()
         self._running = threading.Event()
         self._confirmation_pending = False
+        self._followup_lock = threading.Lock()
+        self._followup_deadline = 0.0
         self._thread: threading.Thread | None = None
         self._speech_process: subprocess.Popen[bytes] | None = None
         self._asr_process: subprocess.Popen[bytes] | None = None
@@ -294,6 +302,30 @@ class VoiceController:
 
     def set_confirmation_pending(self, pending: bool) -> None:
         self._confirmation_pending = bool(pending)
+        if pending:
+            self.close_followup_window()
+
+    def open_followup_window(self, seconds: float = FOLLOWUP_WINDOW_SECONDS) -> bool:
+        """Allow one natural follow-up without repeating the wake word."""
+        if self._confirmation_pending or not self.running:
+            return False
+        try:
+            duration = min(FOLLOWUP_WINDOW_SECONDS, max(1.0, float(seconds)))
+        except (TypeError, ValueError):
+            duration = FOLLOWUP_WINDOW_SECONDS
+        with self._followup_lock:
+            self._followup_deadline = time.monotonic() + duration
+        self._emit("followup_open", str(int(duration)))
+        return True
+
+    def close_followup_window(self) -> None:
+        with self._followup_lock:
+            self._followup_deadline = 0.0
+
+    def _followup_remaining(self, now: float | None = None) -> float:
+        now = time.monotonic() if now is None else now
+        with self._followup_lock:
+            return max(0.0, self._followup_deadline - now)
 
     def set_input_device(self, device_index: int | None) -> None:
         """Choose a PyAudio input device; restart the listener to apply it."""
@@ -310,6 +342,7 @@ class VoiceController:
 
     def stop(self) -> None:
         self._stop.set()
+        self.close_followup_window()
         self._speech_stop.set()
         with self._speech_lock:
             if self._speech_process and self._speech_process.poll() is None:
@@ -695,6 +728,11 @@ class VoiceController:
                 self._running.set()
                 self._emit("listening")
                 while not self._stop.is_set():
+                    if not waiting and not self._confirmation_pending:
+                        followup_remaining = self._followup_remaining()
+                        if followup_remaining > 0:
+                            waiting = True
+                            waiting_until = time.monotonic() + followup_remaining
                     try:
                         frame = stream.read(1600, exception_on_overflow=False)
                     except OSError as exc:
@@ -762,30 +800,39 @@ class VoiceController:
                             if phrase:
                                 waiting, waiting_until = self._handle_phrase(phrase, waiting=waiting)
                         elif waiting:
-                            # Vosk has already detected the wake phrase. Whisper's
-                            # output may include a phonetic mishearing of "Luma";
-                            # remove that prefix before the request reaches the agent.
-                            transcript = self._transcribe_with_whisper(utterance_frames) or phrase
-                            cleaned = normalize_common_asr_mishearing(normalize_known_software_terms(strip_asr_wake_prefix(transcript)))
-                            if cleaned:
-                                self._emit("command", cleaned)
+                            # A short follow-up window accepts natural replies without
+                            # repeating the wake word. An explicit end phrase returns
+                            # immediately to wake-word-only listening.
+                            action, _ = parse_voice_utterance(phrase, waiting_for_command=True)
+                            if action == "end_followup":
+                                self.close_followup_window()
                                 waiting, waiting_until = False, 0.0
-                                self._emit("listening")
+                                self._emit("followup_ended")
                             else:
-                                # Empty audio or only the wake phrase is not a
-                                # command. Keep a short command window open rather
-                                # than submitting an empty or hallucinated request.
-                                waiting, waiting_until = True, time.monotonic() + 10
+                                transcript = self._transcribe_with_whisper(utterance_frames) or phrase
+                                cleaned = normalize_common_asr_mishearing(normalize_known_software_terms(strip_asr_wake_prefix(transcript)))
+                                if cleaned:
+                                    self._emit("command", cleaned)
+                                    self.close_followup_window()
+                                    waiting, waiting_until = False, 0.0
+                                    self._emit("listening")
+                                else:
+                                    waiting, waiting_until = True, time.monotonic() + 10
                         elif phrase:
                             action, payload = parse_voice_utterance(phrase)
                             if action == "wake":
                                 self._emit("wake")
                                 waiting, waiting_until = True, time.monotonic() + 30
+                            elif action == "end_followup":
+                                self.close_followup_window()
+                                waiting, waiting_until = False, 0.0
+                                self._emit("followup_ended")
                             elif action == "command":
                                 transcript = self._transcribe_with_whisper(utterance_frames) or phrase
                                 cleaned = normalize_common_asr_mishearing(normalize_known_software_terms(strip_asr_wake_prefix(transcript)))
                                 if cleaned:
                                     self._emit("command", cleaned)
+                                    self.close_followup_window()
                                 else:
                                     self._emit("wake")
                                     waiting, waiting_until = True, time.monotonic() + 30
@@ -803,6 +850,7 @@ class VoiceController:
 
                     if waiting and time.monotonic() > waiting_until:
                         waiting = False
+                        self.close_followup_window()
                         utterance_frames.clear()
                         recognizer.Reset()
                         self._emit("listening")

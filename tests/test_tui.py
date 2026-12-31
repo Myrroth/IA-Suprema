@@ -1368,5 +1368,22 @@ class TerminalInterfaceTests(unittest.TestCase):
         self.assertEqual(kind, "mission_start_error")
         self.assertIn("indisponível", error)
 
+
+    def test_spoken_response_opens_followup_only_without_pending_approval(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.voice_controller = Mock()
+        app.voice_controller.running = True
+        app.pending_action = None
+        app.pending_permission = None
+        app._speak("Tudo certo.")
+        app.voice_controller.open_followup_window.assert_called_once()
+        app.voice_controller.speak.assert_called_once_with("Tudo certo.")
+
+        app.pending_action = {"tool": "delete_file"}
+        app.voice_controller.reset_mock()
+        app._speak("Confirme a ação.")
+        app.voice_controller.close_followup_window.assert_called_once()
+        app.voice_controller.open_followup_window.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
