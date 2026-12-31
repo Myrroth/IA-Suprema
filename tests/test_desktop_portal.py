@@ -53,7 +53,7 @@ class DesktopPortalHelpersTests(unittest.TestCase):
 
     def test_gstreamer_preflight_reports_missing_inspector(self):
         with patch("ia_suprema.desktop_portal.shutil.which", return_value=None):
-            with self.assertRaisesRegex(RuntimeError, "gstreamer"):
+            with self.assertRaisesRegex(RuntimeError, "GStreamer"):
                 check_gstreamer_elements()
 
     def test_arbitrary_text_and_unlisted_shortcuts_are_rejected(self):
