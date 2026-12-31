@@ -1059,5 +1059,84 @@ class ToolSecurityTests(unittest.TestCase):
         self.assertEqual(result, "JANELA: Brave")
         inspect.assert_called_once_with(window_name="Brave")
 
+    def _verified_publication_tasks(self):
+        task_id = "111111111111"
+        review_id = "222222222222"
+        worktree = self.root / ".suprema-worktrees" / task_id
+        worktree.mkdir(parents=True)
+        implementation = {
+            "id": task_id,
+            "state": "completed",
+            "agent_id": "goose",
+            "diff_check": "passed",
+            "diff": "diff --git a/module.py b/module.py\\n+return True",
+            "branch": "ia-suprema/task-" + task_id,
+            "worktree": str(worktree),
+            "workspace": str(self.root),
+            "result": "Implementei a melhoria e os testes passaram.",
+        }
+        review = {
+            "id": review_id,
+            "state": "completed",
+            "agent_id": "codex",
+            "diff_check": "review-only",
+            "diff": "",
+            "result": "APROVADO. Sem ressalvas.",
+        }
+        self.tools.task_reader = lambda requested: {
+            task_id: implementation,
+            review_id: review,
+        }.get(requested)
+        arguments = {
+            "task_id": task_id,
+            "review_task_id": review_id,
+            "repo": "Myrroth/IA-Suprema",
+            "base": "feat/web-control-prototype",
+            "title": "Melhorias verificadas",
+            "body": "Resumo, testes e revisão independente.",
+        }
+        return implementation, review, arguments
+
+    def test_verified_pr_publication_requires_distinct_clean_approval(self):
+        implementation, review, arguments = self._verified_publication_tasks()
+
+        self.tools.validate("github_publish_verified_pr", arguments)
+
+        review["result"] = "APROVADO COM RESSALVAS: falta cobrir um caso."
+        with self.assertRaisesRegex(SafetyError, "sem ressalvas"):
+            self.tools.validate("github_publish_verified_pr", arguments)
+
+        review["result"] = "REPROVADO: regressão de segurança."
+        with self.assertRaisesRegex(SafetyError, "sem ressalvas"):
+            self.tools.validate("github_publish_verified_pr", arguments)
+
+        review["result"] = "APROVADO. Sem ressalvas."
+        review["agent_id"] = "goose"
+        with self.assertRaisesRegex(SafetyError, "agentes distintos"):
+            self.tools.validate("github_publish_verified_pr", arguments)
+
+        review["agent_id"] = "codex"
+        implementation["diff_check"] = "failed"
+        with self.assertRaisesRegex(SafetyError, "concluída, testada e verificada"):
+            self.tools.validate("github_publish_verified_pr", arguments)
+
+    def test_verified_pr_publication_pushes_and_opens_pr_after_confirmation(self):
+        _implementation, _review, arguments = self._verified_publication_tasks()
+        self.tools._tool_github_push_branch = Mock(return_value="Branch publicada.")
+        self.tools._tool_github_create_pr = Mock(return_value="Pull request criado: https://github.com/Myrroth/IA-Suprema/pull/99")
+
+        result = self.tools.execute("github_publish_verified_pr", arguments)
+
+        self.assertIn("Branch publicada.", result)
+        self.assertIn("Pull request criado:", result)
+        self.tools._tool_github_push_branch.assert_called_once()
+        self.tools._tool_github_create_pr.assert_called_once_with(
+            "Myrroth/IA-Suprema",
+            "ia-suprema/task-111111111111",
+            "feat/web-control-prototype",
+            "Melhorias verificadas",
+            "Resumo, testes e revisão independente.",
+        )
+
 if __name__ == "__main__":
     unittest.main()
