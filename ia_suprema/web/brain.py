@@ -121,6 +121,9 @@ class SharedMemoryStore:
                 );
                 CREATE INDEX IF NOT EXISTS mission_resume_requests_state_idx
                     ON mission_resume_requests(state,created_at);
+                CREATE UNIQUE INDEX IF NOT EXISTS mission_resume_one_active_idx
+                    ON mission_resume_requests(mission_id)
+                    WHERE state IN ('pending','running');
             """)
         if self.database.exists():
             os.chmod(self.database, 0o600)
@@ -408,6 +411,8 @@ class SharedMemoryStore:
         if not isinstance(mission_id, str) or len(mission_id) != 12:
             raise ValueError("Identificador de missão inválido.")
         with self._connect() as db:
+            # Serialize check-then-create so repeated taps cannot create two active requests.
+            db.execute("BEGIN IMMEDIATE")
             mission = db.execute(
                 "SELECT goal,state FROM missions WHERE id=?", (mission_id,)
             ).fetchone()
@@ -465,7 +470,7 @@ class SharedMemoryStore:
             row = db.execute(
                 "SELECT id,state,result,error,created_at,updated_at "
                 "FROM mission_resume_requests WHERE mission_id=? "
-                "ORDER BY created_at DESC,id DESC LIMIT 1",
+                "ORDER BY rowid DESC LIMIT 1",
                 (mission_id,),
             ).fetchone()
         return dict(row) if row is not None else None
@@ -501,11 +506,13 @@ class SharedMemoryStore:
             elif state not in transitions.get(current, set()):
                 raise ValueError(f"Transição inválida da solicitação: {current} → {state}.")
             else:
-                db.execute(
+                changed = db.execute(
                     "UPDATE mission_resume_requests SET state=?,result=?,error=?,"
-                    "updated_at=CURRENT_TIMESTAMP WHERE id=?",
-                    (state, result, error, request_id),
+                    "updated_at=CURRENT_TIMESTAMP WHERE id=? AND state=?",
+                    (state, result, error, request_id, current),
                 )
+                if changed.rowcount != 1:
+                    raise ValueError("A solicitação mudou de estado durante a decisão; atualize a fila.")
                 db.execute(
                     "INSERT INTO mission_events(mission_id,kind,payload) VALUES(?,?,?)",
                     (

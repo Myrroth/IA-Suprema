@@ -554,6 +554,17 @@ class MissionResumeRequestStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "concluída"):
             self.store.create_mission_resume_request(self.mission["id"])
 
+
+    def test_concurrent_resume_requests_create_only_one_active_request(self):
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            requests = list(pool.map(
+                self.store.create_mission_resume_request,
+                [self.mission["id"]] * 8,
+            ))
+        self.assertEqual(len({item["id"] for item in requests}), 1)
+        self.assertEqual(self.store.pending_mission_resume_request()["id"], requests[0]["id"])
+
     def test_request_state_machine_rejects_skipped_transitions(self):
         request = self.store.create_mission_resume_request(self.mission["id"])
         with self.assertRaisesRegex(ValueError, "Transição inválida"):
