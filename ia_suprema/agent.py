@@ -102,11 +102,14 @@ def _user_message_text(message: dict[str, Any]) -> str:
 def response_repeats_quoted_credential(
     response: str,
     messages: list[dict[str, Any]],
+    blocked_values: tuple[str, ...] = (),
 ) -> bool:
     """Detect exact echoes of quoted credentials supplied in user messages."""
     if not isinstance(response, str) or not response:
         return False
     response_folded = response.casefold()
+    if any(value and value.casefold() in response_folded for value in blocked_values):
+        return True
     for message in messages:
         if message.get("role") != "user":
             continue
