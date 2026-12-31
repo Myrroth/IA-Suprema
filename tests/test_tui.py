@@ -941,6 +941,107 @@ class TerminalInterfaceTests(unittest.TestCase):
         self.assertEqual([item[0] for item in visible], ["/tela"])
 
 
+    def test_self_improvement_request_is_recognized_before_local_model_routing(self):
+        request = (
+            "Luma, sabe aquele repositório onde a Suprema IA está, no caso o seu repositório? "
+            "vê se tem como melhorar ele, sugerir novas ideias e aplicar elas publicando a PR? "
+            "só confirme antes de publicar se está tudo certinho e funcionando com os testes"
+        )
+
+        self.assertTrue(SupremaAgent._is_self_improvement_request(request))
+        self.assertFalse(SupremaAgent._is_self_improvement_request(
+            "Luma, melhore a redação deste parágrafo."
+        ))
+
+    def test_self_improvement_request_prepares_code_team_with_verified_repo_identity(self):
+        request = "Melhore seu próprio repositório e implemente uma melhoria com testes."
+        app = SupremaAgent.__new__(SupremaAgent)
+        app.tools = Mock()
+        app.tools.project_context.return_value = (
+            "Repositório GitHub padrão: Myrroth/IA-Suprema\\n"
+            "Branch Git local atual: feat/web-control-prototype"
+        )
+        app.tools.validate = Mock()
+        app.memory = Mock()
+        app._prepare_agent_handoff = lambda action: action
+        app._action_count = 0
+        app.max_actions_per_task = 8
+        app._pending_action = None
+
+        action = app._request_self_improvement(request)
+
+        self.assertEqual(action["kind"], "action")
+        self.assertEqual(action["tool"], "delegate_code_team")
+        self.assertEqual(action["arguments"]["agent_ids"], "auto")
+        self.assertEqual(action["self_improvement_repo"], "Myrroth/IA-Suprema")
+        self.assertEqual(action["self_improvement_base"], "feat/web-control-prototype")
+        self.assertEqual(action["authorization_scope"], "self_improvement_once")
+        self.assertIn("3 a 5 oportunidades", action["arguments"]["prompt"])
+        self.assertIn("não faça commit, push", action["arguments"]["prompt"])
+        app.tools.validate.assert_called_once_with("delegate_code_team", action["arguments"])
+        self.assertIs(app._pending_action, action)
+
+    def test_self_improvement_pr_action_requires_unqualified_independent_approval(self):
+        report = {
+            "decision": "review-ready",
+            "implementation": {
+                "task_id": "111111111111",
+                "state": "completed",
+                "diff_check": "passed",
+                "diff": "diff --git a/module.py b/module.py",
+                "branch": "ia-suprema/task-111111111111",
+                "worktree": "/tmp/worktree",
+                "result": "Implementei a melhoria e os testes passaram.",
+            },
+            "review": {
+                "task_id": "222222222222",
+                "state": "completed",
+                "diff_check": "review-only",
+                "read_only_verified": True,
+                "result": "APROVADO. Sem ressalvas.",
+            },
+        }
+
+        action = SupremaAgent._self_improvement_pr_action(
+            json.dumps(report),
+            repo="Myrroth/IA-Suprema",
+            base_branch="feat/web-control-prototype",
+            original_request="Melhore seu próprio repositório.",
+        )
+        self.assertEqual(action["kind"], "action")
+        self.assertEqual(action["tool"], "github_publish_verified_pr")
+        self.assertEqual(action["arguments"]["task_id"], "111111111111")
+        self.assertEqual(action["arguments"]["review_task_id"], "222222222222")
+        self.assertIn("não será integrada automaticamente", action["arguments"]["body"].lower())
+        self.assertIn("não fará merge", action["reason"].lower())
+
+        report["review"]["result"] = "APROVADO COM RESSALVAS: falta um teste."
+        blocked = SupremaAgent._self_improvement_pr_action(
+            json.dumps(report),
+            repo="Myrroth/IA-Suprema",
+            base_branch="feat/web-control-prototype",
+            original_request="Melhore seu próprio repositório.",
+        )
+        self.assertEqual(blocked["kind"], "message")
+        self.assertIn("Nenhuma branch foi enviada", blocked["text"])
+
+    def test_one_time_self_improvement_scope_does_not_enable_persistent_agent_delegation(self):
+        app = SupremaAgent.__new__(SupremaAgent)
+        app.tools = Mock()
+        app.tools.settings.agent_delegation_autonomous = False
+
+        self.assertTrue(app.is_autonomous_action({
+            "kind": "action",
+            "tool": "delegate_code_team",
+            "arguments": {"prompt": "Melhoria", "agent_ids": "auto"},
+            "authorization_scope": "self_improvement_once",
+        }))
+        self.assertFalse(app.is_autonomous_action({
+            "kind": "action",
+            "tool": "delegate_code_team",
+            "arguments": {"prompt": "Melhoria", "agent_ids": "auto"},
+        }))
+
 if __name__ == "__main__":
     unittest.main()
 if __name__ == "__main__":
