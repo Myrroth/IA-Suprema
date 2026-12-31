@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from .agents import AgentManager, is_lan_or_local
@@ -217,6 +217,52 @@ class MobileHeartbeatPayload(BaseModel):
 class MobileCommandResultPayload(BaseModel):
     ok: bool
     result: dict[str, Any] = Field(default_factory=dict)
+
+
+
+def _safe_public_task_report(task: dict[str, Any]) -> dict[str, Any]:
+    """Expose task evidence without leaking local workspace/worktree paths."""
+    events = task.get("events", [])
+    if not isinstance(events, list):
+        events = []
+    safe_events = []
+    for item in events[-12:]:
+        if not isinstance(item, dict):
+            continue
+        raw_payload = item.get("payload", {})
+        if not isinstance(raw_payload, dict):
+            raw_payload = {}
+        safe_payload = {}
+        for key in (
+            "agent", "state", "verification_passed", "project_tests_run",
+            "diff_chars", "duration_ms", "category", "error", "message",
+        ):
+            value = raw_payload.get(key)
+            if isinstance(value, (str, int, float, bool)):
+                safe_payload[key] = value[:400] if isinstance(value, str) else value
+        safe_events.append({
+            "kind": str(item.get("kind", ""))[:80],
+            "payload": safe_payload,
+            "created_at": str(item.get("created_at", ""))[:40],
+        })
+    return {
+        "task_id": str(task.get("id", ""))[:12],
+        "agent_id": str(task.get("agent_id", ""))[:40],
+        "requested_agent": str(task.get("requested_agent", ""))[:40],
+        "state": str(task.get("state", ""))[:30],
+        "diff_check": str(task.get("diff_check", ""))[:30],
+        "result": str(task.get("result", ""))[:12000],
+        "error": str(task.get("error", ""))[:2000],
+        "events": safe_events,
+        "has_patch": bool(str(task.get("diff", "")).strip()),
+    }
+
+
+def _valid_task_id(task_id: str) -> bool:
+    return (
+        isinstance(task_id, str) and len(task_id) == 12
+        and all(character in "0123456789abcdef" for character in task_id.casefold())
+    )
 
 
 def create_app(
@@ -707,6 +753,36 @@ def create_app(
         if not task:
             raise HTTPException(status_code=404, detail="Tarefa não encontrada.")
         return {"task": task}
+
+
+    @app.get("/api/brain/tasks/{task_id}/report", dependencies=[Depends(require_login)])
+    async def brain_task_report(task_id: str):
+        if not _valid_task_id(task_id):
+            raise HTTPException(status_code=400, detail="Identificador de tarefa inválido.")
+        task = app.state.brain.public_task(task_id)
+        if not task:
+            raise HTTPException(status_code=404, detail="Tarefa não encontrada.")
+        return {"task": _safe_public_task_report(task)}
+
+    @app.get("/api/brain/tasks/{task_id}/patch", dependencies=[Depends(require_login)])
+    async def brain_task_patch(task_id: str):
+        if not _valid_task_id(task_id):
+            raise HTTPException(status_code=400, detail="Identificador de tarefa inválido.")
+        task = app.state.brain.public_task(task_id)
+        if not task:
+            raise HTTPException(status_code=404, detail="Tarefa não encontrada.")
+        diff = str(task.get("diff", ""))
+        if not diff.strip():
+            raise HTTPException(status_code=409, detail="Esta tarefa ainda não possui um diff disponível.")
+        return PlainTextResponse(
+            diff,
+            media_type="text/x-diff; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="luma-task-{task_id}.patch"',
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     @app.post("/api/brain/tasks/{task_id}/permissions/{permission_id}", dependencies=[Depends(require_login)])
     async def brain_resolve_permission(task_id: str, permission_id: str, payload: BrainPermissionPayload):
