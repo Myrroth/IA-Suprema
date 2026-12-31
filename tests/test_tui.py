@@ -1,4 +1,5 @@
 import curses
+import json
 import queue
 import tempfile
 import unittest
