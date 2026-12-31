@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 from .agents import AgentManager, is_lan_or_local
 from .brain import BrainService
 from ..evolution import EvolutionStore
+from ..evolution_runner import EvolutionBenchmarkRunner, EvolutionRunError
 from ..tools import SafetyError
 from ..mobile_companion import MobileCompanionStore
 from ..config import DEFAULT_DB
@@ -115,6 +116,10 @@ class EvolutionBaselinePayload(BaseModel):
     commit_sha: str = Field(default="", max_length=64)
     environment: dict[str, Any] = Field(default_factory=dict)
     note: str = Field(default="", max_length=1000)
+
+
+class EvolutionBenchmarkPayload(BaseModel):
+    thinking_budget_tokens: int = Field(default=0, ge=0, le=768)
 
 
 class LoginPayload(BaseModel):
@@ -320,6 +325,7 @@ def create_app(
     app.state.manager = manager or AgentManager()
     app.state.brain = BrainService(app.state.manager)
     app.state.evolution = EvolutionStore(DEFAULT_DB)
+    app.state.evolution_runner = EvolutionBenchmarkRunner(app.state.evolution, database=DEFAULT_DB)
     app.state.internal_token = ensure_internal_token()
     app.state.mobile_companion = mobile_store or MobileCompanionStore()
     from .luma import LumaWebService
@@ -484,6 +490,57 @@ def create_app(
         if cycle is None:
             raise HTTPException(status_code=409, detail="O ciclo não existe ou não está planejado.")
         return {"cycle": cycle}
+
+    @app.post("/api/evolution/cycles/{cycle_number}/run", dependencies=[Depends(require_login)])
+    async def evolution_run_benchmark(cycle_number: int, payload: EvolutionBenchmarkPayload):
+        try:
+            run = app.state.evolution_runner.start(
+                cycle_number, payload.thinking_budget_tokens
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except EvolutionRunError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"run": run}
+
+    @app.get("/api/evolution/runs", dependencies=[Depends(require_login)])
+    async def evolution_runs(cycle_number: int | None = None, limit: int = 30):
+        try:
+            return {"runs": app.state.evolution_runner.runs(cycle_number, limit)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/evolution/runs/{run_id}", dependencies=[Depends(require_login)])
+    async def evolution_run_status(run_id: str):
+        try:
+            run = app.state.evolution_runner.get_run(run_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if run is None:
+            raise HTTPException(status_code=404, detail="Execução de benchmark não encontrada.")
+        return {"run": run}
+
+    @app.get("/api/evolution/runs/{run_id}/report", dependencies=[Depends(require_login)])
+    async def evolution_run_report(run_id: str):
+        try:
+            path = app.state.evolution_runner.report_path(run_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if path is None:
+            raise HTTPException(status_code=404, detail="Relatório completo não disponível.")
+        return FileResponse(
+            path,
+            media_type="application/json",
+            filename=f"luma-evolution-{run_id}.json",
+        )
+
+    @app.post("/api/evolution/runs/{run_id}/baseline", dependencies=[Depends(require_login)])
+    async def evolution_run_make_baseline(run_id: str):
+        try:
+            baseline = app.state.evolution_runner.create_baseline_from_run(run_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"baseline": baseline}
 
     @app.post("/api/evolution/cycles/{cycle_number}/result", dependencies=[Depends(require_login)])
     async def evolution_finish_cycle(cycle_number: int, payload: EvolutionResultPayload):
