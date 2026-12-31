@@ -379,7 +379,7 @@ def _propose(
         + json.dumps(_failure_summary(baseline), ensure_ascii=False) + "\n"
         "Instruções adicionais já aprovadas: " + (active_prompt or "(nenhuma)") + "\n"
         "Histórico global de tentativas em todas as competências (não repita estratégias rejeitadas): "
-        + json.dumps(previous_attempts[:6], ensure_ascii=False) + "\n\n"
+        + json.dumps(previous_attempts[:12], ensure_ascii=False) + "\n\n"
         "Crie uma hipótese nova, distinta das estratégias no histórico, que possa ser testada no benchmark fixo e um sufixo cumulativo "
         "com no máximo 900 caracteres. rules deve conter somente instruções em português "
         "para melhorar as tarefas da competência-alvo. Não inclua cabeçalhos, markdown "
@@ -645,6 +645,7 @@ def run(
                 decision = assessment["suggested_state"]
                 summary = (
                     f"Hipótese: {proposal['hypothesis']} "
+                    f"Racional: {proposal['rationale']} "
                     f"Resultado: {decision}. {' '.join(assessment['reasons'])} "
                     f"Métricas anteriores: {json.dumps(baseline_metrics, ensure_ascii=False)}. "
                     f"Métricas candidatas: {json.dumps(candidate_metrics, ensure_ascii=False)}."
