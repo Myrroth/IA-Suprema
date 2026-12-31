@@ -292,7 +292,10 @@ def _save_best(prompt: str, report: dict[str, Any]) -> None:
 def _sync_dashboard_baseline(store: EvolutionStore, report: dict[str, Any]) -> None:
     """Keep the dashboard baseline aligned with the runner's actual best report."""
     metrics = normalize_metrics(_metrics(report))
-    active = store.overview().get("active_baseline")
+    active = next((item for item in store.baselines(limit=50) if item.get("active")), None)
+    if active and not str(active.get("note") or "").startswith("Baseline automática do Autopiloto"):
+        # A baseline explicitly created by the user remains authoritative.
+        return
     if active and active.get("metrics") == metrics:
         return
     version = report.get("version") or {}
