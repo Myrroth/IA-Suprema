@@ -30,6 +30,21 @@ class ChatLine:
     text: str
 
 
+COMMAND_DEFINITIONS = (
+    ("/ajuda", "", "Mostra todos os comandos e como usar cada um.", False),
+    ("/clear", "", "Encerra e arquiva a conversa atual; não apaga fatos salvos.", False),
+    ("/conversas", "[delete]", "Abre o navegador de conversas. Use delete para excluir uma conversa.", False),
+    ("/resume", "[ID]", "Sem ID, resume e arquiva o contexto; com ID, restaura uma conversa.", False),
+    ("/metricas", "", "Mostra desempenho medido das ferramentas.", False),
+    ("/voz", "on|off", "Ativa ou desativa microfone e fala da Luma.", True),
+    ("/tela", "on|off|status", "Ativa, desativa ou consulta a captura visual da tela.", True),
+    ("/controle-visual", "on|off|status", "Autoriza ou revoga mouse e teclado pelo portal.", True),
+    ("/desktop", "on|off", "Ativa ou revoga o acesso de acessibilidade AT-SPI.", True),
+    ("/desktop-text-auto", "on|off", "Permite ou desativa preenchimento automático não sensível.", True),
+    ("/agentes-auto", "on|off", "Autoriza ou revoga delegação persistente a agentes auxiliares.", True),
+)
+
+
 class TerminalLuma:
     """Single terminal interface for the local Luma agent."""
 
@@ -65,6 +80,14 @@ class TerminalLuma:
         self.messages.append(ChatLine("system", bridge_message))
         self.input_buffer = ""
         self.pending_image_data_url: str | None = None
+        self.command_palette_index = 0
+        self.conversation_browser = False
+        self.conversation_items: list[dict[str, Any]] = []
+        self.conversation_selected = 0
+        self.conversation_browser_mode = "open"
+        self.conversation_delete_confirm = False
+        self.conversation_delete_target: str | None = None
+
         self.pending_image_name = ""
         self._escape_buffer = ""
         self._paste_active = False
@@ -393,6 +416,134 @@ class TerminalLuma:
         ))
 
     def _handle_local_command(self, prompt: str) -> bool:
+    def _command_palette_items(self) -> list[tuple[str, str, str, bool]]:
+        """Return command suggestions matching the slash command being typed."""
+        if not self.input_buffer.startswith("/"):
+            return []
+        command_token, separator, remainder = self.input_buffer.partition(" ")
+        if separator and remainder.strip():
+            return []
+        token = command_token.casefold()
+        return [item for item in COMMAND_DEFINITIONS if item[0].startswith(token)]
+
+    def _complete_selected_command(self) -> bool:
+        items = self._command_palette_items()
+        if not items:
+            return False
+        index = min(max(0, int(getattr(self, "command_palette_index", 0))), len(items) - 1)
+        name, _usage, _description, expects_argument = items[index]
+        self.input_buffer = name + (" " if expects_argument else "")
+        self.command_palette_index = 0
+        return True
+
+    def _open_conversation_browser(self, mode: str = "open") -> None:
+        self.conversation_items = self.memory.conversations(100)
+        self.conversation_selected = 0
+        self.conversation_browser_mode = mode
+        self.conversation_delete_confirm = False
+        self.conversation_delete_target = None
+        self.conversation_browser = True
+        self.input_buffer = ""
+        self.status = "EXPLORANDO CONVERSAS" if mode == "open" else "EXCLUINDO CONVERSA"
+
+    def _close_conversation_browser(self, message: str = "") -> None:
+        self.conversation_browser = False
+        self.conversation_delete_confirm = False
+        self.conversation_delete_target = None
+        self.status = "PRONTA"
+        if message:
+            self.messages.append(ChatLine("system", message))
+
+    def _selected_conversation(self) -> dict[str, Any] | None:
+        items = getattr(self, "conversation_items", [])
+        if not items:
+            return None
+        index = min(max(0, int(getattr(self, "conversation_selected", 0))), len(items) - 1)
+        return items[index]
+
+    def _restore_selected_conversation(self) -> None:
+        selected = self._selected_conversation()
+        if selected is None:
+            self._close_conversation_browser("Não há conversas arquivadas para abrir.")
+            return
+        try:
+            restored = self.memory.resume_conversation(str(selected["id"]))
+            self._last_chat_history = self.memory.chat_history(120)
+            self.messages = [
+                ChatLine(item["role"], item["content"])
+                for item in self._last_chat_history
+            ]
+            self.messages.append(ChatLine(
+                "system",
+                f"Conversa aberta: {restored['title']} ({restored['message_count']} mensagens).",
+            ))
+            self.conversation_browser = False
+            self.conversation_delete_confirm = False
+            self.status = "PRONTA"
+        except (ValueError, OSError) as exc:
+            self.messages.append(ChatLine("error", str(exc)))
+            self.status = "ERRO AO ABRIR CONVERSA"
+
+    def _ask_delete_selected_conversation(self) -> None:
+        selected = self._selected_conversation()
+        if selected is None:
+            self.messages.append(ChatLine("system", "Não há conversa selecionada para excluir."))
+            return
+        self.conversation_delete_target = str(selected["id"])
+        self.conversation_delete_confirm = True
+        self.status = "CONFIRMAR EXCLUSÃO"
+
+    def _confirm_delete_selected_conversation(self, approved: bool) -> None:
+        target = getattr(self, "conversation_delete_target", None)
+        selected = self._selected_conversation()
+        title = str(selected.get("title", "Conversa")) if selected else "Conversa"
+        self.conversation_delete_confirm = False
+        self.conversation_delete_target = None
+        if not approved:
+            self.status = "EXPLORANDO CONVERSAS"
+            self.messages.append(ChatLine("system", "Exclusão cancelada; a conversa foi preservada."))
+            return
+        try:
+            deleted = self.memory.delete_conversation(str(target or ""))
+        except (ValueError, OSError) as exc:
+            self.messages.append(ChatLine("error", str(exc)))
+            deleted = False
+        if not deleted:
+            self.messages.append(ChatLine("error", "A conversa não foi encontrada; nada foi excluído."))
+        else:
+            self.messages.append(ChatLine("system", f"Conversa excluída permanentemente: {title}."))
+        self.conversation_items = self.memory.conversations(100)
+        self.conversation_selected = min(
+            self.conversation_selected, max(0, len(self.conversation_items) - 1)
+        )
+        self.status = "EXPLORANDO CONVERSAS"
+
+    def _handle_conversation_browser_key(self, key: Any) -> None:
+        if getattr(self, "conversation_delete_confirm", False):
+            if isinstance(key, str) and key.casefold() == "y":
+                self._confirm_delete_selected_conversation(True)
+            elif isinstance(key, str) and key.casefold() == "n":
+                self._confirm_delete_selected_conversation(False)
+            elif key in ("\\n", "\\r", curses.KEY_ENTER):
+                self._confirm_delete_selected_conversation(True)
+            return
+        items = getattr(self, "conversation_items", [])
+        if key == curses.KEY_UP:
+            self.conversation_selected = max(0, self.conversation_selected - 1)
+        elif key == curses.KEY_DOWN:
+            self.conversation_selected = min(max(0, len(items) - 1), self.conversation_selected + 1)
+        elif key in ("\\n", "\\r", curses.KEY_ENTER):
+            if self.conversation_browser_mode == "delete":
+                self._ask_delete_selected_conversation()
+            else:
+                self._restore_selected_conversation()
+        elif isinstance(key, str) and key.casefold() == "d":
+            self._ask_delete_selected_conversation()
+        elif isinstance(key, str) and key.casefold() == "q":
+            self._close_conversation_browser("Navegador de conversas fechado.")
+        elif key in ("\\x7f", "\\b") or key == curses.KEY_BACKSPACE:
+            self._close_conversation_browser("Navegador de conversas fechado.")
+
         """Handle terminal-only commands without sending them to the language model."""
         command, _, argument = prompt.strip().partition(" ")
         command = command.casefold()
@@ -402,11 +553,14 @@ class TerminalLuma:
         if command == "/clear" and not argument:
             archived = self.memory.clear_active()
             self._last_chat_history = self.memory.chat_history(120)
-            self.messages = [ChatLine(
-                "system",
-                "Contexto ativo limpo. Conversa anterior preservada em /conversas; fatos duradouros mantidos."
-                + (f" ID: {archived['id']}" if archived else ""),
-            )]
+            title = str(archived.get("title") or "conversa sem título") if archived else ""
+            message = (
+                f"Conversa encerrada e arquivada como: {title}. Abra ou exclua pelo comando /conversas. "
+                "Fatos salvos foram preservados."
+                if archived else
+                "Contexto da conversa limpo. Não havia mensagens para arquivar; fatos salvos foram preservados."
+            )
+            self.messages = [ChatLine("system", message)]
             self.status = "PRONTA"
             return True
         if command == "/resume":
@@ -439,27 +593,28 @@ class TerminalLuma:
                     self.events.put(("local_resume_error", str(exc)))
             threading.Thread(target=worker, name="luma-context-compact", daemon=True).start()
             return True
-        if command == "/conversas":
-            if argument:
-                try:
-                    messages = self.memory.archived_chat_history(argument, 300)
-                    if not messages:
-                        raise ValueError("Conversa não encontrada ou sem mensagens. Use /conversas para listar os IDs.")
-                    self.messages.append(ChatLine("system", f"Histórico arquivado {argument}:"))
-                    self.messages.extend(ChatLine(item["role"], item["content"]) for item in messages)
-                except (ValueError, OSError) as exc:
-                    self.messages.append(ChatLine("error", str(exc)))
-            else:
-                conversations = self.memory.conversations(30)
-                if not conversations:
-                    self.messages.append(ChatLine("system", "Ainda não há conversas arquivadas."))
-                else:
-                    lines = ["CONVERSAS ARQUIVADAS — use /conversas ID para abrir e /resume ID para continuar."]
-                    for item in conversations:
-                        lines.append(
-                            f"- {item['id']} | {item['title']} | {item['message_count']} mensagens | {item['ended_at']}"
-                        )
-                    self.messages.append(ChatLine("system", "\n".join(lines)))
+        if command in {"/conversas", "/conversa"}:
+            if argument.casefold() == "delete":
+                self._open_conversation_browser("delete")
+                return True
+            if not argument or argument.casefold() in {"open", "list"}:
+                self._open_conversation_browser("open")
+                return True
+            try:
+                messages = self.memory.archived_chat_history(argument, 300)
+                if not messages:
+                    raise ValueError("Conversa não encontrada. Use /conversas para abrir o navegador.")
+                selected = next(
+                    (item for item in self.memory.conversations(100) if item["id"] == argument),
+                    None,
+                )
+                title = selected["title"] if selected else "Conversa arquivada"
+                self.messages.append(ChatLine("system", f"Histórico arquivado: {title}"))
+                self.messages.extend(
+                    ChatLine(item["role"], item["content"]) for item in messages
+                )
+            except (ValueError, OSError) as exc:
+                self.messages.append(ChatLine("error", str(exc)))
             self.status = "PRONTA"
             return True
         if command == "/metricas" and not argument:
@@ -625,17 +780,11 @@ class TerminalLuma:
             self.status = "PRONTA"
             return True
         if command in {"/ajuda", "/help"} and not argument:
-            self.messages.append(ChatLine(
-                "system",
-                "Comandos locais: /clear limpa o contexto ativo; /resume resume e arquiva o contexto "
-                "ou /resume ID restaura uma conversa; /conversas lista o histórico ou /conversas ID "
-                "abre uma conversa; /metricas mostra o desempenho das ferramentas; /voz on|off "
-                "ativa ou desativa microfone e fala; /desktop on|off controla AT-SPI; "
-                "/desktop-text-auto on|off autoriza preenchimento não sensível; "
-                "/tela on|off|status autoriza captura visual pelo portal KDE; "
-                "/controle-visual on|off|status autoriza mouse/teclado pelo portal, com Y por ação; "
-                "/agentes-auto on|off autoriza delegação persistente; /ajuda mostra esta ajuda.",
-            ))
+            lines = ["COMANDOS DA LUMA — digite / para ver sugestões; use ↑/↓ e Tab para completar."]
+            for name, usage, description, _expects_argument in COMMAND_DEFINITIONS:
+                suffix = f" {usage}" if usage else ""
+                lines.append(f"{name}{suffix} — {description}")
+            self.messages.append(ChatLine("system", "\\n".join(lines)))
             self.status = "PRONTA"
             return True
         self.messages.append(ChatLine("error", "Comando desconhecido. Digite /ajuda."))
@@ -660,11 +809,17 @@ class TerminalLuma:
         )
 
     def _finish_pending_escape(self) -> None:
-        """Exit on a standalone Escape, but never on an incomplete CSI report."""
+        """Close transient menus on Escape; otherwise exit on a standalone Escape."""
         if self._escape_buffer:
             pending = self._escape_buffer
             self._escape_buffer = ""
-            if pending.startswith("\x1b["):
+            if pending.startswith("\\x1b["):
+                return
+            if getattr(self, "conversation_browser", False):
+                self._close_conversation_browser("Navegador de conversas fechado.")
+                return
+            if self.input_buffer.startswith("/") and self._command_palette_items():
+                self.input_buffer = ""
                 return
             self.running = False
 
@@ -747,6 +902,23 @@ class TerminalLuma:
                 self._consume_paste_chunk(key)
             return
 
+        if getattr(self, "conversation_browser", False):
+            self._handle_conversation_browser_key(key)
+            return
+
+        palette_items = self._command_palette_items()
+        if palette_items and key in (curses.KEY_UP, curses.KEY_DOWN):
+            if key == curses.KEY_UP:
+                self.command_palette_index = max(0, self.command_palette_index - 1)
+            else:
+                self.command_palette_index = min(
+                    len(palette_items) - 1, self.command_palette_index + 1
+                )
+            return
+        if palette_items and key == "\\t":
+            self._complete_selected_command()
+            return
+
         if isinstance(key, str) and key.startswith(paste_start):
             self._paste_active = True
             self._consume_paste_chunk(key[len(paste_start):])
@@ -791,7 +963,22 @@ class TerminalLuma:
                 self._escape_buffer = key
                 return
 
-        if key in ("\n", "\r", curses.KEY_ENTER):
+        if key in ("\\n", "\\r", curses.KEY_ENTER):
+            palette_items = self._command_palette_items()
+            if palette_items:
+                first = self.input_buffer.partition(" ")[0].casefold()
+                selected = min(
+                    max(0, int(getattr(self, "command_palette_index", 0))),
+                    len(palette_items) - 1,
+                )
+                command_name, _usage, _description, expects_argument = palette_items[selected]
+                has_argument = bool(self.input_buffer.partition(" ")[2].strip())
+                if first != command_name:
+                    self._complete_selected_command()
+                    return
+                if expects_argument and not has_argument:
+                    self.input_buffer = command_name + " "
+                    return
             self._submit_input()
         elif key in ("\x7f", "\b", curses.KEY_BACKSPACE):
             self.input_buffer = self.input_buffer[:-1]
@@ -1051,6 +1238,50 @@ class TerminalLuma:
             rendered.append((message.role, [("", ())]))
         return rendered
 
+    def _draw_conversation_browser(
+        self, screen: Any, top: int, bottom: int, width: int,
+        cyan: int, muted: int, red: int,
+    ) -> None:
+        items = getattr(self, "conversation_items", [])
+        if getattr(self, "conversation_delete_confirm", False):
+            selected = self._selected_conversation()
+            title = str(selected.get("title", "esta conversa")) if selected else "esta conversa"
+            self._safe_add(screen, top, 3, "CONFIRMAR EXCLUSÃO PERMANENTE", red)
+            self._safe_add(screen, top + 2, 3, f"'{title}' e todas as mensagens arquivadas serão apagadas.", red)
+            self._safe_add(screen, top + 4, 3, "Y confirmar  •  N cancelar", muted)
+            return
+        heading = (
+            "SELECIONE A CONVERSA PARA EXCLUIR"
+            if self.conversation_browser_mode == "delete"
+            else "SUAS CONVERSAS  /  SELECIONE PARA ABRIR"
+        )
+        self._safe_add(screen, top, 3, heading, cyan)
+        if not items:
+            self._safe_add(screen, top + 2, 3, "Nenhuma conversa arquivada ainda.", muted)
+            self._safe_add(screen, max(top + 3, bottom - 1), 3, "Esc fechar", muted)
+            return
+        available = max(1, bottom - top - 3)
+        selected_index = min(max(0, self.conversation_selected), len(items) - 1)
+        first_index = max(0, min(
+            selected_index - available + 1,
+            max(0, len(items) - available),
+        ))
+        for offset, item in enumerate(items[first_index:first_index + available]):
+            index = first_index + offset
+            selected = index == selected_index
+            prefix = "› " if selected else "  "
+            title = " ".join(str(item.get("title") or "Conversa sem título").split())
+            detail = f"{item.get('ended_at', '')}  ·  {item.get('message_count', 0)} mensagens"
+            attr = cyan if selected else muted
+            self._safe_add(screen, top + 2 + offset, 3, prefix + title[:max(8, width - 8)], attr)
+            self._safe_add(screen, top + 3 + offset, 5, detail[:max(8, width - 10)], muted)
+        hint = (
+            "↑/↓ selecionar  •  Enter excluir  •  Esc fechar"
+            if self.conversation_browser_mode == "delete"
+            else "↑/↓ navegar  •  Enter abrir/continuar  •  D excluir  •  Esc fechar"
+        )
+        self._safe_add(screen, max(top, bottom - 1), 3, hint, muted)
+
     def _draw(self) -> None:
         screen = self.screen
         screen.erase()
@@ -1069,49 +1300,84 @@ class TerminalLuma:
         self._safe_add(screen, 0, max(2, width - len(self.status) - 3), self.status,
                        green if self.status == "PRONTA" else muted)
         self._safe_add(screen, 1, 2, "─" * (width - 4), muted)
-        input_lines = (self.input_buffer.split("\n") or [""])[-3:]
+        input_lines = (self.input_buffer.split("\\n") or [""])[-3:]
         input_start = height - 1 - len(input_lines)
         hint_y = input_start - 1
         separator_y = hint_y - 1
         body_top, body_bottom = 2, separator_y
-        lines = self._wrapped_messages(width)
-        visible = max(1, body_bottom - body_top)
-        end = max(0, len(lines) - self.scroll_offset)
-        start = max(0, end - visible)
-        y = body_top
-        for role, runs in lines[start:end]:
-            role_attr = {
-                "user": cyan, "assistant": white, "system": muted,
-                "action": red, "tool": muted, "error": red,
-            }.get(role, white)
-            x = 2
-            for content, tags in runs:
-                attr = role_attr
-                if "md_heading" in tags or "md_bold" in tags:
-                    attr |= curses.A_BOLD
-                if "md_italic" in tags:
-                    attr |= getattr(curses, "A_ITALIC", curses.A_UNDERLINE)
-                if "md_code" in tags:
-                    attr = curses.color_pair(2) | curses.A_BOLD
-                if "md_quote" in tags:
-                    attr = curses.color_pair(1) | curses.A_DIM
-                if "md_link" in tags:
-                    attr = curses.color_pair(1) | curses.A_UNDERLINE
-                if "md_list" in tags:
-                    attr = curses.color_pair(1) | curses.A_BOLD
-                if "md_rule" in tags:
-                    attr = muted
-                self._safe_add(screen, y, x, content, attr)
-                x += len(content)
-            y += 1
-            if y >= body_bottom:
-                break
+
+        if getattr(self, "conversation_browser", False):
+            self._draw_conversation_browser(
+                screen, body_top, body_bottom, width, cyan, muted, red,
+            )
+        else:
+            palette_items = self._command_palette_items()
+            palette_count = min(6, len(palette_items))
+            palette_top = body_bottom - (palette_count + 1) if palette_count else body_bottom
+            message_bottom = max(body_top + 1, palette_top)
+            lines = self._wrapped_messages(width)
+            visible = max(1, message_bottom - body_top)
+            end = max(0, len(lines) - self.scroll_offset)
+            start = max(0, end - visible)
+            y = body_top
+            for role, runs in lines[start:end]:
+                role_attr = {
+                    "user": cyan, "assistant": white, "system": muted,
+                    "action": red, "tool": muted, "error": red,
+                }.get(role, white)
+                x = 2
+                for content, tags in runs:
+                    attr = role_attr
+                    if "md_heading" in tags or "md_bold" in tags:
+                        attr |= curses.A_BOLD
+                    if "md_italic" in tags:
+                        attr |= getattr(curses, "A_ITALIC", curses.A_UNDERLINE)
+                    if "md_code" in tags:
+                        attr = curses.color_pair(2) | curses.A_BOLD
+                    if "md_quote" in tags:
+                        attr = curses.color_pair(1) | curses.A_DIM
+                    if "md_link" in tags:
+                        attr = curses.color_pair(1) | curses.A_UNDERLINE
+                    if "md_list" in tags:
+                        attr = curses.color_pair(1) | curses.A_BOLD
+                    if "md_rule" in tags:
+                        attr = muted
+                    self._safe_add(screen, y, x, content, attr)
+                    x += len(content)
+                y += 1
+                if y >= message_bottom:
+                    break
+            if palette_count:
+                self._safe_add(
+                    screen, palette_top, 3,
+                    "COMANDOS  ·  ↑/↓ navegar  ·  Tab completar  ·  Enter selecionar",
+                    muted,
+                )
+                start_index = min(
+                    max(0, int(getattr(self, "command_palette_index", 0))),
+                    max(0, len(palette_items) - palette_count),
+                )
+                visible_items = palette_items[start_index:start_index + palette_count]
+                for offset, (name, usage, description, _expects_argument) in enumerate(visible_items):
+                    selected = start_index + offset == getattr(self, "command_palette_index", 0)
+                    suffix = f" {usage}" if usage else ""
+                    line = f"{'›' if selected else ' '} {name}{suffix}  —  {description}"
+                    self._safe_add(
+                        screen, palette_top + 1 + offset, 3, line,
+                        cyan if selected else muted,
+                    )
+
         screen.hline(separator_y, 2, curses.ACS_HLINE, width - 4)
-        hint = (
-            "[Y] Permitir uma vez    [N] Recusar  •  Esc sair"
-            if self.pending_permission is not None or self.pending_action is not None
-            else "Shift+Enter nova linha  •  Enter enviar  •  Ctrl+V imagem  •  Ctrl+Shift+V texto  •  Esc sair"
-        )
+        if getattr(self, "conversation_browser", False):
+            hint = "↑/↓ navegar  •  Enter abrir  •  D excluir  •  Esc fechar"
+            if getattr(self, "conversation_delete_confirm", False):
+                hint = "Y confirmar exclusão permanente  •  N cancelar"
+        elif self.pending_permission is not None or self.pending_action is not None:
+            hint = "[Y] Permitir uma vez    [N] Recusar  •  Esc sair"
+        elif self._command_palette_items():
+            hint = "↑/↓ comandos  •  Tab completar  •  Enter selecionar  •  Esc fechar sugestões"
+        else:
+            hint = "Shift+Enter nova linha  •  Enter enviar  •  Ctrl+V imagem  •  Ctrl+Shift+V texto  •  Esc sair"
         if self.pending_image_data_url:
             hint += "  •  imagem anexada"
         self._safe_add(screen, hint_y, 2, hint, muted)
