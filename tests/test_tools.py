@@ -812,7 +812,7 @@ class ToolSecurityTests(unittest.TestCase):
             tools.validate("control_desktop_visual", {
                 **valid, "to_x": 960,
             })
-        with self.assertRaisesRegex(SafetyError, "somente na ação drag"):
+        with self.assertRaisesRegex(SafetyError, "só são permitidos na ação drag"):
             tools.validate("control_desktop_visual", {
                 "action": "click", "x": 10, "y": 20, "key": "",
                 "scroll_y": 0, "to_x": 250,
