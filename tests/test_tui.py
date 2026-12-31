@@ -30,6 +30,8 @@ class TerminalInterfaceTests(unittest.TestCase):
             assert callable(tools.task_waiter)
             assert callable(tools.task_permission_handler)
             assert callable(tools.task_merger)
+            assert callable(tools.mission_artifact_writer)
+            assert callable(tools.mission_artifact_reader)
             agent_type.assert_called_once()
 
     def test_tela_on_refuses_when_multimodal_projector_was_not_loaded(self):
@@ -1238,6 +1240,7 @@ class TerminalInterfaceTests(unittest.TestCase):
             {
                 "title": "Implementar", "prompt": "Implemente e teste.",
                 "kind": "implementation", "depends_on": [0],
+                "share_artifacts_from": [0],
             },
         ]
 

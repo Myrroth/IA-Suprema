@@ -313,5 +313,81 @@ class LumaTaskClientTests(unittest.TestCase):
             self.assertEqual(request.method, "GET")
             self.assertEqual(result["mission_id"], "d" * 12)
 
+
+    def test_create_mission_artifact_uses_authenticated_internal_endpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token = Path(tmp) / "luma-internal-token"
+            token.write_text("secret-local-token", encoding="utf-8")
+            body = json.dumps({
+                "artifact": {
+                    "id": "a" * 12, "name": "implementation.patch",
+                    "sha256": "b" * 64,
+                }
+            }).encode()
+            client = LumaTaskClient()
+            content = "diff --git a/a.py b/a.py\\n+print('ok')\\n"
+            with patch("ia_suprema.web.luma_client.TOKEN_FILE", token), \
+                 patch("ia_suprema.web.luma_client.urllib.request.urlopen",
+                       return_value=_Response(body)) as open_url:
+                result = client.create_mission_artifact(
+                    "c" * 12, "c" * 12 + "-01", "implementation.patch",
+                    "text/x-diff", content, "d" * 12,
+                )
+            request = open_url.call_args.args[0]
+            self.assertEqual(
+                request.full_url,
+                "https://127.0.0.1:8443/api/internal/luma/missions/"
+                + "c" * 12 + "/artifacts",
+            )
+            self.assertEqual(request.get_header("X-luma-internal-token"), "secret-local-token")
+            self.assertEqual(request.method, "POST")
+            self.assertEqual(json.loads(request.data), {
+                "step_id": "c" * 12 + "-01",
+                "name": "implementation.patch",
+                "media_type": "text/x-diff",
+                "content": content,
+                "source_task_id": "d" * 12,
+            })
+            self.assertEqual(result["sha256"], "b" * 64)
+
+    def test_list_mission_artifacts_uses_explicit_source_steps_and_content_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token = Path(tmp) / "luma-internal-token"
+            token.write_text("secret-local-token", encoding="utf-8")
+            body = json.dumps({"artifacts": [{
+                "step_id": "c" * 12 + "-01",
+                "name": "verification.json",
+                "content": "{\"ok\":true}",
+            }]}).encode()
+            client = LumaTaskClient()
+            with patch("ia_suprema.web.luma_client.TOKEN_FILE", token), \
+                 patch("ia_suprema.web.luma_client.urllib.request.urlopen",
+                       return_value=_Response(body)) as open_url:
+                artifacts = client.list_mission_artifacts(
+                    "c" * 12, ["c" * 12 + "-01"], include_content=True
+                )
+            request = open_url.call_args.args[0]
+            self.assertEqual(
+                request.full_url,
+                "https://127.0.0.1:8443/api/internal/luma/missions/"
+                + "c" * 12 + "/artifacts?include_content=true&step_ids="
+                + "c" * 12 + "-01",
+            )
+            self.assertEqual(request.get_header("X-luma-internal-token"), "secret-local-token")
+            self.assertEqual(artifacts[0]["content"], "{\"ok\":true}")
+
+    def test_artifact_client_rejects_oversized_content_and_invalid_step_lists(self):
+        client = LumaTaskClient()
+        with patch("ia_suprema.web.luma_client.urllib.request.urlopen") as open_url:
+            with self.assertRaises(ValueError):
+                client.create_mission_artifact(
+                    "c" * 12, "c" * 12 + "-01", "too-large.txt",
+                    "text/plain", "x" * 8193,
+                )
+            with self.assertRaises(ValueError):
+                client.list_mission_artifacts("c" * 12, ["invalid-step"])
+            self.assertEqual(client.list_mission_artifacts("c" * 12, []), [])
+            open_url.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()

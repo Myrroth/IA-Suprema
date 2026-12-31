@@ -136,6 +136,14 @@ class MissionStartRequestCreatePayload(BaseModel):
     goal: str = Field(min_length=1, max_length=4000)
 
 
+class MissionArtifactCreatePayload(BaseModel):
+    step_id: str = Field(min_length=1, max_length=32)
+    name: str = Field(min_length=1, max_length=80)
+    media_type: str = Field(min_length=1, max_length=40)
+    content: str = Field(min_length=1, max_length=8192)
+    source_task_id: str = Field(default="", max_length=12)
+
+
 class MissionStartRequestUpdatePayload(BaseModel):
     state: str = Field(min_length=1, max_length=20)
     mission_id: str = Field(default="", max_length=32)
@@ -583,6 +591,38 @@ def create_app(
     @app.get("/api/internal/luma/missions", dependencies=[Depends(require_internal)])
     async def internal_mission_list(limit: int = 30):
         return {"missions": app.state.brain.store.missions(limit)}
+
+
+    @app.post(
+        "/api/internal/luma/missions/{mission_id}/artifacts",
+        dependencies=[Depends(require_internal)],
+    )
+    async def internal_mission_artifact_create(
+        mission_id: str, payload: MissionArtifactCreatePayload
+    ):
+        try:
+            artifact = app.state.brain.store.add_mission_artifact(
+                mission_id, payload.step_id, payload.name, payload.media_type,
+                payload.content, payload.source_task_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"artifact": artifact}
+
+    @app.get(
+        "/api/internal/luma/missions/{mission_id}/artifacts",
+        dependencies=[Depends(require_internal)],
+    )
+    async def internal_mission_artifact_list(
+        mission_id: str, step_ids: list[str] | None = None, include_content: bool = True
+    ):
+        try:
+            artifacts = app.state.brain.store.list_mission_artifacts(
+                mission_id, step_ids, include_content=include_content
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"artifacts": artifacts}
 
     @app.get("/api/internal/luma/missions/{mission_id}", dependencies=[Depends(require_internal)])
     async def internal_mission_get(mission_id: str):

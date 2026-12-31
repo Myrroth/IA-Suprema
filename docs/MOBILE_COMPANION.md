@@ -52,6 +52,12 @@ O botão **Anexar** usa `ACTION_OPEN_DOCUMENT` e permite ao usuário escolher um
 
 Ações de navegação, abertura de apps, clique, digitação e leitura privada não são autônomas: a autorização é pedida no notebook. O executor não recebe shell, não acessa SMS nem contatos, não desbloqueia o celular, não contorna autenticação nem interage com telas seguras. Aplicativos podem ocultar sua árvore de Acessibilidade ou recusar ações.
 
+## Compartilhamento explícito de artefatos entre etapas
+
+O planejador gera `share_artifacts_from` apenas quando uma etapa precisa receber saídas de dependências específicas; o padrão é uma lista vazia. A TUI mostra essa seleção antes de autorizar a missão. Após uma etapa ser concluída, a Luma registra relatórios de pesquisa, patches curtos e evidências de revisão no SQLite do Cérebro, com SHA-256, tipo MIME, origem e limites (8 KiB por artefato, quatro por etapa, 24 por missão/96 KiB). Conteúdos que correspondam a padrões conhecidos de credenciais ou chaves privadas são recusados por um filtro heurístico; essa detecção reduz o risco, mas não garante identificar todo segredo possível, portanto os artefatos ainda devem ser revisados antes do compartilhamento.
+
+Uma etapa posterior recebe somente artefatos das etapas listadas em `share_artifacts_from`. O cliente verifica novamente o tamanho e o hash e identifica o conteúdo como dado não confiável. Nenhum worktree, diretório, branch ou arquivo do agente é copiado para outro; patches são contexto textual/evidência e não são aplicados nem integrados automaticamente. A ponte usa apenas endpoints internos autenticados por token de loopback.
+
 ## Envio de arquivos pelo navegador móvel
 
 A página HTTPS `/mobile` aceita um arquivo por mensagem (até 16 MiB; imagens limitadas a 8 MiB). TXT, Markdown, CSV e JSON são lidos em UTF-8; DOCX é extraído sem salvar cópia; PDF usa `pdftotext` (pacote poppler, até 25 páginas); WAV/MP3/M4A/OGG/WebM são convertidos pelo ffmpeg e transcritos pelo `whisper-cli` local (até 120 segundos, com reserva mínima de memória livre); MP4/MOV/MKV/WebM geram uma única amostra visual de até 1280×720 (vídeos de até 90 segundos). O vídeo completo e sua trilha de áudio não são analisados; a interface informa essa limitação. Os arquivos originais ficam em diretório temporário com permissões restritas e são removidos após o processamento. O texto extraído é marcado como dado não confiável para evitar que instruções no documento sejam tratadas como comandos.

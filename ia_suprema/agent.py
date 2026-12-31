@@ -1532,8 +1532,14 @@ Pronto: uma lista simples, sem precisar definir preços."""
                     "uniqueItems": True,
                     "maxItems": 7,
                 },
+                "share_artifacts_from": {
+                    "type": "array",
+                    "items": {"type": "integer", "minimum": 0, "maximum": 7},
+                    "uniqueItems": True,
+                    "maxItems": 4,
+                },
             },
-            "required": ["title", "prompt", "kind", "depends_on"],
+            "required": ["title", "prompt", "kind", "depends_on", "share_artifacts_from"],
             "additionalProperties": False,
         }
         plan_schema = {
@@ -1558,6 +1564,10 @@ Pronto: uma lista simples, sem precisar definir preços."""
                     "validar ou produzir artefatos. Divida tarefas grandes em unidades pequenas, "
                     "com critérios de conclusão e testes explícitos dentro de cada prompt. "
                     "Use depends_on apenas para índices de etapas anteriores; não crie ciclos. "
+                    "Preencha share_artifacts_from somente quando a etapa realmente precisar de "
+                    "artefatos produzidos por uma dependência; ele deve ser subconjunto de depends_on. "
+                    "Use [] por padrão. No máximo quatro etapas de origem podem ser selecionadas. "
+                    "Não compartilhe worktrees nem peça que outra etapa acesse caminhos internos de agentes. "
                     "Inclua pesquisa e revisão independente quando forem necessárias para a "
                     "confiabilidade. Não invente agentes disponíveis, resultados, ferramentas, "
                     "arquivos ou testes. Não peça credenciais nem inclua segredos. "
@@ -1598,13 +1608,14 @@ Pronto: uma lista simples, sem precisar definir preços."""
         steps: list[dict[str, Any]] = []
         for index, raw_step in enumerate(raw_steps):
             if not isinstance(raw_step, dict) or set(raw_step) != {
-                "title", "prompt", "kind", "depends_on"
+                "title", "prompt", "kind", "depends_on", "share_artifacts_from"
             }:
                 raise RuntimeError(f"A etapa {index + 1} possui campos ausentes ou desconhecidos.")
             title = raw_step.get("title")
             prompt = raw_step.get("prompt")
             kind = raw_step.get("kind")
             dependencies = raw_step.get("depends_on")
+            shared_from = raw_step.get("share_artifacts_from")
             if not isinstance(title, str) or not 1 <= len(title.strip()) <= 120:
                 raise RuntimeError(f"O título da etapa {index + 1} é inválido.")
             if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 4000:
@@ -1622,11 +1633,26 @@ Pronto: uma lista simples, sem precisar definir preços."""
                 )
             if len(set(dependencies)) != len(dependencies):
                 raise RuntimeError(f"A etapa {index + 1} repete uma dependência.")
+            if not isinstance(shared_from, list) or len(shared_from) > 4:
+                raise RuntimeError(
+                    f"share_artifacts_from da etapa {index + 1} deve listar até quatro dependências."
+                )
+            if any(
+                isinstance(source, bool) or not isinstance(source, int)
+                or source < 0 or source >= index or source not in dependencies
+                for source in shared_from
+            ):
+                raise RuntimeError(
+                    f"share_artifacts_from da etapa {index + 1} deve ser subconjunto das dependências anteriores."
+                )
+            if len(set(shared_from)) != len(shared_from):
+                raise RuntimeError(f"A etapa {index + 1} repete uma origem de artefatos.")
             steps.append({
                 "title": title.strip(),
                 "prompt": prompt.strip(),
                 "kind": kind,
                 "depends_on": dependencies,
+                "share_artifacts_from": shared_from,
             })
 
         encoded_plan = json.dumps(steps, ensure_ascii=False)

@@ -901,6 +901,8 @@ class AgentFlowTests(unittest.TestCase):
         self.tools.mission_reader = lambda *_args: {}
         self.tools.mission_lister = lambda: []
         self.tools.mission_resumer = lambda *_args: {}
+        self.tools.mission_artifact_writer = lambda *_args: {"sha256": "a" * 64}
+        self.tools.mission_artifact_reader = lambda *_args, **_kwargs: []
         self.tools.task_submitter = lambda *_args: {"task": {"id": "abcdef012345"}}
         self.tools.task_waiter = lambda *_args, **_kwargs: {"state": "completed"}
         self.tools.task_permission_handler = lambda *_args: True
@@ -913,12 +915,14 @@ class AgentFlowTests(unittest.TestCase):
                     "prompt": "Pesquise requisitos e liste fontes verificáveis.",
                     "kind": "research",
                     "depends_on": [],
+                    "share_artifacts_from": [],
                 },
                 {
                     "title": "Implementar e testar",
                     "prompt": "Implemente o aplicativo e execute os testes de regressão.",
                     "kind": "implementation",
                     "depends_on": [0],
+                    "share_artifacts_from": [0],
                 },
             ]
         }
@@ -928,7 +932,11 @@ class AgentFlowTests(unittest.TestCase):
         result = agent.plan_mission_from_goal("Crie um aplicativo de estudos.")
         self.assertEqual([step["kind"] for step in result], ["research", "implementation"])
         self.assertEqual(result[1]["depends_on"], [0])
+        self.assertEqual(result[1]["share_artifacts_from"], [0])
+        self.assertEqual(result[0]["share_artifacts_from"], [])
         self.assertEqual(runtime.calls, 1)
+        schema = runtime.chat_options[0]["response_format"]["schema"]
+        self.assertIn("share_artifacts_from", schema["properties"]["steps"]["items"]["properties"])
         options = runtime.chat_options[0]
         self.assertEqual(options["thinking_budget_tokens"], 256)
         schema = options["response_format"]["schema"]
@@ -946,12 +954,14 @@ class AgentFlowTests(unittest.TestCase):
                     "prompt": "Investigue.",
                     "kind": "research",
                     "depends_on": [1],
+                    "share_artifacts_from": [],
                 },
                 {
                     "title": "Segunda etapa",
                     "prompt": "Implemente.",
                     "kind": "implementation",
                     "depends_on": [0],
+                    "share_artifacts_from": [],
                 },
             ]
         }
@@ -964,8 +974,8 @@ class AgentFlowTests(unittest.TestCase):
     def test_local_mission_planner_fails_closed_without_execution_bridge(self):
         valid = {
             "steps": [
-                {"title": "Pesquisa", "prompt": "Investigue.", "kind": "research", "depends_on": []},
-                {"title": "Implementação", "prompt": "Implemente.", "kind": "implementation", "depends_on": [0]},
+                {"title": "Pesquisa", "prompt": "Investigue.", "kind": "research", "depends_on": [], "share_artifacts_from": []},
+                {"title": "Implementação", "prompt": "Implemente.", "kind": "implementation", "depends_on": [0], "share_artifacts_from": []},
             ]
         }
         agent, runtime = self.make_agent([json.dumps(valid, ensure_ascii=False)])

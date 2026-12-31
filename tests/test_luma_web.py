@@ -9,7 +9,8 @@ from ia_suprema.config import Settings
 from ia_suprema.tools import SafetyError
 from ia_suprema.web.luma import LumaWebService
 from ia_suprema.web.server import (
-    LumaChatPayload, MissionStartRequestCreatePayload, _decode_luma_image, create_app,
+    LumaChatPayload, MissionArtifactCreatePayload, MissionStartRequestCreatePayload,
+    _decode_luma_image, create_app,
 )
 
 
@@ -320,6 +321,42 @@ class LumaWebServiceTests(unittest.TestCase):
         )
         self.assertIn(
             ("/api/brain/tasks/{task_id}/patch", frozenset({"GET"})), routes
+        )
+
+
+    def test_mission_artifact_payload_enforces_bounded_text_fields(self):
+        payload = MissionArtifactCreatePayload(
+            step_id="a" * 12 + "-01",
+            name="verification.json",
+            media_type="application/json",
+            content='{"ok":true}',
+        )
+        self.assertEqual(payload.name, "verification.json")
+        with self.assertRaises(Exception):
+            MissionArtifactCreatePayload(
+                step_id="a" * 12 + "-01",
+                name="too-large.json",
+                media_type="application/json",
+                content="x" * 8193,
+            )
+
+    def test_internal_mission_artifact_routes_are_registered(self):
+        from unittest.mock import MagicMock
+        with patch("ia_suprema.web.server.ensure_internal_token", return_value="internal-token"), \
+             patch("ia_suprema.web.server.BrainService", return_value=MagicMock()), \
+             patch("ia_suprema.web.luma.LumaWebService", return_value=MagicMock()):
+            app = create_app(manager=FakeManager("."), mobile_store=MagicMock())
+        routes = {
+            (route.path, frozenset(getattr(route, "methods", set()) or set()))
+            for route in app.routes
+        }
+        self.assertIn(
+            ("/api/internal/luma/missions/{mission_id}/artifacts", frozenset({"POST"})),
+            routes,
+        )
+        self.assertIn(
+            ("/api/internal/luma/missions/{mission_id}/artifacts", frozenset({"GET"})),
+            routes,
         )
 
 if __name__ == "__main__":

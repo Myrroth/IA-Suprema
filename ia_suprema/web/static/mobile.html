@@ -159,6 +159,8 @@ async function refreshMissions(){
     output.textContent=resultText.slice(0,5000)+(resultText.length>5000?"\n… resultado truncado no painel; consulte o relatório completo.":"");
     evidence.append(output);card.append(evidence);
    }
+    const artifactNames=(step.artifacts||[]).map(item=>item.name+" ["+item.media_type+", "+String(item.sha256||"").slice(0,12)+"…]");
+    if(artifactNames.length){const shared=document.createElement("div");shared.className="missionStep";shared.textContent="Artefatos compartilhados: "+artifactNames.join(" · ");card.append(shared);}
    const linkedTasks=[
     ["implementation_task_id","Implementação"],
     ["review_task_id","Revisão independente"]
