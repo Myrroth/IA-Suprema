@@ -62,6 +62,10 @@ A Luma persiste a missão antes de iniciar os agentes, registra estado, resultad
 
 Cada agente continua trabalhando em worktree isolado. Uma missão concluída significa que suas etapas foram executadas e verificadas; não significa que os diffs foram integrados. Integração, publicação e merge continuam sujeitos às confirmações e verificações existentes. A validação física do fluxo de ponta a ponta ainda precisa ser feita no CachyOS com agentes e logins reais.
 
+## Memória estruturada de longo prazo
+
+Além das conversas arquivadas e dos fatos chave-valor legados, `ConversationMemory` mantém `knowledge_records` no mesmo SQLite. Os tipos permitidos são `project`, `decision`, `preference`, `task` e `learning`; cada registro usa uma chave lógica de categoria+título+projeto, atualizações idênticas não duplicam entradas e alterações de conteúdo criam revisões em `knowledge_revisions`. A Luma pode buscar por texto/categoria/projeto, consultar revisões e excluir um registro exato. O contexto recuperado automaticamente é limitado a 1.000 caracteres para o modelo principal; tarefas delegadas recebem até seis itens resumidos dentro do orçamento já existente. O histórico anterior e a tabela `facts` continuam compatíveis. Gravação e exclusão exigem pedido explícito e passam por bloqueio de padrões conhecidos de credenciais; buscas e consulta de revisões são somente leitura.
+
 ## Autoaperfeiçoamento supervisionado
 
 Quando o usuário pedir uma melhoria da IA-Suprema, Luma pode:

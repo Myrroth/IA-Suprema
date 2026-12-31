@@ -72,6 +72,10 @@ TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "apply_text_changes", "description": "Aplica alterações exatas em até 8 arquivos como uma única operação aprovada; cada arquivo exige SHA-256 e trecho antigo único; cria backups e pré-valida tudo antes de gravar.", "arguments": {"changes": "lista de {path, find_text, replacement_text, expected_sha256}"}},
     {"name": "remember_fact", "description": "Salva uma informação duradoura somente após pedido explícito e autorização do usuário; nunca salve senhas, tokens ou chaves.", "arguments": {"key": "título curto da memória", "value": "informação a guardar"}},
     {"name": "forget_fact", "description": "Remove uma memória duradoura específica após autorização.", "arguments": {"key": "título da memória a esquecer"}},
+    {"name": "remember_knowledge", "description": "Salva ou atualiza memória tipada; exige pedido explícito e bloqueia credenciais.", "arguments": {"kind": "categoria", "title": "título", "content": "conteúdo (até 4.000 caracteres)", "project": "projeto ou vazio"}},
+    {"name": "search_knowledge", "description": "Busca memória estruturada por texto, categoria e projeto. Somente leitura.", "arguments": {"query": "texto ou vazio", "kind": "all ou categoria", "project": "projeto ou vazio"}},
+    {"name": "forget_knowledge", "description": "Remove uma memória exata por categoria, título e projeto.", "arguments": {"kind": "categoria", "title": "título", "project": "projeto ou vazio"}},
+    {"name": "get_knowledge_history", "description": "Consulta revisões anteriores de um registro.", "arguments": {"record_id": "ID numérico"}},
     {"name": "replace_file", "description": "Substitui arquivo inteiro apenas com SHA-256 atual e cria backup.", "arguments": {"path": "caminho", "content": "novo texto", "expected_sha256": "hash lido anteriormente"}},
     {"name": "rename_path", "description": "Renomeia dentro de pasta aprovada.", "arguments": {"path": "caminho atual", "new_name": "novo nome simples"}},
     {"name": "move_path", "description": "Move sem sobrescrever destino.", "arguments": {"path": "origem", "destination": "destino completo"}},
@@ -396,6 +400,29 @@ class ToolExecutor:
             _reject_sensitive_memory(arguments["key"], arguments["value"])
         if name == "forget_fact" and not 1 <= len(arguments["key"].strip()) <= 80:
             raise SafetyError("Informe o título da memória a remover (até 80 caracteres).")
+        if name == "remember_knowledge":
+            if arguments["kind"] not in {"project", "decision", "preference", "task", "learning"}:
+                raise SafetyError("Categoria de memória inválida.")
+            if not 1 <= len(arguments["title"].strip()) <= 120:
+                raise SafetyError("O título deve ter de 1 a 120 caracteres.")
+            if not 1 <= len(arguments["content"].strip()) <= 4000:
+                raise SafetyError("O conteúdo deve ter de 1 a 4.000 caracteres.")
+            if len(arguments["project"]) > 120:
+                raise SafetyError("O nome do projeto deve ter até 120 caracteres.")
+            _reject_sensitive_memory(arguments["title"], arguments["content"])
+        if name == "search_knowledge":
+            if arguments["kind"] not in {"all", "project", "decision", "preference", "task", "learning"}:
+                raise SafetyError("Categoria de busca inválida.")
+            if len(arguments["query"]) > 200 or len(arguments["project"]) > 120:
+                raise SafetyError("Busca ou nome do projeto muito longo.")
+        if name == "forget_knowledge":
+            if arguments["kind"] not in {"project", "decision", "preference", "task", "learning"}:
+                raise SafetyError("Categoria para exclusão inválida.")
+            if not 1 <= len(arguments["title"].strip()) <= 120 or len(arguments["project"]) > 120:
+                raise SafetyError("Informe categoria, título e projeto exatos.")
+        if name == "get_knowledge_history":
+            if not re.fullmatch(r"[1-9][0-9]{0,8}", arguments["record_id"]):
+                raise SafetyError("ID de memória inválido.")
         if name == "android_launch_app":
             if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*){1,8}", arguments["package_name"]):
                 raise SafetyError("Nome de pacote Android inválido.")
@@ -2227,6 +2254,62 @@ class ToolExecutor:
         if not removed:
             raise SafetyError("Não encontrei uma memória com esse título.")
         return f"Memória removida: {key.strip()}"
+
+    def _require_memory(self):
+        if self.memory is None:
+            raise SafetyError("Memória persistente indisponível nesta sessão.")
+        required = ("remember_knowledge", "search_knowledge", "forget_knowledge", "knowledge_revisions")
+        if any(not callable(getattr(self.memory, name, None)) for name in required):
+            raise SafetyError("A memória estruturada ainda não está disponível nesta versão.")
+
+    def _tool_remember_knowledge(
+        self, kind: str, title: str, content: str, project: str = ""
+    ) -> str:
+        self._require_memory()
+        _reject_sensitive_memory(title, content)
+        try:
+            item = self.memory.remember_knowledge(kind, title, content, project)
+        except ValueError as exc:
+            raise SafetyError(str(exc)) from exc
+        return (
+            f"Memória {kind} salva/atualizada: {item['title']} "
+            f"(ID {item['id']}, revisão {item['revision']})."
+        )
+
+    def _tool_search_knowledge(
+        self, query: str = "", kind: str = "all", project: str = ""
+    ) -> str:
+        self._require_memory()
+        try:
+            items = self.memory.search_knowledge(
+                query=query, kind=None if kind == "all" else kind,
+                project=project, limit=20,
+            )
+        except ValueError as exc:
+            raise SafetyError(str(exc)) from exc
+        if not items:
+            return "Nenhuma memória organizada correspondeu à busca."
+        return json.dumps(items, ensure_ascii=False, indent=2)[:12000]
+
+    def _tool_forget_knowledge(self, kind: str, title: str, project: str = "") -> str:
+        self._require_memory()
+        try:
+            removed = self.memory.forget_knowledge(kind, title, project)
+        except ValueError as exc:
+            raise SafetyError(str(exc)) from exc
+        if not removed:
+            raise SafetyError("Nenhuma memória com essa categoria, título e projeto exatos foi encontrada.")
+        return f"Memória removida: [{kind}] {title}"
+
+    def _tool_get_knowledge_history(self, record_id: str) -> str:
+        self._require_memory()
+        try:
+            revisions = self.memory.knowledge_revisions(int(record_id))
+        except ValueError as exc:
+            raise SafetyError(str(exc)) from exc
+        if not revisions:
+            return "Este registro ainda não possui histórico de revisão."
+        return json.dumps(revisions, ensure_ascii=False, indent=2)[:12000]
 
     def _tool_create_directory(self, path: str) -> str:
         target = self.resolve_path(path)
