@@ -1274,8 +1274,8 @@ class TerminalLuma:
             title = " ".join(str(item.get("title") or "Conversa sem título").split())
             detail = f"{item.get('ended_at', '')}  ·  {item.get('message_count', 0)} mensagens"
             attr = cyan if selected else muted
-            self._safe_add(screen, top + 2 + offset, 3, prefix + title[:max(8, width - 8)], attr)
-            self._safe_add(screen, top + 3 + offset, 5, detail[:max(8, width - 10)], muted)
+            line = f"{prefix}{title}  —  {detail}"
+            self._safe_add(screen, top + 2 + offset, 3, line[:max(8, width - 6)], attr)
         hint = (
             "↑/↓ selecionar  •  Enter excluir  •  Esc fechar"
             if self.conversation_browser_mode == "delete"
