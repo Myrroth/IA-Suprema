@@ -1081,13 +1081,13 @@ Pronto: uma lista simples, sem precisar definir preços."""
                 "body": body[:10000],
             },
             "user_summary": (
-                "RESULTADO DA AUDITORIA DO REPOSITÓRIO\\n"
+                "RESULTADO DA AUDITORIA DO REPOSITÓRIO\n"
                 + (implementation_summary or "O implementador não forneceu um resumo utilizável.")
-                + "\\n\\nVERIFICAÇÃO AUTOMATIZADA\\n"
+                + "\n\nVERIFICAÇÃO AUTOMATIZADA\n"
                 + "Implementação: completed; gate de testes/verificação: passed."
-                + "\\n\\nREVISÃO INDEPENDENTE\\n"
+                + "\n\nREVISÃO INDEPENDENTE\n"
                 + review_summary
-                + "\\n\\nA branch ainda não foi enviada. Confirme abaixo para publicar a branch "
+                + "\n\nA branch ainda não foi enviada. Confirme abaixo para publicar a branch "
                 + "e abrir a PR; nenhuma integração/merge será feita."
             )[:6500],
             "reason": (
