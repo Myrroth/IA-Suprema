@@ -562,6 +562,10 @@ def create_app(
 
     @app.get("/api/evolution/overview", dependencies=[Depends(require_login)])
     async def evolution_overview():
+        # Recover the saved best benchmark into the dashboard ledger on page load.
+        # This is idempotent and does not launch a new benchmark or evolution cycle.
+        from ..evolution_runner import sync_saved_best_baseline
+        sync_saved_best_baseline(app.state.evolution)
         return app.state.evolution.overview()
 
     @app.get("/api/evolution/cycles", dependencies=[Depends(require_login)])
