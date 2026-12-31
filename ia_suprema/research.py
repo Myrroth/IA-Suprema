@@ -404,6 +404,7 @@ def list_trusted_sources(query: str = "", limit: int = 10) -> str:
             f"PUBLICAÇÃO: {item['published_at'] or '(não fornecida)'} | "
             f"ATUALIZAÇÃO: {item['modified_at'] or '(não fornecida)'}\n"
             f"URL: {item['url']}\n"
+            f"TRECHO: {(item['excerpt'] or item['search_snippet'] or '(sem trecho registrado)')[:700]}\n"
             f"SHA-256 DO TEXTO EXTRAÍDO: {item['content_sha256'] or '(ainda não calculado)'}"
         )
     return "\n\n".join(lines)[:12000]
