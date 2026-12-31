@@ -28,7 +28,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from ia_suprema.config import APP_DATA_DIR, DEFAULT_DB
-from ia_suprema.evolution import AREAS, EvolutionStore, assess_candidate
+from ia_suprema.evolution import AREAS, EvolutionStore, assess_candidate, normalize_metrics
 from scripts.evaluate import request_model, verify_model_endpoint
 
 EVOLUTION_DIR = APP_DATA_DIR / "evolution"
@@ -291,7 +291,7 @@ def _save_best(prompt: str, report: dict[str, Any]) -> None:
 
 def _sync_dashboard_baseline(store: EvolutionStore, report: dict[str, Any]) -> None:
     """Keep the dashboard baseline aligned with the runner's actual best report."""
-    metrics = _metrics(report)
+    metrics = normalize_metrics(_metrics(report))
     active = store.overview().get("active_baseline")
     if active and active.get("metrics") == metrics:
         return
