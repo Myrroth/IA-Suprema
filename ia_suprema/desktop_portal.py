@@ -571,9 +571,16 @@ class DesktopPortal:
     async def _enable_input(self, *, persistent: bool = False) -> dict[str, int | bool]:
         await self._open_session(with_input=True, persistent=persistent)
         if self._devices & 3 != 3:
+            if persistent and self._persistence_active:
+                try:
+                    from .desktop_secrets import clear_restore_token
+                    await asyncio.to_thread(clear_restore_token)
+                finally:
+                    self._persistence_active = False
             await self._close_session()
             raise RuntimeError(
-                "O portal não concedeu teclado e ponteiro. Sem os dois dispositivos, o controle visual permanece desligado."
+                "O portal não concedeu teclado e ponteiro. Sem os dois dispositivos, "
+                "a sessão e qualquer token persistente parcial foram descartados."
             )
         return {
             "logical_width": (self._logical_size or (960, 540))[0],
