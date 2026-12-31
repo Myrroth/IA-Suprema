@@ -553,6 +553,7 @@ class EvolutionStore:
                     SUM(CASE WHEN state='rejected' THEN 1 ELSE 0 END) AS rejected,
                     SUM(CASE WHEN state='inconclusive' THEN 1 ELSE 0 END) AS inconclusive
                 FROM evolution_cycles
+                WHERE state IN ('accepted','rejected','inconclusive')
                 GROUP BY change_type ORDER BY attempts DESC
             """).fetchall()
         return [
