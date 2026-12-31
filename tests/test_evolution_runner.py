@@ -1,5 +1,6 @@
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 import time
@@ -173,6 +174,53 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertEqual(baseline["metrics"]["accuracy_pct"], round(make_report()["accuracy"] * 100, 4))
         self.assertEqual(baseline["metrics"]["peak_memory_mib"], 3000)
         self.assertTrue(runner.get_run(run["id"])["baseline_created"])
+
+    def test_model_identifier_is_snapshotted_at_start_not_read_after_benchmark(self):
+        from unittest.mock import patch
+
+        runner = self.make_runner()
+        before = Settings(model_path="/models/model-before.gguf")
+        after = Settings(model_path="/models/model-after.gguf")
+        with patch("ia_suprema.evolution_runner.Settings.load", side_effect=[before, after]):
+            run = runner.start(self.cycle_number, 0)
+            completed = runner.wait_for_run(run["id"], timeout=5)
+        self.assertEqual(completed["model_id"], "model-before.gguf")
+        self.assertEqual(completed["report_summary"]["model_id"], "model-before.gguf")
+
+    def test_runner_migrates_existing_run_table_to_include_model_identifier(self):
+        legacy = self.root / "legacy.sqlite3"
+        with sqlite3.connect(legacy) as db:
+            db.execute(
+                """
+                CREATE TABLE evolution_runs (
+                    id TEXT PRIMARY KEY,
+                    cycle_number INTEGER NOT NULL,
+                    state TEXT NOT NULL,
+                    thinking_budget_tokens INTEGER NOT NULL,
+                    workspace TEXT NOT NULL,
+                    report_path TEXT NOT NULL,
+                    pid INTEGER,
+                    exit_code INTEGER,
+                    report_summary_json TEXT NOT NULL DEFAULT '{}',
+                    metrics_json TEXT NOT NULL DEFAULT '{}',
+                    error TEXT NOT NULL DEFAULT '',
+                    baseline_created INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    started_at TEXT NOT NULL DEFAULT '',
+                    completed_at TEXT NOT NULL DEFAULT ''
+                )
+                """
+            )
+        runner = EvolutionBenchmarkRunner(
+            self.store,
+            database=legacy,
+            data_dir=self.root / "legacy-data",
+            memory_reader=lambda: (3 * 1024**3, 4 * 1024**3),
+            health_check=lambda: None,
+        )
+        with sqlite3.connect(legacy) as db:
+            columns = {row[1] for row in db.execute("PRAGMA table_info(evolution_runs)")}
+        self.assertIn("model_id", columns)
 
     def test_candidate_run_with_baseline_is_compared_and_records_metrics(self):
         self.store.create_baseline(
