@@ -531,7 +531,7 @@ class TerminalLuma:
             self.conversation_selected = max(0, self.conversation_selected - 1)
         elif key == curses.KEY_DOWN:
             self.conversation_selected = min(max(0, len(items) - 1), self.conversation_selected + 1)
-        elif key in ("\\n", "\\r", curses.KEY_ENTER):
+        elif key in ("\n", "\r", curses.KEY_ENTER):
             if self.conversation_browser_mode == "delete":
                 self._ask_delete_selected_conversation()
             else:
@@ -963,7 +963,7 @@ class TerminalLuma:
                 self._escape_buffer = key
                 return
 
-        if key in ("\\n", "\\r", curses.KEY_ENTER):
+        if key in ("\n", "\r", curses.KEY_ENTER):
             palette_items = self._command_palette_items()
             if palette_items:
                 first = self.input_buffer.partition(" ")[0].casefold()
