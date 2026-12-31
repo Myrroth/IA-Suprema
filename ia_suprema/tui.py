@@ -151,7 +151,11 @@ class TerminalLuma:
         controller = getattr(self, "voice_controller", None)
         if controller is not None and controller.running:
             try:
-                controller.speak(text)
+                open_followup = (
+                    self.pending_action is None and self.pending_permission is None
+                )
+                controller.close_followup_window()
+                controller.speak(text, open_followup=open_followup)
             except Exception as exc:
                 self.messages.append(ChatLine("error", f"Falha na síntese de voz: {exc}"))
 
@@ -159,6 +163,8 @@ class TerminalLuma:
         controller = getattr(self, "voice_controller", None)
         if controller is not None:
             controller.set_confirmation_pending(pending)
+            if pending:
+                controller.close_followup_window()
 
 
     @staticmethod
@@ -274,6 +280,15 @@ class TerminalLuma:
         elif event == "interrupted":
             if not self.busy:
                 self.status = "OUVINDO"
+        elif event == "followup_open":
+            if not self.busy and self.pending_action is None and self.pending_permission is None:
+                self.status = "MODO CONVERSA"
+        elif event == "followup_ended":
+            if not self.busy and self.pending_action is None and self.pending_permission is None:
+                self.status = "AGUARDANDO LUMA"
+                self.messages.append(ChatLine(
+                    "system", "Modo conversa encerrado. A próxima solicitação exige a palavra Luma."
+                ))
         elif event == "error":
             self.messages.append(ChatLine("error", f"Voz: {payload}"))
             self.status = "VOZ INDISPONÍVEL"

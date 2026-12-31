@@ -23,6 +23,8 @@
 - [ ] Validar todos os argumentos, versões e chat template no Arch/CachyOS.
 - [ ] Testar fluxos reais do desktop e dispositivo de áudio.
 
+- [x] Conversação por voz com janela automática de continuação de até 25 segundos após resposta, encerramento por voz e cancelamento durante ações/permissões pendentes.
+
 ## Marco 2 — Validação no Acer
 - [ ] Confirmar o modelo e o servidor compilados pelo pacote do CachyOS.
 - [ ] Medir pico de RAM do grupo da IA com voz desligada e ligada.

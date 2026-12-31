@@ -1464,5 +1464,22 @@ class TerminalInterfaceTests(unittest.TestCase):
         app.tools.disable_desktop_visual_control.assert_called_once()
         self.assertIn("revogado", app.messages[-1].text.casefold())
 
+
+    def test_spoken_response_opens_followup_only_without_pending_approval(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.voice_controller = Mock()
+        app.voice_controller.running = True
+        app.pending_action = None
+        app.pending_permission = None
+        app._speak("Tudo certo.")
+        app.voice_controller.close_followup_window.assert_called_once()
+        app.voice_controller.speak.assert_called_once_with("Tudo certo.", open_followup=True)
+
+        app.pending_action = {"tool": "delete_file"}
+        app.voice_controller.reset_mock()
+        app._speak("Confirme a ação.")
+        app.voice_controller.close_followup_window.assert_called_once()
+        app.voice_controller.speak.assert_called_once_with("Confirme a ação.", open_followup=False)
+
 if __name__ == "__main__":
     unittest.main()
