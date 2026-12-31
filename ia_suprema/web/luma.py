@@ -86,12 +86,27 @@ class LumaWebService:
             }
         return {"kind": "message", "text": str(result.get("text", ""))[:12000]}
 
-    def respond(self, message: str) -> dict[str, Any]:
+    def respond(
+        self,
+        message: str,
+        *,
+        image_data_url: str | None = None,
+        image_name: str | None = None,
+    ) -> dict[str, Any]:
         with self._lock:
             self._refresh_settings()
             agent = self._ensure_agent()
-            self.memory.record_chat_message("user", message)
-            result = agent.respond(message)
+            visible_message = message.strip()
+            if not visible_message and image_data_url:
+                visible_message = "Analise a imagem anexada."
+            if image_name:
+                visible_message = (visible_message + "\\n" if visible_message else "") + f"[Imagem anexada: {image_name}]"
+            self.memory.record_chat_message("user", visible_message)
+            result = agent.respond(
+                message,
+                image_data_url=image_data_url,
+                image_name=image_name,
+            )
             if result.get("kind") == "action":
                 self._pending_action_id = uuid.uuid4().hex
             else:
