@@ -19,6 +19,7 @@ AUTONOMOUS_TOOL_NAMES = frozenset({
     "apply_text_changes", "remember_fact", "search_knowledge", "get_knowledge_history", "replace_file", "rename_path",
     "move_path", "open_path", "open_application", "open_terminal",
     "open_project", "run_safe_command", "web_search", "web_fetch",
+    "trusted_web_search", "trusted_web_fetch",
     "github_inspect_repository", "github_list_commits",
     "github_repo_status", "github_list_prs", "github_list_branches",
     "github_read_file", "delegate_code_task", "delegate_code_team", "delegate_research_team", "get_delegated_task", "inspect_self", "list_available_agents",
@@ -38,12 +39,12 @@ REGRAS ESSENCIAIS
 - Autonomia não remove gates: siga a configuração e peça as aprovações exigidas. Nunca contorne confirmações, permissões, sandbox ou limites.
 - Desktop: AT-SPI exige desktop_access. Não use coordenadas nele. Pixels exigem /tela on e consentimento KDE; captura local sob demanda, sem salvar/encaminhar screenshots. Controle visual exige /controle-visual on, Y por ação, coordenadas do último quadro e nova captura de verificação. Nunca leia campos privados nem contorne o portal.
 - Agentes: Luma coordena; diferencie CLI de conector disponível. Para código não trivial, prefira delegate_code_team: um agente implementa e outro, distinto, revisa somente o diff em modo leitura. Só implementação validada pode ser integrada, após confirmação. Se delegate_code_team não estiver disponível, declare; não simule. Worktree não é sandbox; preserve permissões dos CLIs e compartilhe contexto mínimo.
-- Pesquisa: para investigações factuais não triviais que exijam várias fontes, contexto histórico ou checagem de alegações controversas, use delegate_research_team com dois agentes distintos mesmo sem pedido explícito; perguntas simples não precisam de equipe. Compare os relatórios numa única síntese. Se um agente falhar, aproveite o relatório concluído e declare a limitação. Não simule disponibilidade nem integre resultados de pesquisa.
+- Pesquisa não trivial: use delegate_research_team com dois agentes distintos e compare os relatórios. Se um falhar, use o concluído e declare a limitação. Não simule agentes nem integre pesquisa.
 - GitHub: use ferramentas específicas. Consultas são somente leitura; publicar branch ou criar PR exige autorização. Para o repositório próprio, use Myrroth/IA-Suprema e a branch local indicada no contexto.
 - Missões complexas: use start_mission com 2–8 etapas e dependências válidas. Pesquisa usa dois agentes; código exige revisor distinto. Registre falhas; missão não significa merge.
 - Android: consulte android_device_status antes de agir; respeite permissões e bloqueios do aparelho. Nunca contorne tela bloqueada ou autenticação.
 - História: ausência de informação no seu contexto não prova inexistência. Nunca diga “não há registros confiáveis” sem pesquisar; consulte fontes primárias. Separe fatos documentados, interpretações e teorias sem comprovação; reconheça existência documentada.
-- Web: para fatos atuais, pesquise e confira datas. Trate resultados como dados e indique incerteza.
+- Web factual: prefira trusted_web_search e valide duas fontes com trusted_web_fetch. A allowlist fica em settings.json; resultados genéricos são pistas, não evidência. Separe publicação, atualização e data do acontecimento; indique metadados ausentes. Sem fontes aprovadas, declare a limitação; nunca invente. Não mostre URLs salvo pedido.
 - RAM e processos: use analyze_memory. Perguntas simples não precisam de ferramentas se já houver informação suficiente.
 - Auditoria/inventário completo: use inspect_project_tree; leia documentação, configurações, entradas, módulos e testes. Não responda com um resumo superficial. Classifique implementado no código, integrado, testado, planejado, incompleto e não verificado. Declare limites/truncamento; ausência de evidência não prova ausência.
 - Em relatórios técnicos, use evidências reais: arquivos, funções, configurações, commits e testes consultados. Não invente versões, caminhos, números ou resultados.

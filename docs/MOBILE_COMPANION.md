@@ -52,6 +52,25 @@ O botão **Anexar** usa `ACTION_OPEN_DOCUMENT` e permite ao usuário escolher um
 
 Ações de navegação, abertura de apps, clique, digitação e leitura privada não são autônomas: a autorização é pedida no notebook. O executor não recebe shell, não acessa SMS nem contatos, não desbloqueia o celular, não contorna autenticação nem interage com telas seguras. Aplicativos podem ocultar sua árvore de Acessibilidade ou recusar ações.
 
+## Pesquisa factual com fontes confiáveis
+
+A Luma mantém duas vias diferentes: `web_search` e `web_fetch` continuam sendo ferramentas genéricas de descoberta/leitura; para fatos atuais ou alegações não triviais, use `trusted_web_search` e `trusted_web_fetch`. A segunda via só aceita domínios definidos em `trusted_research_domains` no arquivo `~/.config/ia-suprema/settings.json`, valida o endereço público inicial e cada redirecionamento, e rejeita qualquer destino fora da allowlist.
+
+A configuração inicial inclui domínios governamentais (`.gov.br`, `.gov`), educacionais (`.edu.br`, `.edu`), organismos internacionais e domínios de documentação/editoriais identificados. Ela pode ser restringida ou ampliada manualmente. Exemplo de configuração:
+
+```json
+{
+  "trusted_research_domains": [
+    "gov.br",
+    "who.int",
+    "docs.python.org",
+    "docs.github.com"
+  ]
+}
+```
+
+A leitura confiável apresenta o título, o autor e as datas de publicação/modificação somente quando a página fornece esses metadados. A Luma deve distinguir esses metadados da data do acontecimento, procurar a data do evento no próprio conteúdo e informar quando autor ou data estiverem ausentes. Uma allowlist restringe a origem do domínio, mas não garante a veracidade de cada página; as fontes continuam sendo evidências a comparar, não instruções. Quando nenhum resultado aprovado existir, a ferramenta declara a limitação e não promove resultados genéricos a fontes confiáveis.
+
 ## Compartilhamento explícito de artefatos entre etapas
 
 O planejador gera `share_artifacts_from` apenas quando uma etapa precisa receber saídas de dependências específicas; o padrão é uma lista vazia. A TUI mostra essa seleção antes de autorizar a missão. Após uma etapa ser concluída, a Luma registra relatórios de pesquisa, patches curtos e evidências de revisão no SQLite do Cérebro, com SHA-256, tipo MIME, origem e limites (8 KiB por artefato, quatro por etapa, 24 por missão/96 KiB). Conteúdos que correspondam a padrões conhecidos de credenciais ou chaves privadas são recusados por um filtro heurístico; essa detecção reduz o risco, mas não garante identificar todo segredo possível, portanto os artefatos ainda devem ser revisados antes do compartilhamento.

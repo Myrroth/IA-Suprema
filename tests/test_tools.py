@@ -8,7 +8,7 @@ from pathlib import Path
 from ia_suprema.config import Settings
 from ia_suprema.memory import ConversationMemory
 import ia_suprema.tools as tools_module
-from ia_suprema.tools import SafetyError, ToolExecutor
+from ia_suprema.tools import SafetyError, TOOL_CATALOG, ToolExecutor
 
 class ToolSecurityTests(unittest.TestCase):
 
@@ -1178,6 +1178,40 @@ class ToolSecurityTests(unittest.TestCase):
             "feat/web-control-prototype",
             "Melhorias verificadas",
             "Resumo, testes e revisão independente.",
+        )
+
+
+    def test_trusted_research_tools_use_the_saved_domain_allowlist(self):
+        self.tools.settings.trusted_research_domains = ["docs.python.org"]
+        with patch(
+            "ia_suprema.research.search_trusted_web", return_value="Fonte oficial."
+        ) as search, patch(
+            "ia_suprema.research.fetch_trusted_webpage", return_value="Página verificada."
+        ) as fetch:
+            self.assertEqual(
+                self.tools._tool_trusted_web_search("Python dataclasses"),
+                "Fonte oficial.",
+            )
+            self.assertEqual(
+                self.tools._tool_trusted_web_fetch("https://docs.python.org/library/dataclasses.html"),
+                "Página verificada.",
+            )
+        search.assert_called_once_with("Python dataclasses", ["docs.python.org"])
+        fetch.assert_called_once_with(
+            "https://docs.python.org/library/dataclasses.html", ["docs.python.org"]
+        )
+
+    def test_trusted_research_tools_are_exposed_in_catalog_as_read_only(self):
+        names = {item["name"] for item in TOOL_CATALOG}
+        self.assertIn("trusted_web_search", names)
+        self.assertIn("trusted_web_fetch", names)
+        self.assertEqual(
+            next(item for item in TOOL_CATALOG if item["name"] == "trusted_web_search")["arguments"],
+            {"query": "termos da pesquisa factual"},
+        )
+        self.assertEqual(
+            next(item for item in TOOL_CATALOG if item["name"] == "trusted_web_fetch")["arguments"],
+            {"url": "URL de fonte aprovada"},
         )
 
 if __name__ == "__main__":

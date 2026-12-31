@@ -983,5 +983,10 @@ class AgentFlowTests(unittest.TestCase):
             agent.plan_mission_from_goal("Crie uma aplicação.")
         self.assertEqual(runtime.calls, 1)
 
+
+    def test_trusted_research_tools_are_available_as_read_only_autonomous_tools(self):
+        self.assertIn("trusted_web_search", AUTONOMOUS_TOOL_NAMES)
+        self.assertIn("trusted_web_fetch", AUTONOMOUS_TOOL_NAMES)
+
 if __name__ == "__main__":
     unittest.main()
