@@ -625,6 +625,18 @@ def sync_saved_best_baseline(store: EvolutionStore) -> dict[str, Any] | None:
     return store.overview().get("active_baseline")
 
 
+def _has_comparable_resource_measurement(report: dict[str, Any] | None) -> bool:
+    """Old reports lack prompt-specific warmup and cannot be used for RSS comparisons."""
+    version = (report or {}).get("version") or {}
+    if not isinstance(version, dict):
+        return False
+    generation = version.get("generation_config") or {}
+    return (
+        isinstance(generation, dict)
+        and generation.get("resource_warmup") == "prompt-specific-before-measurement-v1"
+    )
+
+
 def _set_status(**changes: Any) -> None:
     status = _read_json(STATUS_FILE) or {}
     status.update(changes)
