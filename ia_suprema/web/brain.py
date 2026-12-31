@@ -121,6 +121,22 @@ class SharedMemoryStore:
                 );
                 CREATE INDEX IF NOT EXISTS mission_resume_requests_state_idx
                     ON mission_resume_requests(state,created_at);
+                CREATE TABLE IF NOT EXISTS mission_start_requests(
+                    id TEXT PRIMARY KEY,
+                    goal TEXT NOT NULL,
+                    goal_key TEXT NOT NULL,
+                    state TEXT NOT NULL DEFAULT 'pending',
+                    mission_id TEXT NOT NULL DEFAULT '',
+                    result TEXT NOT NULL DEFAULT '',
+                    error TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX IF NOT EXISTS mission_start_requests_state_idx
+                    ON mission_start_requests(state,created_at);
+                CREATE UNIQUE INDEX IF NOT EXISTS mission_start_one_active_idx
+                    ON mission_start_requests(goal_key)
+                    WHERE state IN ('pending','running');
                 CREATE UNIQUE INDEX IF NOT EXISTS mission_resume_one_active_idx
                     ON mission_resume_requests(mission_id)
                     WHERE state IN ('pending','running');
@@ -321,7 +337,9 @@ class SharedMemoryStore:
                               (task_id,)).fetchall()
         return [{**dict(r), "payload": json.loads(r["payload"])} for r in rows]
 
-    def create_mission(self, goal: str, steps: list[dict[str, Any]]) -> dict[str, Any]:
+    def create_mission(
+        self, goal: str, steps: list[dict[str, Any]], start_request_id: str = ""
+    ) -> dict[str, Any]:
         """Persist a bounded dependency-ordered mission plan before starting agents."""
         if not isinstance(goal, str) or not 1 <= len(goal.strip()) <= 4000:
             raise ValueError("O objetivo da missão deve ter de 1 a 4.000 caracteres.")
@@ -349,6 +367,10 @@ class SharedMemoryStore:
                 "title": title.strip(), "prompt": prompt.strip(), "kind": kind,
                 "depends_on": dependencies,
             })
+        if start_request_id and (
+            not isinstance(start_request_id, str) or len(start_request_id) != 12
+        ):
+            raise ValueError("Identificador da solicitação de missão inválido.")
         mission_id = uuid.uuid4().hex[:12]
         with self._connect() as db:
             db.execute(
@@ -369,6 +391,16 @@ class SharedMemoryStore:
                 "INSERT INTO mission_events(mission_id,kind,payload) VALUES(?,?,?)",
                 (mission_id, "created", json.dumps({"steps": len(normalized)}, ensure_ascii=False)),
             )
+            if start_request_id:
+                attached = db.execute(
+                    "UPDATE mission_start_requests SET state='created',mission_id=?,"
+                    "updated_at=CURRENT_TIMESTAMP WHERE id=? AND state='running' AND mission_id=''",
+                    (mission_id, start_request_id),
+                )
+                if attached.rowcount != 1:
+                    raise ValueError(
+                        "A solicitação móvel não está em execução ou já está associada a outra missão."
+                    )
         return self.mission(mission_id) or {}
 
     def mission(self, mission_id: str) -> dict[str, Any] | None:
@@ -474,6 +506,119 @@ class SharedMemoryStore:
                 (mission_id,),
             ).fetchone()
         return dict(row) if row is not None else None
+
+
+    def create_mission_start_request(self, goal: str) -> dict[str, Any]:
+        """Queue a new goal from mobile; a local TUI must plan and approve execution."""
+        if not isinstance(goal, str):
+            raise ValueError("Objetivo da missão inválido.")
+        clean_goal = " ".join(goal.split())
+        if not 1 <= len(clean_goal) <= 4000:
+            raise ValueError("O objetivo da missão deve ter de 1 a 4.000 caracteres.")
+        goal_key = clean_goal.casefold()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT * FROM mission_start_requests WHERE goal_key=? "
+                "AND state IN ('pending','running') ORDER BY rowid DESC LIMIT 1",
+                (goal_key,),
+            ).fetchone()
+            if existing is not None:
+                request = dict(existing)
+            else:
+                request_id = uuid.uuid4().hex[:12]
+                db.execute(
+                    "INSERT INTO mission_start_requests(id,goal,goal_key,state) "
+                    "VALUES(?,?,?,'pending')",
+                    (request_id, clean_goal, goal_key),
+                )
+                request = dict(db.execute(
+                    "SELECT * FROM mission_start_requests WHERE id=?", (request_id,)
+                ).fetchone())
+        return request
+
+    def pending_mission_start_request(self) -> dict[str, Any] | None:
+        with self._connect() as db:
+            # If the terminal crashed while the local model was planning, allow a
+            # fresh TUI to reclaim the request after a bounded five-minute lease.
+            # Requests linked to a real mission are never re-queued here.
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "UPDATE mission_start_requests SET state='pending',"
+                "error='Planejamento sem atualização por cinco minutos; solicitação recuperada.',"
+                "updated_at=CURRENT_TIMESTAMP "
+                "WHERE state='running' AND mission_id='' "
+                "AND julianday(updated_at) <= julianday('now','-5 minutes')"
+            )
+            row = db.execute(
+                "SELECT * FROM mission_start_requests WHERE state='pending' "
+                "ORDER BY created_at,rowid LIMIT 1"
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def mission_start_requests(self, limit: int = 10) -> list[dict[str, Any]]:
+        limit = min(30, max(1, int(limit)))
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT id,goal,state,mission_id,result,error,created_at,updated_at "
+                "FROM mission_start_requests ORDER BY rowid DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+
+    def mission_start_request(self, request_id: str) -> dict[str, Any] | None:
+        if not isinstance(request_id, str) or len(request_id) != 12:
+            raise ValueError("Identificador da solicitação de missão inválido.")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM mission_start_requests WHERE id=?", (request_id,)
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def update_mission_start_request(
+        self,
+        request_id: str,
+        state: str,
+        *,
+        mission_id: str = "",
+        result: str = "",
+        error: str = "",
+    ) -> dict[str, Any]:
+        if not isinstance(request_id, str) or len(request_id) != 12:
+            raise ValueError("Identificador da solicitação de missão inválido.")
+        if state not in {"running", "rejected", "created", "failed"}:
+            raise ValueError("Estado da solicitação de missão inválido.")
+        mission_id = str(mission_id)[:32]
+        result, error = str(result)[:1200], str(error)[:1200]
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT state,mission_id FROM mission_start_requests WHERE id=?",
+                (request_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("Solicitação de missão não encontrada.")
+            current = str(row["state"])
+            transitions = {
+                "pending": {"running", "rejected"},
+                "running": {"created", "failed"},
+                "rejected": set(), "created": set(), "failed": set(),
+            }
+            if state != current and state not in transitions.get(current, set()):
+                raise ValueError(f"Transição inválida da solicitação: {current} → {state}.")
+            changed = db.execute(
+                "UPDATE mission_start_requests SET state=?,"
+                "mission_id=CASE WHEN ?<>'' THEN ? ELSE mission_id END,"
+                "result=?,error=?,updated_at=CURRENT_TIMESTAMP "
+                "WHERE id=? AND state=?",
+                (state, mission_id, mission_id, result, error, request_id, current),
+            )
+            if changed.rowcount != 1:
+                raise ValueError("A solicitação mudou de estado durante a decisão; atualize a fila.")
+            updated = db.execute(
+                "SELECT * FROM mission_start_requests WHERE id=?", (request_id,)
+            ).fetchone()
+        return dict(updated)
 
     def update_mission_resume_request(
         self, request_id: str, state: str, *, result: str = "", error: str = ""
@@ -688,6 +833,16 @@ class SharedMemoryStore:
             db.execute(
                 "UPDATE mission_resume_requests SET state='pending',error='Terminal reiniciado; confirme novamente.' "
                 "WHERE state='running'"
+            )
+            db.execute(
+                "UPDATE mission_start_requests SET state='created',"
+                "error='Terminal reiniciado após criar a missão; use retomar para continuar.' "
+                "WHERE state='running' AND mission_id<>''"
+            )
+            db.execute(
+                "UPDATE mission_start_requests SET state='pending',"
+                "error='Terminal reiniciado antes da criação; confirme novamente.' "
+                "WHERE state='running' AND mission_id=''"
             )
             db.execute(
                 "UPDATE mission_steps SET state='pending',implementation_task_id='',review_task_id='',"

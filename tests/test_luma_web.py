@@ -7,7 +7,9 @@ from unittest.mock import Mock, patch
 from ia_suprema.config import Settings
 from ia_suprema.tools import SafetyError
 from ia_suprema.web.luma import LumaWebService
-from ia_suprema.web.server import LumaChatPayload, _decode_luma_image
+from ia_suprema.web.server import (
+    LumaChatPayload, MissionStartRequestCreatePayload, _decode_luma_image, create_app,
+)
 
 
 class FakeManager:
@@ -230,6 +232,46 @@ class LumaWebServiceTests(unittest.TestCase):
         with self.assertRaises(Exception):
             _decode_luma_image(payload)
 
+
+
+    def test_mobile_mission_start_payload_is_bounded(self):
+        payload = MissionStartRequestCreatePayload(goal="Criar um organizador de estudos")
+        self.assertEqual(payload.goal, "Criar um organizador de estudos")
+        # Whitespace-only text passes the structural schema but is rejected
+        # by the persistent store after normalization.
+        whitespace = MissionStartRequestCreatePayload(goal=" ")
+        self.assertEqual(whitespace.goal, " ")
+        with self.assertRaises(Exception):
+            MissionStartRequestCreatePayload(goal="x" * 4001)
+
+    def test_mobile_mission_start_and_internal_status_routes_are_registered_separately(self):
+        from unittest.mock import MagicMock
+        with patch("ia_suprema.web.server.ensure_internal_token", return_value="internal-token"), \
+             patch("ia_suprema.web.server.BrainService", return_value=MagicMock()), \
+             patch("ia_suprema.web.luma.LumaWebService", return_value=MagicMock()):
+            app = create_app(manager=FakeManager("."), mobile_store=MagicMock())
+
+        routes = {
+            (route.path, frozenset(getattr(route, "methods", set()) or set()))
+            for route in app.routes
+        }
+        self.assertIn(
+            ("/api/brain/mission-start-requests", frozenset({"POST"})), routes
+        )
+        self.assertIn(
+            ("/api/brain/mission-start-requests", frozenset({"GET"})), routes
+        )
+        self.assertIn(
+            ("/api/internal/luma/mission-start-requests/pending", frozenset({"GET"})), routes
+        )
+        self.assertIn(
+            ("/api/internal/luma/mission-start-requests/by-id/{request_id}", frozenset({"GET"})),
+            routes,
+        )
+        self.assertIn(
+            ("/api/internal/luma/mission-start-requests/{request_id}", frozenset({"PATCH"})),
+            routes,
+        )
 
 if __name__ == "__main__":
     unittest.main()

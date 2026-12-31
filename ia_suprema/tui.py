@@ -80,6 +80,7 @@ class TerminalLuma:
         self._last_history_sync = time.monotonic()
         self._last_remote_action_id: str | None = None
         self._last_mission_resume_request_id: str | None = None
+        self._last_mission_start_request_id: str | None = None
         self.messages = [
             ChatLine(item["role"], item["content"])
             for item in self._last_chat_history
@@ -469,6 +470,92 @@ class TerminalLuma:
             "system",
             "Pedido de retomada recebido do celular. Autorize ou recuse nesta TUI.",
         ))
+
+
+    def _poll_remote_mission_start_request(self, now: float | None = None) -> None:
+        """Plan a mobile-submitted objective locally, then require terminal Y/N."""
+        now = time.monotonic() if now is None else now
+        if (
+            not self.bridge_ready or self.busy or self.pending_action is not None
+            or self.pending_permission is not None
+        ):
+            return
+        last_poll = getattr(self, "_last_mission_start_poll", 0.0)
+        if now - last_poll < 1.5:
+            return
+        self._last_mission_start_poll = now
+        try:
+            request = self.task_client.pending_mission_start_request()
+        except Exception:
+            return
+        if not request:
+            self._last_mission_start_request_id = None
+            return
+        request_id = request.get("id")
+        goal = request.get("goal")
+        if (
+            not isinstance(request_id, str) or len(request_id) != 12
+            or not isinstance(goal, str) or not 1 <= len(goal.strip()) <= 4000
+            or request_id == self._last_mission_start_request_id
+        ):
+            return
+        clean_goal = goal.strip()
+        self._last_mission_start_request_id = request_id
+        self.busy = True
+        self.status = "PLANEJANDO MISSÃO SOLICITADA PELO CELULAR"
+        self.messages.append(ChatLine(
+            "system",
+            "Novo objetivo recebido do celular. A Luma está preparando um plano local; nada será executado sem Y.",
+        ))
+
+        def worker() -> None:
+            claimed = False
+            try:
+                self.task_client.update_mission_start_request(request_id, "running")
+                claimed = True
+                steps = self.agent.plan_mission_from_goal(clean_goal)
+                steps_json = json.dumps(steps, ensure_ascii=False)
+                plan_lines = []
+                for index, step in enumerate(steps, 1):
+                    dependencies = step.get("depends_on", [])
+                    dependency_text = (
+                        " · depende de " + ", ".join(str(item + 1) for item in dependencies)
+                        if dependencies else ""
+                    )
+                    plan_lines.append(
+                        f"{index}. [{step['kind']}] {step['title']}{dependency_text}\n"
+                        f"   {step['prompt'][:420]}"
+                    )
+                action = {
+                    "kind": "action",
+                    "tool": "start_mission",
+                    "arguments": {"goal": clean_goal, "steps_json": steps_json},
+                    "reason": "O celular solicitou uma nova missão; revise o plano antes de executar.",
+                    "user_summary": (
+                        "NOVA MISSÃO SOLICITADA PELO CELULAR\n"
+                        f"Objetivo: {clean_goal[:700]}\n\n"
+                        "PLANO GERADO LOCALMENTE:\n"
+                        + "\n".join(plan_lines)
+                        + "\n\nNenhum agente foi iniciado. Pressione Y para criar/executar "
+                        "esta missão ou N para recusar."
+                    ),
+                    "mission_start_request_id": request_id,
+                }
+                self.events.put(("mission_start_planned", action))
+            except Exception as exc:
+                detail = str(exc)[:1200] or "Falha desconhecida ao planejar a missão."
+                if claimed:
+                    try:
+                        self.task_client.update_mission_start_request(
+                            request_id, "failed", error=detail
+                        )
+                    except Exception:
+                        pass
+                self.events.put(("mission_start_error", detail))
+
+        threading.Thread(
+            target=worker, name="luma-mobile-mission-planner", daemon=True
+        ).start()
 
     def _command_palette_items(self) -> list[tuple[str, str, str, bool]]:
         """Return command suggestions matching the slash command being typed."""
@@ -1174,6 +1261,34 @@ class TerminalLuma:
                         request_id, "completed", result=answer
                     )
                     self.events.put(("mission_resume_result", answer))
+                elif source == "mission_start_remote":
+                    request_id = str(action.get("mission_start_request_id", ""))
+                    self.task_client.update_mission_start_request(request_id, "running")
+                    self.agent.tools.mission_start_request_id = request_id
+                    try:
+                        outcome = self.agent.execute_approved(action)
+                    finally:
+                        self.agent.tools.mission_start_request_id = None
+                    request = self.task_client.get_mission_start_request(request_id)
+                    mission_id = str(request.get("mission_id", ""))
+                    if not mission_id or request.get("state") != "created":
+                        raise RuntimeError(
+                            "A criação da missão não foi confirmada pelo Cérebro; "
+                            "nenhum resultado será apresentado como concluído."
+                        )
+                    next_step = outcome.get("next") or {
+                        "kind": "message",
+                        "text": "Missão criada. Acompanhe as etapas no painel de missões.",
+                    }
+                    if next_step.get("kind") == "action":
+                        self.events.put(("mission_start_followup", next_step))
+                    else:
+                        answer = str(next_step.get("text", "")).strip() or (
+                            f"Missão {mission_id} criada e processada."
+                        )
+                        self.events.put(("mission_start_result", {
+                            "answer": answer, "mission_id": mission_id,
+                        }))
                 else:
                     self.events.put(("action_result", (
                         action.get("tool", ""), self.agent.execute_approved(action)
@@ -1192,6 +1307,26 @@ class TerminalLuma:
                     except Exception:
                         pass
                     self.events.put(("mission_resume_error", str(exc)))
+                elif source == "mission_start_remote":
+                    self.agent.cancel_chain()
+                    self.agent.tools.mission_start_request_id = None
+                    request_id = str(action.get("mission_start_request_id", ""))
+                    detail = str(exc)[:1200]
+                    try:
+                        current = self.task_client.get_mission_start_request(request_id)
+                        if current.get("mission_id"):
+                            # Mission creation and request linking were atomic. Preserve the
+                            # created state so a retry cannot accidentally create a duplicate.
+                            self.task_client.update_mission_start_request(
+                                request_id, "created", error=detail
+                            )
+                        else:
+                            self.task_client.update_mission_start_request(
+                                request_id, "failed", error=detail
+                            )
+                    except Exception:
+                        pass
+                    self.events.put(("mission_start_error", detail))
                 else:
                     self.events.put(("error", str(exc)))
 
@@ -1241,6 +1376,26 @@ class TerminalLuma:
                     except Exception as exc:
                         self.events.put(("mission_resume_error", str(exc)))
                 threading.Thread(target=worker, name="luma-mission-resume-reject", daemon=True).start()
+                return
+            if source == "mission_start_remote":
+                self.agent.cancel_chain()
+                self.busy = True
+                self.status = "RECUSANDO NOVA MISSÃO REMOTA"
+                def worker() -> None:
+                    try:
+                        request_id = str(action.get("mission_start_request_id", ""))
+                        self.task_client.update_mission_start_request(
+                            request_id, "rejected", error="Recusada no terminal."
+                        )
+                        self.events.put((
+                            "mission_start_rejected",
+                            "A solicitação de nova missão foi recusada. Nenhum agente foi iniciado.",
+                        ))
+                    except Exception as exc:
+                        self.events.put(("mission_start_error", str(exc)))
+                threading.Thread(
+                    target=worker, name="luma-mission-start-reject", daemon=True
+                ).start()
                 return
             self.agent.cancel_chain()
             self.status = "PRONTA"
@@ -1352,6 +1507,57 @@ class TerminalLuma:
             self._set_voice_confirmation(False)
             self.messages.append(ChatLine("error", str(payload)))
             self.status = "ERRO NA RETOMADA DA MISSÃO"
+        elif kind == "mission_start_planned":
+            self.busy = False
+            self.pending_action = payload
+            self.pending_action_source = "mission_start_remote"
+            self.agent._pending_action = payload
+            self._show_action(payload, source="mission_start_remote")
+            self.messages.append(ChatLine(
+                "system",
+                "Plano pronto. Revise as etapas e autorize ou recuse nesta TUI.",
+            ))
+        elif kind == "mission_start_result":
+            self.busy = False
+            self.pending_action = None
+            self.pending_action_source = None
+            self._last_mission_start_request_id = None
+            answer = str(payload.get("answer", "")).strip()
+            mission_id = str(payload.get("mission_id", ""))
+            if mission_id:
+                answer = (answer + "\n" if answer else "") + f"ID da missão: {mission_id}"
+            answer = answer or "A missão foi criada e está registrada no Cérebro."
+            self.messages.append(ChatLine("assistant", answer))
+            self._record_visible_message("assistant", answer)
+            self._speak(answer)
+            self.status = "PRONTA"
+        elif kind == "mission_start_followup":
+            self.busy = False
+            self.pending_action = None
+            self.pending_action_source = None
+            self._last_mission_start_request_id = None
+            self.agent._pending_action = payload
+            self._show_action(payload)
+            self.messages.append(ChatLine(
+                "system",
+                "A missão já foi criada. A Luma solicitou uma etapa adicional, que precisa de autorização separada.",
+            ))
+        elif kind == "mission_start_rejected":
+            self.busy = False
+            self.pending_action = None
+            self.pending_action_source = None
+            self._last_mission_start_request_id = None
+            self.messages.append(ChatLine("system", str(payload)))
+            self.status = "PRONTA"
+        elif kind == "mission_start_error":
+            self.busy = False
+            self.pending_action = None
+            self.pending_action_source = None
+            self.agent.tools.mission_start_request_id = None
+            self._last_mission_start_request_id = None
+            self._set_voice_confirmation(False)
+            self.messages.append(ChatLine("error", str(payload)))
+            self.status = "ERRO AO PREPARAR/EXECUTAR MISSÃO"
         elif kind == "permission":
             permission, event, decision = payload
             self.pending_permission = (permission, event, decision)
@@ -1638,6 +1844,7 @@ class TerminalLuma:
                     self._handle_event(kind, payload)
                 self._poll_remote_action(now)
                 self._poll_remote_mission_resume_request(now)
+                self._poll_remote_mission_start_request(now)
                 self._poll_voice_events()
                 if (
                     self._queued_voice_command
