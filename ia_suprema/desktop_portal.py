@@ -504,21 +504,22 @@ class DesktopPortal:
                 )
             logical_x = x * logical_width / image_width
             logical_y = y * logical_height / image_height
+            if action == "drag":
+                if (
+                    to_x is None or to_y is None
+                    or isinstance(to_x, bool) or isinstance(to_y, bool)
+                    or not 0 <= to_x < image_width or not 0 <= to_y < image_height
+                ):
+                    raise ValueError(
+                        f"O destino do arraste precisa estar dentro do último quadro ({image_width}×{image_height})."
+                    )
+                if key or scroll_y:
+                    raise ValueError("Arraste não aceita tecla nem rolagem.")
             await self._notify(
                 "NotifyPointerMotionAbsolute", "udd",
                 [self._stream_id, logical_x, logical_y],
             )
         if action == "drag":
-            if (
-                to_x is None or to_y is None
-                or isinstance(to_x, bool) or isinstance(to_y, bool)
-                or not 0 <= to_x < image_width or not 0 <= to_y < image_height
-            ):
-                raise ValueError(
-                    f"O destino do arraste precisa estar dentro do último quadro ({image_width}×{image_height})."
-                )
-            if key or scroll_y:
-                raise ValueError("Arraste não aceita tecla nem rolagem.")
             target_x = to_x * logical_width / image_width
             target_y = to_y * logical_height / image_height
             button = BUTTONS["click"]
