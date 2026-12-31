@@ -85,12 +85,13 @@
       const latestRun=cycleRuns[0];
       if(c.state==="planned")actions+='<button class="table-action" data-start="'+c.cycle_number+'">Iniciar</button>';
       if(c.state==="running"){
-        if(latestRun&&["queued","running"].includes(latestRun.state)){
+        const benchmarkActive=latestRun&&["queued","running"].includes(latestRun.state);
+        if(benchmarkActive){
           actions+='<span class="benchmark-run-status">'+(latestRun.state==="queued"?"Benchmark na fila…":"Benchmark em execução…")+'</span>';
         }else{
           actions+='<button class="table-action benchmark-action" data-run="'+c.cycle_number+'">Executar benchmark · 42 casos</button>';
+          actions+='<button class="table-action" data-result="'+c.cycle_number+'">Registrar resultado manual</button>';
         }
-        actions+='<button class="table-action" data-result="'+c.cycle_number+'">Registrar resultado manual</button>';
       }
       if(latestRun&&latestRun.state==="completed"){
         if(latestRun.report_available)actions+='<a class="table-action report-link" href="/api/evolution/runs/'+escapeHtml(latestRun.id)+'/report" target="_blank" rel="noopener">Relatório JSON</a>';
