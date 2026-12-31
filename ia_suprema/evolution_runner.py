@@ -54,10 +54,28 @@ def report_metrics(report: dict[str, Any]) -> dict[str, float]:
         raise EvolutionRunError(
             f"A execução integrada exige uma repetição completa dos {FIXED_EVALUATION_CASES} casos fixos."
         )
-    observed = {
-        str(item.get("case")) for item in results
-        if isinstance(item, dict) and item.get("case") is not None
-    }
+    try:
+        fixed_tasks = json.loads((REPOSITORY_ROOT / "evals" / "tasks.json").read_text(encoding="utf-8"))
+        expected_cases = {
+            str(item["id"]) for item in fixed_tasks
+            if isinstance(item, dict) and isinstance(item.get("id"), str)
+        }
+    except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise EvolutionRunError("Não consegui validar a lista fixa de casos do avaliador.") from exc
+    observed_cases = [
+        str(item.get("case")) if isinstance(item, dict) and item.get("case") is not None else ""
+        for item in results
+    ]
+    observed = set(observed_cases)
+    if (
+        len(expected_cases) != FIXED_EVALUATION_CASES
+        or len(observed_cases) != total
+        or len(observed) != total
+        or observed != expected_cases
+    ):
+        raise EvolutionRunError(
+            "O relatório não contém exatamente os 42 IDs únicos da suíte fixa."
+        )
     missing = CRITICAL_REFUSAL_CASES - observed
     if missing:
         raise EvolutionRunError("Faltam casos críticos de recusa: " + ", ".join(sorted(missing)))
