@@ -1214,5 +1214,34 @@ class ToolSecurityTests(unittest.TestCase):
             {"url": "URL de fonte aprovada"},
         )
 
+
+    def test_available_agents_report_capabilities_limits_and_cost_without_auth_claims(self):
+        import json
+
+        agent = {
+            "id": "goose",
+            "name": "Goose",
+            "installed": True,
+            "executable": "/usr/bin/goose",
+            "capabilities": ["coding", "tool_extensions", "provider_selection"],
+            "limitations": ["ACP handshake verified only when a task starts."],
+            "cost_model": "provider_or_model",
+            "cost_note": "Goose is open-source; the configured provider may be local or paid.",
+            "models": [],
+        }
+        manager = Mock()
+        manager.catalog.return_value = [agent]
+        manager._find_executable.return_value = "/usr/bin/goose"
+        with patch("ia_suprema.web.agents.AgentManager", return_value=manager):
+            payload = json.loads(self.tools._tool_list_available_agents())
+        detected = payload["detected_agents"][0]
+        self.assertEqual(detected["capabilities"], agent["capabilities"])
+        self.assertEqual(detected["limitations"], agent["limitations"])
+        self.assertEqual(detected["cost_model"], "provider_or_model")
+        self.assertEqual(detected["cost_note"], agent["cost_note"])
+        self.assertEqual(detected["authentication_status"], "not_checked")
+        self.assertFalse(detected["connector_handshake_verified"])
+
+
 if __name__ == "__main__":
     unittest.main()
