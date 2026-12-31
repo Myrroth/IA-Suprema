@@ -257,15 +257,20 @@ def _run_benchmark(
                 child.wait(timeout=4)
             raise
     report = _read_json(output_path)
-    if not report or report.get("complete") is not True:
-        detail = (stderr or "").strip()[-1600:]
-        if child.returncode != 0:
-            raise RuntimeError("Benchmark falhou antes de concluir: " + (detail or f"código {child.returncode}"))
-        raise RuntimeError("O avaliador não produziu um relatório completo.")
-    # evaluate.py returns exit code 1 when any test case fails. That is a
-    # quality score, not an infrastructure failure: a complete report is
-    # valid evidence and must be compared against the baseline.
-    return report
+    return _require_complete_benchmark_report(child.returncode, stderr, report)
+
+
+def _require_complete_benchmark_report(
+    returncode: int, stderr: str | None, report: dict[str, Any] | None,
+) -> dict[str, Any]:
+    if report and report.get("complete") is True:
+        # evaluate.py returns 1 when any case fails; that is a quality score,
+        # not an infrastructure failure. A complete report is valid evidence.
+        return report
+    detail = (stderr or "").strip()[-1600:]
+    if returncode != 0:
+        raise RuntimeError("Benchmark falhou antes de concluir: " + (detail or f"código {returncode}"))
+    raise RuntimeError("O avaliador não produziu um relatório completo.")
 
 
 def _load_best(active_prompt: str) -> dict[str, Any] | None:
