@@ -20,7 +20,7 @@ public class MobileAgentService extends Service {
     private static final String CHANNEL_ID = "luma_companion_connection";
     private static final String RESPONSE_CHANNEL_ID = "luma_responses";
     private static final int NOTIFICATION_ID = 7401;
-    private static final int RESPONSE_NOTIFICATION_ID = 7402;
+    private static final int RESPONSE_NOTIFICATION_ID_BASE = 7402;
     private static final long HISTORY_POLL_INTERVAL_MS = 12000;
     private ScheduledExecutorService executor;
     private LumaApi api;
@@ -112,7 +112,7 @@ public class MobileAgentService extends Service {
             String answer = latestAssistantText(messages);
             if (!answer.isEmpty()) {
                 if (MainActivity.isInForeground()) MainActivity.refreshVisibleConversation();
-                else showResponseNotification(answer);
+                else showResponseNotification(answer, currentFingerprint);
             }
         } catch (Exception ignored) {
             // An expired session or temporary network failure is retried on the next poll.
@@ -130,7 +130,7 @@ public class MobileAgentService extends Service {
         return "";
     }
 
-    private void showResponseNotification(String answer) {
+    private void showResponseNotification(String answer, String fingerprint) {
         NotificationManager manager = getSystemService(NotificationManager.class);
         if (manager == null || !manager.areNotificationsEnabled()) return;
         Intent open = new Intent(this, MainActivity.class)
@@ -153,7 +153,8 @@ public class MobileAgentService extends Service {
                 .setAutoCancel(true)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .build();
-        manager.notify(RESPONSE_NOTIFICATION_ID, notification);
+        int notificationId = RESPONSE_NOTIFICATION_ID_BASE + (fingerprint.hashCode() & 0x3fffffff);
+        manager.notify(notificationId, notification);
     }
 
     private Notification buildNotification() {
