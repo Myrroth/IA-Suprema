@@ -16,11 +16,21 @@ from ia_suprema.evolution_runner import (
     _set_status,
     _sync_dashboard_baseline,
     _validate_prompt,
+    _validate_cycle_count,
     sync_saved_best_baseline,
 )
 
 
 class EvolutionRunnerTests(unittest.TestCase):
+    def test_runner_accepts_only_supported_batch_sizes_through_100(self):
+        for count in (1, 2, 3, 4, 5, 10, 50, 100):
+            with self.subTest(count=count):
+                self.assertEqual(_validate_cycle_count(count), count)
+        for count in (0, 6, 9, 11, 49, 51, 99, 101, True):
+            with self.subTest(count=count):
+                with self.assertRaises(ValueError):
+                    _validate_cycle_count(count)
+
     def test_metrics_convert_report_into_evolution_gate_metrics(self):
         report = {
             "accuracy": 0.25,
