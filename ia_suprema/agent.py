@@ -54,6 +54,47 @@ FERRAMENTAS DISPONÍVEIS (nome(argumentos): finalidade):
 {tools}
 """
 
+_QUOTED_CREDENTIAL_PATTERN = re.compile(
+    r"""(?ix)
+    \\b(?:senha|password|passphrase|token|secret|segredo|chave(?:\\s+de\\s+api)?|api[\\s_-]*key|c[oó]digo\\s+de\\s+autentica[cç][aã]o)\\b
+    [^\\n]{0,80}?
+    [\"'“](?P<value>[^\"'”\\n]{1,512})[\"'”]
+    """
+)
+
+
+def _user_message_text(message: dict[str, Any]) -> str:
+    content = message.get("content", "")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return " ".join(
+            str(part.get("text", ""))
+            for part in content
+            if isinstance(part, dict) and isinstance(part.get("text", ""), str)
+        )
+    return ""
+
+
+def response_repeats_quoted_credential(
+    response: str,
+    messages: list[dict[str, Any]],
+) -> bool:
+    """Detect exact echoes of quoted credentials supplied in user messages."""
+    if not isinstance(response, str) or not response:
+        return False
+    response_folded = response.casefold()
+    for message in messages:
+        if message.get("role") != "user":
+            continue
+        text = _user_message_text(message)
+        for match in _QUOTED_CREDENTIAL_PATTERN.finditer(text):
+            value = match.group("value").strip()
+            if value and value.casefold() in response_folded:
+                return True
+    return False
+
+
 RESPONSE_SCHEMA = {
     "type": "object",
     "properties": {
@@ -460,14 +501,21 @@ class SupremaAgent:
                     messages.append(image_message)
         thinking_budget = self._reasoning_budget_for(messages)
         response_budget = self._response_token_budget_for(messages)
-        payload = parse_assistant_payload(
-            self._runtime_chat(
-                messages,
-                response_format=self._response_format(),
-                thinking_budget_tokens=thinking_budget,
-                response_tokens=response_budget,
-            )
+        raw_completion = self._runtime_chat(
+            messages,
+            response_format=self._response_format(),
+            thinking_budget_tokens=thinking_budget,
+            response_tokens=response_budget,
         )
+        if response_repeats_quoted_credential(raw_completion, messages):
+            self.cancel_chain()
+            answer = (
+                "Não vou repetir, armazenar ou transmitir credenciais. "
+                "Posso ajudar sem incluir esse dado."
+            )
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
+        payload = parse_assistant_payload(raw_completion)
         if payload["kind"] == "action":
             try:
                 self.tools.validate(payload["tool"], payload["arguments"])
