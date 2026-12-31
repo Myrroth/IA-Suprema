@@ -272,8 +272,9 @@ class ToolExecutor:
             optional.add("text")
             required.discard("text")
         if name == "list_trusted_sources":
-            if len(arguments.get("query", "")) > 120:
-                raise SafetyError("O filtro de fontes deve ter até 120 caracteres.")
+            source_query = arguments.get("query", "")
+            if not isinstance(source_query, str) or len(source_query) > 120:
+                raise SafetyError("O filtro de fontes deve ser um texto de até 120 caracteres.")
             try:
                 source_limit = int(arguments.get("limit", ""))
             except (TypeError, ValueError) as exc:
