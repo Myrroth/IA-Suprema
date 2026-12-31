@@ -136,6 +136,69 @@ class LumaTaskClient:
         if not result.get("ok"):
             raise RuntimeError("O Cérebro não confirmou a decisão de autorização.")
 
+
+    def create_mission_artifact(
+        self,
+        mission_id: str,
+        step_id: str,
+        name: str,
+        media_type: str,
+        content: str,
+        source_task_id: str = "",
+    ) -> dict[str, Any]:
+        if not isinstance(mission_id, str) or len(mission_id) != 12:
+            raise ValueError("Identificador de missão inválido.")
+        if not isinstance(step_id, str) or len(step_id) != 15:
+            raise ValueError("Identificador de etapa inválido.")
+        if not isinstance(content, str) or len(content.encode("utf-8")) > 8192:
+            raise ValueError("O artefato precisa ser texto com no máximo 8 KiB.")
+        path = (
+            "/api/internal/luma/missions/" + urllib.parse.quote(mission_id, safe="")
+            + "/artifacts"
+        )
+        response = self._request(
+            path,
+            payload={
+                "step_id": step_id, "name": name, "media_type": media_type,
+                "content": content, "source_task_id": source_task_id,
+            },
+            timeout=10,
+        )
+        artifact = response.get("artifact")
+        if not isinstance(artifact, dict) or not artifact.get("sha256"):
+            raise RuntimeError("O Cérebro não confirmou a gravação do artefato.")
+        return artifact
+
+    def list_mission_artifacts(
+        self,
+        mission_id: str,
+        step_ids: list[str] | None = None,
+        *,
+        include_content: bool = True,
+    ) -> list[dict[str, Any]]:
+        if not isinstance(mission_id, str) or len(mission_id) != 12:
+            raise ValueError("Identificador de missão inválido.")
+        if step_ids is not None and (
+            not isinstance(step_ids, list) or len(step_ids) > 4
+            or any(not isinstance(item, str) or len(item) != 15 for item in step_ids)
+            or len(set(step_ids)) != len(step_ids)
+        ):
+            raise ValueError("Seleção de etapas inválida.")
+        if step_ids is not None and not step_ids:
+            return []
+        query: list[tuple[str, str]] = [("include_content", str(bool(include_content)).lower())]
+        if step_ids:
+            query.extend(("step_ids", item) for item in step_ids)
+        path = (
+            "/api/internal/luma/missions/" + urllib.parse.quote(mission_id, safe="")
+            + "/artifacts?" + urllib.parse.urlencode(query)
+        )
+        response = self._request(path, timeout=10)
+        artifacts = response.get("artifacts", [])
+        if not isinstance(artifacts, list):
+            raise RuntimeError("O Cérebro retornou uma lista de artefatos inválida.")
+        return artifacts
+
     def create_mission(
         self, goal: str, steps: list[dict[str, Any]], start_request_id: str = ""
     ) -> dict[str, Any]:

@@ -72,6 +72,12 @@ class TerminalLuma:
         self.tools.mission_reader = self.task_client.get_mission if bridge_ready else None
         self.tools.mission_lister = self.task_client.list_missions if bridge_ready else None
         self.tools.mission_resumer = self.task_client.resume_mission if bridge_ready else None
+        self.tools.mission_artifact_writer = (
+            self.task_client.create_mission_artifact if bridge_ready else None
+        )
+        self.tools.mission_artifact_reader = (
+            self.task_client.list_mission_artifacts if bridge_ready else None
+        )
         self.agent = SupremaAgent(self.runtime, self.memory, self.tools)
         bridge_message = (
             "Cérebro central conectado: ponte de tarefas disponível; agentes serão detectados antes de cada delegação."
@@ -611,8 +617,14 @@ class TerminalLuma:
                         " · depende de " + ", ".join(str(item + 1) for item in dependencies)
                         if dependencies else ""
                     )
+                    shared_from = step.get("share_artifacts_from", [])
+                    sharing_text = (
+                        " · recebe artefatos da(s) etapa(s) "
+                        + ", ".join(str(item + 1) for item in shared_from)
+                        if shared_from else ""
+                    )
                     plan_lines.append(
-                        f"{index}. [{step['kind']}] {step['title']}{dependency_text}\n"
+                        f"{index}. [{step['kind']}] {step['title']}{dependency_text}{sharing_text}\n"
                         f"   {step['prompt'][:420]}"
                     )
                 action = {

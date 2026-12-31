@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -104,6 +106,21 @@ class SharedMemoryStore:
                     UNIQUE(mission_id,position)
                 );
                 CREATE INDEX IF NOT EXISTS mission_steps_order_idx ON mission_steps(mission_id,position);
+                CREATE TABLE IF NOT EXISTS mission_artifacts(
+                    id TEXT PRIMARY KEY,
+                    mission_id TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE,
+                    step_id TEXT NOT NULL REFERENCES mission_steps(id) ON DELETE CASCADE,
+                    name TEXT NOT NULL,
+                    media_type TEXT NOT NULL,
+                    sha256 TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    content TEXT NOT NULL,
+                    source_task_id TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(step_id,name,sha256)
+                );
+                CREATE INDEX IF NOT EXISTS mission_artifacts_step_idx
+                    ON mission_artifacts(mission_id,step_id,created_at);
                 CREATE TABLE IF NOT EXISTS mission_events(
                     id INTEGER PRIMARY KEY AUTOINCREMENT, mission_id TEXT NOT NULL,
                     step_id TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, payload TEXT NOT NULL,
@@ -141,6 +158,14 @@ class SharedMemoryStore:
                     ON mission_resume_requests(mission_id)
                     WHERE state IN ('pending','running');
             """)
+            # Additive migration for databases created before explicit artifact sharing.
+            step_columns = {
+                str(row["name"]) for row in db.execute("PRAGMA table_info(mission_steps)")
+            }
+            if "share_artifacts_from" not in step_columns:
+                db.execute(
+                    "ALTER TABLE mission_steps ADD COLUMN share_artifacts_from TEXT NOT NULL DEFAULT '[]'"
+                )
         if self.database.exists():
             os.chmod(self.database, 0o600)
 
@@ -347,10 +372,13 @@ class SharedMemoryStore:
             raise ValueError("Uma missão precisa ter entre 1 e 8 etapas.")
         normalized: list[dict[str, Any]] = []
         for index, raw in enumerate(steps):
-            if not isinstance(raw, dict) or set(raw) - {"title", "prompt", "kind", "depends_on"}:
+            if not isinstance(raw, dict) or set(raw) - {
+                "title", "prompt", "kind", "depends_on", "share_artifacts_from"
+            }:
                 raise ValueError(f"Formato inválido na etapa {index + 1}.")
             title, prompt = raw.get("title"), raw.get("prompt")
             kind, dependencies = raw.get("kind", "implementation"), raw.get("depends_on", [])
+            shared_from = raw.get("share_artifacts_from", [])
             if not isinstance(title, str) or not 1 <= len(title.strip()) <= 120:
                 raise ValueError(f"O título da etapa {index + 1} deve ter de 1 a 120 caracteres.")
             if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 4000:
@@ -363,9 +391,26 @@ class SharedMemoryStore:
                 raise ValueError(f"As dependências da etapa {index + 1} devem apontar para etapas anteriores.")
             if len(set(dependencies)) != len(dependencies):
                 raise ValueError(f"A etapa {index + 1} contém dependências duplicadas.")
+            if not isinstance(shared_from, list) or len(shared_from) > 4:
+                raise ValueError(
+                    f"A etapa {index + 1} pode compartilhar artefatos de até quatro etapas anteriores."
+                )
+            if any(
+                isinstance(item, bool) or not isinstance(item, int)
+                or item < 0 or item >= index or item not in dependencies
+                for item in shared_from
+            ):
+                raise ValueError(
+                    f"share_artifacts_from da etapa {index + 1} deve ser um subconjunto "
+                    "único das dependências anteriores."
+                )
+            if len(set(shared_from)) != len(shared_from):
+                raise ValueError(
+                    f"A etapa {index + 1} contém etapas de compartilhamento duplicadas."
+                )
             normalized.append({
                 "title": title.strip(), "prompt": prompt.strip(), "kind": kind,
-                "depends_on": dependencies,
+                "depends_on": dependencies, "share_artifacts_from": shared_from,
             })
         if start_request_id and (
             not isinstance(start_request_id, str) or len(start_request_id) != 12
@@ -379,12 +424,13 @@ class SharedMemoryStore:
             )
             for index, step in enumerate(normalized):
                 db.execute(
-                    "INSERT INTO mission_steps(id,mission_id,position,title,prompt,kind,depends_on) "
-                    "VALUES(?,?,?,?,?,?,?)",
+                    "INSERT INTO mission_steps(id,mission_id,position,title,prompt,kind,depends_on,share_artifacts_from) "
+                    "VALUES(?,?,?,?,?,?,?,?)",
                     (
                         f"{mission_id}-{index + 1:02d}", mission_id, index,
                         step["title"], step["prompt"], step["kind"],
                         json.dumps(step["depends_on"]),
+                        json.dumps(step["share_artifacts_from"]),
                     ),
                 )
             db.execute(
@@ -403,6 +449,151 @@ class SharedMemoryStore:
                     )
         return self.mission(mission_id) or {}
 
+
+    @staticmethod
+    def _validate_mission_artifact_content(content: str) -> tuple[bytes, str]:
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("O conteúdo do artefato está vazio.")
+        try:
+            raw = content.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError("O artefato contém caracteres que não podem ser codificados em UTF-8.") from exc
+        if len(raw) > 8192:
+            raise ValueError("Cada artefato compartilhado pode ter no máximo 8 KiB.")
+        patterns = (
+            r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
+            r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,})\b",
+            r"\bAKIA[0-9A-Z]{16}\b",
+            r"(?i)\bauthorization\s*:\s*bearer\s+[A-Za-z0-9._~+/=-]{20,}",
+            r"(?i)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|client[_-]?secret|secret[_-]?key|aws_secret_access_key)\s*[:=]\s*['\"]?[A-Za-z0-9_./+=-]{16,}",
+        )
+        if any(re.search(pattern, content) for pattern in patterns):
+            raise ValueError(
+                "O artefato parece conter uma credencial ou chave privada; remova o segredo antes de compartilhar."
+            )
+        return raw, hashlib.sha256(raw).hexdigest()
+
+    def add_mission_artifact(
+        self,
+        mission_id: str,
+        step_id: str,
+        name: str,
+        media_type: str,
+        content: str,
+        source_task_id: str = "",
+    ) -> dict[str, Any]:
+        if not isinstance(mission_id, str) or not re.fullmatch(r"[a-f0-9]{12}", mission_id):
+            raise ValueError("Identificador de missão inválido.")
+        if not isinstance(step_id, str) or not re.fullmatch(r"[a-f0-9]{12}-[0-9]{2}", step_id):
+            raise ValueError("Identificador de etapa inválido.")
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", name):
+            raise ValueError("Nome de artefato inválido; use apenas letras, números, ponto, hífen e sublinhado.")
+        allowed_types = {"text/plain", "text/x-diff", "application/json"}
+        if not isinstance(media_type, str) or media_type not in allowed_types:
+            raise ValueError("Tipo de artefato não permitido.")
+        if source_task_id and (
+            not isinstance(source_task_id, str) or not re.fullmatch(r"[a-f0-9]{12}", source_task_id)
+        ):
+            raise ValueError("Identificador da tarefa de origem inválido.")
+        raw, digest = self._validate_mission_artifact_content(content)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute(
+                "SELECT 1 FROM mission_steps WHERE id=? AND mission_id=?",
+                (step_id, mission_id),
+            ).fetchone() is None:
+                raise ValueError("A etapa não pertence à missão informada.")
+            existing = db.execute(
+                "SELECT * FROM mission_artifacts WHERE step_id=? AND name=? AND sha256=?",
+                (step_id, name, digest),
+            ).fetchone()
+            if existing is not None:
+                return {key: existing[key] for key in (
+                    "id", "mission_id", "step_id", "name", "media_type",
+                    "sha256", "size_bytes", "source_task_id", "created_at",
+                )}
+            step_count = int(db.execute(
+                "SELECT COUNT(*) FROM mission_artifacts WHERE step_id=?", (step_id,)
+            ).fetchone()[0])
+            mission_rows = db.execute(
+                "SELECT COUNT(*),COALESCE(SUM(size_bytes),0) FROM mission_artifacts WHERE mission_id=?",
+                (mission_id,),
+            ).fetchone()
+            if step_count >= 4:
+                raise ValueError("Cada etapa pode publicar no máximo quatro artefatos.")
+            if int(mission_rows[0]) >= 24 or int(mission_rows[1]) + len(raw) > 96 * 1024:
+                raise ValueError("A missão atingiu o limite de artefatos (24 itens / 96 KiB).")
+            artifact_id = uuid.uuid4().hex[:12]
+            db.execute(
+                "INSERT INTO mission_artifacts("
+                "id,mission_id,step_id,name,media_type,sha256,size_bytes,content,source_task_id"
+                ") VALUES(?,?,?,?,?,?,?,?,?)",
+                (
+                    artifact_id, mission_id, step_id, name, media_type,
+                    digest, len(raw), content, source_task_id,
+                ),
+            )
+            db.execute(
+                "INSERT INTO mission_events(mission_id,step_id,kind,payload) VALUES(?,?,?,?)",
+                (
+                    mission_id, step_id, "artifact_created",
+                    json.dumps({
+                        "artifact_id": artifact_id, "name": name,
+                        "media_type": media_type, "sha256": digest,
+                        "size_bytes": len(raw), "source_task_id": source_task_id,
+                    }, ensure_ascii=False),
+                ),
+            )
+            row = db.execute(
+                "SELECT id,mission_id,step_id,name,media_type,sha256,size_bytes,source_task_id,created_at "
+                "FROM mission_artifacts WHERE id=?", (artifact_id,),
+            ).fetchone()
+        return dict(row)
+
+    def list_mission_artifacts(
+        self,
+        mission_id: str,
+        step_ids: list[str] | None = None,
+        *,
+        include_content: bool = True,
+    ) -> list[dict[str, Any]]:
+        if not isinstance(mission_id, str) or not re.fullmatch(r"[a-f0-9]{12}", mission_id):
+            raise ValueError("Identificador de missão inválido.")
+        if step_ids is not None and (
+            not isinstance(step_ids, list) or len(step_ids) > 4
+            or any(
+                not isinstance(item, str)
+                or not re.fullmatch(r"[a-f0-9]{12}-[0-9]{2}", item)
+                for item in step_ids
+            )
+            or len(set(step_ids)) != len(step_ids)
+        ):
+            raise ValueError("A seleção de etapas de origem é inválida.")
+        columns = (
+            "id,mission_id,step_id,name,media_type,sha256,size_bytes,source_task_id,created_at,content"
+            if include_content else
+            "id,mission_id,step_id,name,media_type,sha256,size_bytes,source_task_id,created_at"
+        )
+        with self._connect() as db:
+            if db.execute("SELECT 1 FROM missions WHERE id=?", (mission_id,)).fetchone() is None:
+                raise ValueError("Missão não encontrada.")
+            if step_ids is None:
+                rows = db.execute(
+                    f"SELECT {columns} FROM mission_artifacts WHERE mission_id=? "
+                    "ORDER BY step_id,created_at,id LIMIT 24",
+                    (mission_id,),
+                ).fetchall()
+            elif not step_ids:
+                return []
+            else:
+                placeholders = ",".join("?" for _ in step_ids)
+                rows = db.execute(
+                    f"SELECT {columns} FROM mission_artifacts WHERE mission_id=? "
+                    f"AND step_id IN ({placeholders}) ORDER BY step_id,created_at,id LIMIT 24",
+                    (mission_id, *step_ids),
+                ).fetchall()
+        return [dict(row) for row in rows]
+
     def mission(self, mission_id: str) -> dict[str, Any] | None:
         with self._connect() as db:
             row = db.execute("SELECT * FROM missions WHERE id=?", (mission_id,)).fetchone()
@@ -417,11 +608,26 @@ class SharedMemoryStore:
                 "SELECT step_id,kind,payload,created_at FROM mission_events WHERE mission_id=? ORDER BY id",
                 (mission_id,),
             ).fetchall()
+            artifact_rows = db.execute(
+                "SELECT step_id,id,name,media_type,sha256,size_bytes,source_task_id,created_at "
+                "FROM mission_artifacts WHERE mission_id=? ORDER BY step_id,created_at,id",
+                (mission_id,),
+            ).fetchall()
+        artifact_map: dict[str, list[dict[str, Any]]] = {}
+        for artifact in artifact_rows:
+            artifact_map.setdefault(str(artifact["step_id"]), []).append({
+                key: artifact[key] for key in (
+                    "id", "name", "media_type", "sha256", "size_bytes",
+                    "source_task_id", "created_at",
+                )
+            })
         result["plan"] = json.loads(result.pop("plan_json"))
         result["steps"] = []
         for item in step_rows:
             step = dict(item)
             step["depends_on"] = json.loads(step["depends_on"])
+            step["share_artifacts_from"] = json.loads(step.get("share_artifacts_from") or "[]")
+            step["artifacts"] = artifact_map.get(str(step["id"]), [])
             result["steps"].append(step)
         result["events"] = [
             {**dict(item), "payload": json.loads(item["payload"])}
