@@ -215,7 +215,7 @@
     const o=state.overview||{},done=(o.accepted||0)+(o.rejected||0)+(o.inconclusive||0);
     $("#approvalRate").textContent=done?((o.accepted||0)/done*100).toLocaleString("pt-BR",{maximumFractionDigits:1})+"%":"—";
     $("#inconclusiveRate").textContent=o.inconclusive||0;
-    const keys=["accuracy_pct","tool_accuracy_pct","factual_accuracy_pct","latency_p50_ms","latency_p95_ms","peak_memory_mib","wer_pct","cer_pct"];
+    const keys=["accuracy_pct","tool_accuracy_pct","tool_argument_accuracy_pct","factual_accuracy_pct","latency_p50_ms","latency_p95_ms","peak_memory_mib","wer_pct","cer_pct"];
     const samples=state.cycles.filter(c=>c.state==="accepted"||c.state==="rejected").map(c=>c.candidate_metrics||{});
     const rows=keys.map(key=>{const values=samples.map(x=>x[key]).filter(x=>typeof x==="number");if(!values.length)return null;return{key,avg:values.reduce((a,b)=>a+b,0)/values.length,n:values.length};}).filter(Boolean);
     $("#qualityMetrics").innerHTML=rows.length?rows.map(r=>'<div class="metric-line"><span>'+escapeHtml(r.key)+'</span><b>'+r.avg.toLocaleString("pt-BR",{maximumFractionDigits:2})+'</b><small>Média simples · '+r.n+' resultados no histórico carregado</small></div>').join(""):'<div class="empty-state">Nenhuma métrica registrada nos ciclos avaliados.</div>';
