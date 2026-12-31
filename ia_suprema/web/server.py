@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import base64
 import binascii
+import fcntl
 import hashlib
 import hmac
 import ipaddress
@@ -498,42 +499,51 @@ def create_app(
 
     @app.post("/api/evolution/runner/start", dependencies=[Depends(require_login)])
     async def evolution_runner_start(payload: EvolutionRunnerPayload):
-        current = evolution_runner_snapshot()
-        if current.get("active"):
-            raise HTTPException(status_code=409, detail="O executor autônomo já está em execução.")
-        repository_root = Path(__file__).resolve().parents[2]
-        runner_script = repository_root / "scripts" / "run_evolution.py"
-        if not runner_script.is_file():
-            raise HTTPException(status_code=503, detail="Executor autônomo não encontrado nesta instalação. Atualize o repositório.")
         evolution_dir = APP_DATA_DIR / "evolution"
         evolution_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(evolution_dir, 0o700)
-        log_path = evolution_dir / "runner.log"
-        log_handle = log_path.open("ab")
-        try:
-            process = subprocess.Popen(
-                [sys.executable, str(runner_script), "--max-cycles", str(payload.max_cycles)],
-                cwd=repository_root, stdin=subprocess.DEVNULL,
-                stdout=log_handle, stderr=subprocess.STDOUT,
-                close_fds=True, start_new_session=True,
-            )
-        except OSError as exc:
-            raise HTTPException(status_code=503, detail=f"Não foi possível iniciar o executor: {exc}") from exc
-        finally:
-            log_handle.close()
-        app.state.evolution_process = process
-        status = evolution_runner_snapshot()
-        previous_pid = status.get("pid")
-        status.update({
-            "pid": process.pid,
-            "cycles_requested": payload.max_cycles,
-            "log_path": str(log_path),
-        })
-        if previous_pid != process.pid:
-            status["state"] = "starting"
-            status["message"] = "Iniciando executor autônomo."
-        save_evolution_runner_status(status)
-        return {**status, "active": process.poll() is None}
+        # Serialize concurrent start requests before creating the worker process.
+        with (evolution_dir / "runner-start.lock").open("a+b") as start_lock:
+            try:
+                fcntl.flock(start_lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise HTTPException(status_code=409, detail="A inicialização do executor já está em andamento.") from exc
+            try:
+                current = evolution_runner_snapshot()
+                if current.get("active"):
+                    raise HTTPException(status_code=409, detail="O executor autônomo já está em execução.")
+                repository_root = Path(__file__).resolve().parents[2]
+                runner_script = repository_root / "scripts" / "run_evolution.py"
+                if not runner_script.is_file():
+                    raise HTTPException(status_code=503, detail="Executor autônomo não encontrado nesta instalação. Atualize o repositório.")
+                log_path = evolution_dir / "runner.log"
+                log_handle = log_path.open("ab")
+                try:
+                    process = subprocess.Popen(
+                        [sys.executable, str(runner_script), "--max-cycles", str(payload.max_cycles)],
+                        cwd=repository_root, stdin=subprocess.DEVNULL,
+                        stdout=log_handle, stderr=subprocess.STDOUT,
+                        close_fds=True, start_new_session=True,
+                    )
+                except OSError as exc:
+                    raise HTTPException(status_code=503, detail=f"Não foi possível iniciar o executor: {exc}") from exc
+                finally:
+                    log_handle.close()
+                app.state.evolution_process = process
+                status = evolution_runner_snapshot()
+                previous_pid = status.get("pid")
+                status.update({
+                    "pid": process.pid,
+                    "cycles_requested": payload.max_cycles,
+                    "log_path": str(log_path),
+                })
+                if previous_pid != process.pid:
+                    status["state"] = "starting"
+                    status["message"] = "Iniciando executor autônomo."
+                save_evolution_runner_status(status)
+                return {**status, "active": process.poll() is None}
+            finally:
+                fcntl.flock(start_lock.fileno(), fcntl.LOCK_UN)
 
     @app.post("/api/evolution/runner/stop", dependencies=[Depends(require_login)])
     async def evolution_runner_stop():
