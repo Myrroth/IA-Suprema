@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import sqlite3
 import uuid
 from pathlib import Path
@@ -288,7 +289,17 @@ class ConversationMemory:
         """Backward-compatible alias for clearing only the active context."""
         self.clear_active()
 
+    @staticmethod
+    def _clean_conversation_title(value: str, *, limit: int = 88) -> str:
+        clean = " ".join(str(value or "").split())
+        if not clean or re.fullmatch(r"[0-9a-f]{20,}", clean, flags=re.IGNORECASE):
+            return ""
+        if len(clean) > limit:
+            return clean[:limit].rstrip(" .") + "…"
+        return clean
+
     def conversations(self, limit: int = 30) -> list[dict[str, Any]]:
+        """List archived chats with human-readable titles, repairing legacy opaque titles."""
         limit = min(100, max(1, int(limit)))
         with self._connect() as connection:
             rows = connection.execute(
@@ -296,7 +307,49 @@ class ConversationMemory:
                 "FROM archived_conversations ORDER BY ended_at DESC, rowid DESC LIMIT ?",
                 (limit,),
             ).fetchall()
-        return [dict(row) for row in rows]
+            result: list[dict[str, Any]] = []
+            for row in rows:
+                item = dict(row)
+                title = self._clean_conversation_title(str(item.get("title") or ""))
+                if not title:
+                    first = connection.execute(
+                        "SELECT content FROM archived_messages "
+                        "WHERE conversation_id=? AND role='user' ORDER BY id LIMIT 1",
+                        (item["id"],),
+                    ).fetchone()
+                    title = self._clean_conversation_title(
+                        str(first["content"]) if first else ""
+                    )
+                    if not title:
+                        title = "Conversa de " + str(item.get("ended_at") or "data desconhecida")
+                    connection.execute(
+                        "UPDATE archived_conversations SET title=? WHERE id=?",
+                        (title, item["id"]),
+                    )
+                item["title"] = title
+                result.append(item)
+        return result
+
+    def delete_conversation(self, conversation_id: str) -> bool:
+        """Permanently remove one archived conversation and its transcript."""
+        if not isinstance(conversation_id, str) or not 1 <= len(conversation_id) <= 80:
+            raise ValueError("Identificador de conversa inválido.")
+        with self._connect() as connection:
+            exists = connection.execute(
+                "SELECT 1 FROM archived_conversations WHERE id=?",
+                (conversation_id,),
+            ).fetchone()
+            if exists is None:
+                return False
+            connection.execute(
+                "DELETE FROM archived_messages WHERE conversation_id=?",
+                (conversation_id,),
+            )
+            connection.execute(
+                "DELETE FROM archived_conversations WHERE id=?",
+                (conversation_id,),
+            )
+        return True
 
     def archived_chat_history(self, conversation_id: str, limit: int = 300) -> list[dict[str, str]]:
         if not isinstance(conversation_id, str) or not 1 <= len(conversation_id) <= 80:
