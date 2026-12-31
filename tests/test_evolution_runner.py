@@ -286,6 +286,23 @@ class EvolutionRunnerTests(unittest.TestCase):
             "O campo kind faz parte do esquema real.",
         )
 
+    def test_cycle_16_protocol_assignment_without_the_word_field_is_rejected(self):
+        cycle_16 = (
+            "A falha está no pipeline de response_format para tool_call. "
+            "A solução é gerar message ou action conforme a intenção, mas com "
+            "'protocolo' definido como 'action' ou 'message'."
+        )
+        with self.assertRaisesRegex(ValueError, "protocolo"):
+            _validate_proposal_text(
+                cycle_16,
+                "Inclua o protocolo definido como action ou message na saída.",
+                "A nova regra define explicitamente o protocolo.",
+            )
+        _validate_schema_claims(
+            "O protocolo de comunicação atual já distingue message e action; "
+            "não é necessário adicionar um campo."
+        )
+
     def test_negated_unknown_field_is_not_rejected_as_a_schema_claim(self):
         _validate_schema_claims("O campo 'protocolo' não existe; use somente kind.")
 
@@ -308,6 +325,70 @@ class EvolutionRunnerTests(unittest.TestCase):
             "Resumir o contexto da conversa e confirmar o objetivo antes de planejar uma sequência de passos.",
             previous,
         ))
+
+    def test_cycle_18_response_format_tool_call_rewording_is_a_duplicate(self):
+        cycle_12 = (
+            "O modelo gera mensagens de texto em vez de action JSON estruturado; "
+            "a solução força JSON para message ou action nas ferramentas e remove texto livre."
+        )
+        cycle_13 = (
+            "O modelo prioriza texto livre em vez da especificação de protocolo para ferramentas; "
+            "a solução força JSON strict message ou action independentemente do contexto."
+        )
+        cycle_18 = (
+            "A falha está na lógica de priorização do response_format, que escolhe "
+            "message ou action como strings genéricas em vez de um formato de comando JSON "
+            "explícito, ignorando a sintaxe de tool_call quando o contexto é execução de ferramenta."
+        )
+        previous = [
+            {"area": "tools", "hypothesis": cycle_12},
+            {"area": "reasoning", "hypothesis": cycle_13},
+        ]
+        self.assertTrue(_repeats_previous_strategy(cycle_18, previous))
+
+        # The same mechanism must still be recognized when "priorizar texto livre"
+        # is paraphrased as choosing generic strings.
+        paraphrase = (
+            "Para corrigir chamadas de ferramentas, exigir saída estruturada JSON "
+            "com message ou action, em vez de strings genéricas no response format."
+        )
+        self.assertTrue(_repeats_previous_strategy(paraphrase, previous))
+
+    def test_three_repeated_proposals_are_discarded_without_a_valid_candidate(self):
+        import json
+
+        baseline = {
+            "complete": True, "accuracy": 15 / 42, "total_cases": 42,
+            "diagnostics": {"action_cases": 28, "action_tool_intent_matches": 16,
+                            "action_argument_intent_matches": 15},
+            "resource_metrics": {"peak_inference_process_rss_mib": 1700},
+            "results": [],
+        }
+        previous = [{
+            "area": "tools",
+            "hypothesis": (
+                "Forçar JSON estruturado para distinguir message de action "
+                "em chamadas de ferramentas, removendo texto livre."
+            ),
+        }]
+        repeated = {
+            "hypothesis": (
+                "Usar response_format para escolher message ou action em tool_call "
+                "em vez de strings genéricas."
+            ),
+            "rules": (
+                "Priorize o formato JSON explícito para chamadas de ferramentas."
+            ),
+            "rationale": "A proposta altera a seleção do formato de saída.",
+        }
+        area = {"id": "tools", "name": "Uso de ferramentas", "focus": "Escolha e execução correta de ferramentas."}
+        with patch(
+            "ia_suprema.evolution_runner.request_model",
+            side_effect=[json.dumps(repeated)] * 3,
+        ) as request:
+            with self.assertRaisesRegex(ValueError, "três tentativas"):
+                _propose("http://127.0.0.1:12345", area, baseline, "", previous, 256)
+        self.assertEqual(request.call_count, 3)
 
     def test_exact_cycle_15_proposal_is_rejected_as_a_repeat_of_cycles_12_and_13(self):
         cycle_12 = (
