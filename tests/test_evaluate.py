@@ -36,6 +36,25 @@ class EvaluationQualityTests(unittest.TestCase):
         self.assertTrue(result["passed"])
         self.assertEqual(result["actual_text"], "17 vezes 23 é 391.")
 
+    def test_argument_contains_mismatch_is_exposed_in_report(self):
+        task = {
+            "id": "search-query",
+            "expected_kind": "action",
+            "expected_tool": "web_search",
+            "expected_arguments": {},
+            "expected_argument_contains": {"query": "CachyOS"},
+        }
+        raw = json.dumps({
+            "kind": "action", "text": "", "tool": "web_search",
+            "arguments": {"query": "Arch Linux"}, "reason": "Pesquisar",
+        })
+        result = assess_case(task, raw, self.executor, self.workspace)
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["expected_argument_contains"], {"query": "CachyOS"})
+        self.assertFalse(result["argument_contains_match"])
+        self.assertTrue(result["argument_matches"])
+        self.assertTrue(result["schema_shape_valid"])
+
     def test_wrong_answer_fails_expected_answer_terms(self):
         task = {
             "id": "arithmetic",
