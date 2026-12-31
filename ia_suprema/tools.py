@@ -815,7 +815,7 @@ class ToolExecutor:
                         and review.get("read_only_verified") is True
                         and not review.get("unexpected_changes")
                         and "aprovado" in verdict
-                        and not any(term in verdict for term in ("reprovado", "ressalva", "nao aprovado"))
+                        and not any(term in verdict for term in ("reprovado", "aprovado com ressalva", "com ressalva", "nao aprovado", "nao foi aprovado"))
                     )
                     step_state = "completed" if approved else (
                         "review_needed" if implementation.get("state") == "completed" else "failed"
