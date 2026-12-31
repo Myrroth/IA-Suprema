@@ -39,6 +39,18 @@ public class MainActivity extends Activity {
     private EditText composer;
     private TextView status;
     private Button connectButton;
+    private static volatile MainActivity foregroundActivity;
+
+    public static boolean isInForeground() { return foregroundActivity != null; }
+
+    public static void refreshVisibleConversation() {
+        MainActivity activity = foregroundActivity;
+        if (activity != null) {
+            activity.runOnUiThread(() -> {
+                if (activity.messageList != null) activity.loadHistory();
+            });
+        }
+    }
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -393,6 +405,21 @@ public class MainActivity extends Activity {
         view.setTextColor(Color.rgb(229, 252, 255));
         view.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(23, 55, 67)));
         return view;
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        foregroundActivity = this;
+    }
+
+    @Override protected void onStop() {
+        if (foregroundActivity == this) foregroundActivity = null;
+        super.onStop();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (messageList != null) loadHistory();
     }
 
     @Override protected void onDestroy() {

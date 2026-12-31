@@ -7,6 +7,7 @@ O companion Android nativo mantém o chat compartilhado com o cérebro Luma do n
 - App Android (Java, min SDK 26, target SDK 35) com chat, histórico, seletor de arquivos do Storage Access Framework e API HTTPS do servidor local.
 - Pareamento autenticado pelo login web existente; token aleatório exclusivo do dispositivo, armazenado criptografado com AES-GCM no Android Keystore. O notebook persiste somente SHA-256 do token.
 - Serviço de primeiro plano remoteMessaging, iniciado pelo usuário, com notificação persistente e botão para parar.
+- Notificações de novas respostas da Luma quando o companion está em segundo plano, com deduplicação local e acesso ao chat completo ao tocar no aviso.
 - Heartbeat, fila de comandos por aparelho, resultados, revogação e expiração; comandos atrasados não são repetidos automaticamente.
 - Acessibilidade Android para iniciar app por pacote, navegação global, clique em um único texto acessível, digitar em campo editável já focado e leitura da árvore acessível da janela atual.
 - Notification Listener separado para ler notificações ativas quando o usuário habilita o acesso nas Configurações do Android.
@@ -20,7 +21,7 @@ O companion Android nativo mantém o chat compartilhado com o cérebro Luma do n
 4. Mantenha notebook e celular na mesma rede Wi-Fi privada.
 5. Abra o app. Informe https://cachyos-x8664.local:8443 (ou o hostname HTTPS presente no certificado do servidor) e a senha atual do serviço web.
 6. Toque em Conectar e parear. O token é guardado no Android Keystore e não é mostrado novamente.
-7. Toque em Ativar conexão contínua. O Android exibirá uma notificação persistente enquanto o companion estiver ativo.
+7. Toque em Ativar conexão contínua e permita notificações. O Android exibirá uma notificação persistente enquanto o companion estiver ativo e avisará quando chegar uma nova resposta enquanto o app estiver em segundo plano.
 8. No chat, toque em **Anexar** para escolher uma imagem, documento, áudio ou vídeo pelo seletor seguro do Android. Você pode escrever uma instrução junto com o arquivo; o envio usa a sessão HTTPS já autenticada.
 9. Toque em Acessibilidade e habilite Acessibilidade da Luma na lista de serviços instalados.
 10. Opcionalmente, toque em Notificações e habilite o listener da Luma para leitura de notificações.
@@ -57,7 +58,7 @@ Para PDF, áudio e vídeo, execute `bash scripts/install_arch.sh` para instalar 
 - O APK nativo permite selecionar um arquivo por mensagem com Storage Access Framework; o URI só é lido durante o envio e não recebe permissão persistente. A validação do servidor continua obrigatória: 16 MiB por arquivo e 8 MiB para imagens. Para formatos ou arquivos que o seletor nativo não exponha, o navegador Android em `/mobile` continua disponível.
 - Comandos remotos só chegam enquanto o serviço foreground está ativo e o celular alcança o notebook.
 - Sessão do chat web expira conforme a política do servidor; o usuário deve autenticar novamente no app para voltar a conversar após expiração do cookie.
-- Notificações podem conter dados pessoais; a leitura só acontece mediante autorização da Luma e ativação do Notification Listener pelo usuário.
+- Notificações de resposta exibem um trecho curto da resposta da Luma; o histórico completo permanece no chat. A leitura de notificações de outros apps é um recurso separado, condicionado à autorização do Notification Listener.
 - Android pode restringir serviço em segundo plano, telas bloqueadas e interação com campos seguros.
 
 ## Build local

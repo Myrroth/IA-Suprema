@@ -24,10 +24,18 @@ public final class SecureStore {
     }
 
     public synchronized void saveConnection(String baseUrl, String cookie, String deviceId, String deviceToken) throws Exception {
-        preferences.edit().putString("base_url", normalizeBaseUrl(baseUrl))
+        String normalized = normalizeBaseUrl(baseUrl);
+        String previousBase = preferences.getString("base_url", "");
+        String previousDevice = preferences.getString("device_id", "");
+        SharedPreferences.Editor editor = preferences.edit()
+                .putString("base_url", normalized)
                 .putString("device_id", deviceId)
                 .putString("session_cookie_enc", encrypt(cookie))
-                .putString("device_token_enc", encrypt(deviceToken)).apply();
+                .putString("device_token_enc", encrypt(deviceToken));
+        if (!normalized.equals(previousBase) || !deviceId.equals(previousDevice)) {
+            editor.remove("last_response_fingerprint");
+        }
+        editor.apply();
     }
 
     public synchronized void saveSessionCookie(String cookie) throws Exception {
@@ -38,6 +46,12 @@ public final class SecureStore {
     public String getDeviceId() { return preferences.getString("device_id", ""); }
     public String getSessionCookie() throws Exception { return decrypt(preferences.getString("session_cookie_enc", null)); }
     public String getDeviceToken() throws Exception { return decrypt(preferences.getString("device_token_enc", null)); }
+    public String getLastResponseFingerprint() {
+        return preferences.getString("last_response_fingerprint", null);
+    }
+    public synchronized void saveLastResponseFingerprint(String fingerprint) {
+        preferences.edit().putString("last_response_fingerprint", fingerprint == null ? "" : fingerprint).apply();
+    }
 
     public boolean hasPairing() {
         return !getDeviceId().isEmpty() && preferences.contains("device_token_enc") && !getBaseUrl().isEmpty();
