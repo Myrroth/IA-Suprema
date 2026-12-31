@@ -551,7 +551,12 @@ def _next_area(store: EvolutionStore) -> dict[str, Any]:
 
 def _validate_cycle_count(max_cycles: int) -> int:
     """Accept only the batch sizes exposed by the Evolution UI."""
-    if isinstance(max_cycles, bool) or not isinstance(max_cycles, int) or max_cycles not in ALLOWED_CYCLE_COUNTS:
+    invalid = (
+        isinstance(max_cycles, bool)
+        or not isinstance(max_cycles, int)
+        or max_cycles not in ALLOWED_CYCLE_COUNTS
+    )
+    if invalid:
         choices = ", ".join(str(value) for value in ALLOWED_CYCLE_COUNTS)
         raise ValueError(f"max_cycles precisa ser um destes valores: {choices}.")
     return max_cycles
