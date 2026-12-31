@@ -76,7 +76,7 @@ class DesktopPortalPersistenceTests(unittest.IsolatedAsyncioTestCase):
         ):
             self.assertEqual(DesktopPortal._installed_kde_portal_version(), (6, 6, 6))
 
-    def test_persistent_consent_requires_remote_desktop_v2(self):
+    async def test_persistent_consent_requires_remote_desktop_v2(self):
         portal = DesktopPortal()
         portal._portal_interface_version = AsyncMock(return_value=1)
         portal._installed_kde_portal_version = lambda: (6, 8, 4)
