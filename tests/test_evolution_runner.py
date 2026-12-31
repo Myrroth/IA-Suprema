@@ -19,6 +19,7 @@ from ia_suprema.evolution_runner import (
     _set_status,
     _sync_dashboard_baseline,
     _validate_prompt,
+    _validate_proposal_text,
     _validate_schema_claims,
     _validate_cycle_count,
     sync_saved_best_baseline,
