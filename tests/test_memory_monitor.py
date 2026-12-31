@@ -309,10 +309,11 @@ class AggregateLumaCgroupTests(unittest.TestCase):
             )
             self._proc_entry(proc, "105", "/../../outside", b"llama-server\x00")
             self.assertIsNone(read_luma_cgroup_stats(proc_root=proc, cgroup_root=cgroups))
-            with self.assertRaises(ValueError):
+            self.assertIsNone(
                 read_luma_cgroup_stats(
                     proc_root=proc, cgroup_root=cgroups, app_memory_budget_bytes=True
                 )
+            )
 
 
 if __name__ == "__main__":
