@@ -112,8 +112,13 @@ def assess_candidate(baseline: dict[str, float], candidate: dict[str, float]) ->
     if declined:
         return {"suggested_state": "rejected", "reasons": [f"Houve regressão em: {', '.join(sorted(declined))}."]}
 
-    if baseline.get("latency_p95_ms", 0) > 0 and candidate.get("latency_p95_ms", 0) > baseline["latency_p95_ms"] * 1.10:
-        return {"suggested_state": "rejected", "reasons": ["A latência p95 aumentou mais de 10%."]}
+    for key in ("wer_pct", "cer_pct"):
+        if key in candidate and key in baseline and candidate[key] > baseline[key]:
+            return {"suggested_state": "rejected", "reasons": [f"A métrica {key} piorou."]}
+
+    for key in ("latency_p50_ms", "latency_p95_ms", "peak_memory_mib", "cpu_seconds"):
+        if baseline.get(key, 0) > 0 and candidate.get(key, 0) > baseline[key] * 1.10:
+            return {"suggested_state": "rejected", "reasons": [f"A métrica {key} aumentou mais de 10%."]}
 
     improvements = [
         key for key in paired_quality if candidate[key] > baseline[key]
@@ -252,6 +257,11 @@ class EvolutionStore:
             ).fetchone()[0])
             if number > self.target_cycles:
                 raise ValueError("O plano de 1.500 ciclos já foi totalmente reservado.")
+            used = int(db.execute(
+                "SELECT COUNT(*) FROM evolution_cycles WHERE area=?", (area,)
+            ).fetchone()[0])
+            if used >= AREA_BY_ID[area]["target"]:
+                raise ValueError("A meta planejada desta área já foi preenchida.")
             self._insert_cycle(db, number, area, kind, title, hypothesis)
             row = db.execute("SELECT * FROM evolution_cycles WHERE cycle_number=?", (number,)).fetchone()
         return self._cycle_dict(row) or {}
