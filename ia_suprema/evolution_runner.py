@@ -487,6 +487,13 @@ class EvolutionBenchmarkRunner:
                 ).fetchall()
         return [item for row in rows if (item := self.get_run(str(row["id"]))) is not None]
 
+    def wait_for_run(self, run_id: str, timeout: float = 5.0) -> dict[str, Any] | None:
+        """Join this process's worker when available; useful for local diagnostics/tests."""
+        thread = self._threads.get(run_id)
+        if thread is not None:
+            thread.join(max(0.0, min(60.0, float(timeout))))
+        return self.get_run(run_id)
+
     def report_path(self, run_id: str) -> Path | None:
         run = self._raw_run(run_id)
         if run is None or run["state"] != "completed":
