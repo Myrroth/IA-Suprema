@@ -166,3 +166,19 @@ A missão concluída registra execução e revisão das etapas. Ela não faz mer
 - [x] Sinalizar regressão e candidato a rollback sem alterar automaticamente modelo ou código.
 - [ ] Executar benchmarks repetidos no Acer com condições controladas e verificar que o modelo fica dentro da meta de RAM.
 - [ ] Automatizar testes A/B multi-modelo e comparar qualidade de voz/visão além das 42 tarefas textuais atuais.
+
+
+## Marco 14 — Luma Evolution Engine
+- [x] Criar ledger SQLite persistente para ciclos, eventos, aprendizados e baselines.
+- [x] Definir currículo equilibrado de 1.500 ciclos em dez áreas.
+- [x] Criar painel local autenticado para visão geral, experimentos, conhecimento, EvoGraph, mutações, métricas e modelos.
+- [x] Registrar ciclos e evidências com validação numérica e gate conservador de regressões.
+- [x] Bloquear scores artificiais: métricas vazias e campos não medidos permanecem desconhecidos.
+- [x] Registrar automaticamente conclusões dos ciclos na base de conhecimento do laboratório.
+- [ ] Conectar a execução do avaliador e a coleta de métricas de forma controlada, com orçamento de CPU/RAM e execução única.
+- [ ] Conectar propostas/revisões de agentes ao fluxo de experimento, mantendo branches isoladas e aprovação humana.
+- [ ] Adicionar histórico de custo somente quando houver dados reais de provedores/uso.
+- [ ] Executar ciclos no Acer e validar a UI/SQLite no serviço CachyOS real.
+- [ ] Preparar LoRA somente após dataset revisado, treinamento externo, métricas separadas e export validado.
+
+**Limite desta entrega:** o Evolution Engine administra e audita experimentos; ainda não conduz autonomamente a implementação ou a execução do avaliador. Aprovar um resultado não aplica alterações no repositório, não faz merge e não modifica pesos.
