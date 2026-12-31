@@ -170,7 +170,7 @@ class TerminalLuma:
         )
         normalized = re.sub(r"[^a-z0-9]+", " ", normalized)
         normalized = " ".join(normalized.split())
-        normalized = re.sub(r"^(?:luma|luna)\\s+", "", normalized).strip()
+        normalized = re.sub(r"^(?:luma|luna)\s+", "", normalized).strip()
         explicit = (
             "revogue o controle da tela",
             "revogar o controle da tela",
@@ -243,7 +243,8 @@ class TerminalLuma:
     def _handle_voice_event(self, event: str, payload: str = "") -> None:
         if event == "command":
             if self._is_voice_visual_revocation(
-                payload, bool(self.settings.desktop_visual_control_enabled)
+                payload,
+                bool(getattr(getattr(self, "settings", None), "desktop_visual_control_enabled", False)),
             ):
                 # This emergency path intentionally bypasses busy/pending command queues.
                 self._revoke_desktop_visual_control(via_voice=True)
