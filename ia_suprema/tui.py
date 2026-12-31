@@ -819,7 +819,7 @@ class TerminalLuma:
             if getattr(self, "conversation_browser", False):
                 self._close_conversation_browser("Navegador de conversas fechado.")
                 return
-            if self.input_buffer.startswith("/") and self._command_palette_items():
+            if getattr(self, "input_buffer", "").startswith("/") and self._command_palette_items():
                 self.input_buffer = ""
                 return
             self.running = False
