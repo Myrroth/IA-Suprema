@@ -60,7 +60,7 @@ O planejador não cria 1.500 registros vazios. Ele reserva um ciclo por vez, com
 
 Os números são fornecidos como JSON e precisam ser finitos e não negativos. Percentuais ficam entre 0 e 100.
 
-- `accuracy_pct`, `tool_accuracy_pct`, `factual_accuracy_pct`, `overall_score_pct`: maior é melhor.
+- `accuracy_pct`, `tool_accuracy_pct`, `tool_argument_accuracy_pct`, `factual_accuracy_pct`, `overall_score_pct`: maior é melhor.
 - `wer_pct`, `cer_pct`: menor é melhor.
 - `latency_p50_ms`, `latency_p95_ms`: milissegundos.
 - `peak_memory_mib`: pico de memória em MiB.
