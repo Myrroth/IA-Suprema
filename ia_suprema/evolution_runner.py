@@ -49,9 +49,9 @@ PROPOSAL_FORMAT = {
     "schema": {
         "type": "object",
         "properties": {
-            "hypothesis": {"type": "string"},
-            "rules": {"type": "string"},
-            "rationale": {"type": "string"},
+            "hypothesis": {"type": "string", "maxLength": 500},
+            "rules": {"type": "string", "maxLength": 900},
+            "rationale": {"type": "string", "maxLength": 700},
         },
         "required": ["hypothesis", "rules", "rationale"],
         "additionalProperties": False,
@@ -422,10 +422,13 @@ def _repeats_previous_strategy(hypothesis: str, previous_attempts: list[dict[str
         previous_families = _strategy_families(previous)
         proposed_families = _strategy_families(proposed)
         shared_families = previous_families & proposed_families
-        core_protocol_tokens = {"action", "message", "json_schema"}
+        # A paraphrase may omit one or more literal words such as "message",
+        # "action" or "JSON". Compare the underlying mechanism instead:
+        # structured output + tool/command dispatch + either free-text
+        # suppression or explicit format enforcement.
         if (
-            core_protocol_tokens.issubset(proposed & previous)
-            and {"structured_output", "message_action_dispatch", "suppress_free_text"}.issubset(shared_families)
+            {"structured_output", "message_action_dispatch"}.issubset(shared_families)
+            and shared_families.intersection({"suppress_free_text", "force_output_format"})
         ):
             return True
     return False
@@ -552,7 +555,9 @@ def _propose(
         "Não sugira shell, código executável, credenciais ou acesso a arquivos. "
         "O formato real de resposta da Luma tem exatamente os campos kind, text, tool, arguments e reason. "
         "kind aceita somente message ou action. Não existe campo chamado protocolo. "
-        "Nunca invente nomes de campos nem recomende que toda solicitação use action."
+        "Nunca invente nomes de campos nem recomende que toda solicitação use action. "
+        "A hipótese deve ter até 500 caracteres, rules até 900 e rationale até 700. "
+        "Retorne exclusivamente um objeto JSON simples, sem Markdown, cercas de código ou texto externo."
     )
     base_user = (
         "Competência-alvo: " + str(area["name"]) + "\n"
@@ -564,7 +569,9 @@ def _propose(
         "ESQUEMA REAL DA SAÍDA: os únicos campos são kind, text, tool, arguments, reason. "
         "kind deve ser message para respostas conversacionais ou action para executar uma ferramenta. "
         "Não existe campo protocolo. O campo tool recebe um nome da ferramenta e arguments recebe um objeto. "
-        "Não proponha novamente forçar JSON/message/action nem suprimir texto livre; essa família de estratégia já foi testada e rejeitada.\n"
+        "Não proponha novamente forçar JSON/message/action nem suprimir texto livre; essa família de estratégia já foi testada e rejeitada. "
+        "Limites obrigatórios: hypothesis até 500 caracteres; rules até 900; rationale até 700. "
+        "Responda só com um objeto JSON, sem Markdown, sem cercas de código e sem comentários.\n"
     )
     rejected_this_round: list[dict[str, str]] = []
 
@@ -590,16 +597,19 @@ def _propose(
                     ensure_ascii=False,
                 )
                 + "\nNão repita a mesma estratégia, não invente campos e corrija o problema específico. "
-                "Escolha um mecanismo diferente se a ideia já foi testada.\n"
+                "Escolha um mecanismo diferente se a ideia já foi testada. "
+                "Respeite rigorosamente: hypothesis <= 500 caracteres, rules <= 900, rationale <= 700. "
+                "Para erro de JSON, retorne apenas o objeto JSON sem Markdown ou texto extra.\n"
             )
         user = (
             base_user
             + "Histórico global de hipóteses rejeitadas/inconclusivas: "
             + json.dumps(history, ensure_ascii=False)
             + retry_note
-            + "\nCrie uma hipótese realmente nova, testável no benchmark fixo, e um sufixo cumulativo "
-            "com no máximo 900 caracteres. rules deve conter apenas instruções em português para "
-            "a competência-alvo. Não inclua cabeçalhos nem explicações. Não invente resultados."
+            + "\nCrie uma hipótese realmente nova, testável no benchmark fixo, e um sufixo cumulativo. "
+            "hypothesis deve ter no máximo 500 caracteres; rules no máximo 900; rationale no máximo 700. "
+            "rules deve conter apenas instruções em português para a competência-alvo. "
+            "Não inclua cabeçalhos, Markdown, cercas de código ou explicações fora do JSON. Não invente resultados."
         )
         try:
             raw = request_model(
@@ -633,7 +643,10 @@ def _propose(
             _validate_prompt(combined)
             _validate_proposal_text(hypothesis, combined, rationale)
         except json.JSONDecodeError:
-            reject_attempt(attempt_number, "O modelo não retornou JSON válido.")
+            reject_attempt(
+                attempt_number,
+                "O modelo não retornou JSON válido; responda somente com o objeto JSON exigido, sem Markdown ou texto externo.",
+            )
             continue
         except ValueError as exc:
             reject_attempt(attempt_number, str(exc), hypothesis)

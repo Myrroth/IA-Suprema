@@ -16,6 +16,7 @@ from ia_suprema.evolution_runner import (
     _repeats_previous_strategy,
     _prompt_hash,
     _propose,
+    PROPOSAL_FORMAT,
     _set_status,
     _sync_dashboard_baseline,
     _validate_prompt,
@@ -353,6 +354,105 @@ class EvolutionRunnerTests(unittest.TestCase):
             "com message ou action, em vez de strings genéricas no response format."
         )
         self.assertTrue(_repeats_previous_strategy(paraphrase, previous))
+
+    def test_cycle_19_conversational_json_action_rewording_is_a_duplicate(self):
+        cycle_12 = (
+            "O modelo gera mensagens de texto em vez de action JSON estruturado, "
+            "ignorando response format para ferramentas; a solução força JSON para message ou action "
+            "e remove texto livre."
+        )
+        cycle_13 = (
+            "O modelo prioriza texto livre em vez da especificação de protocolo para ferramentas; "
+            "a solução força JSON strict message ou action independentemente do contexto."
+        )
+        cycle_19 = (
+            "A falha central não reside na complexidade da sintaxe JSON, mas na distinção entre "
+            "tipo de resposta (texto livre) e tipo de comando (JSON de ação). O modelo prioriza "
+            "a geração de texto genérico para conversação, ignorando a instrução de que a resposta "
+            "deve ser um action JSON válido para o backend."
+        )
+        previous = [
+            {"area": "tools", "hypothesis": cycle_12},
+            {"area": "reasoning", "hypothesis": cycle_13},
+        ]
+        self.assertTrue(_repeats_previous_strategy(cycle_19, previous))
+        self.assertFalse(_repeats_previous_strategy(
+            "Confirmar o objetivo do usuário e registrar critérios de conclusão antes de dividir uma tarefa em etapas.",
+            previous,
+        ))
+
+    def test_cycle_20_invented_protocol_field_is_rejected(self):
+        cycle_20 = (
+            "Instruir o modelo a gerar sempre um JSON válido contendo o campo "
+            "'protocolo' igual a 'action' para todas as chamadas de ferramenta."
+        )
+        with self.assertRaisesRegex(ValueError, "protocolo"):
+            _validate_proposal_text(
+                cycle_20,
+                "Inclua o campo 'protocolo' com o valor action nas chamadas.",
+                "O campo protocolo resolve a ambiguidade.",
+            )
+
+    def test_cycle_20_is_also_detected_as_the_repeated_json_tool_strategy(self):
+        previous = [{
+            "area": "tools",
+            "hypothesis": (
+                "Forçar JSON estruturado para distinguir message de action em chamadas "
+                "de ferramentas, removendo texto livre."
+            ),
+        }]
+        cycle_20 = (
+            "Gerar um JSON válido com action para todas as chamadas de ferramenta, "
+            "independentemente do contexto, ignorando a tendência de texto livre."
+        )
+        self.assertTrue(_repeats_previous_strategy(cycle_20, previous))
+
+    def test_proposal_schema_and_prompt_state_all_text_limits(self):
+        properties = PROPOSAL_FORMAT["schema"]["properties"]
+        self.assertEqual(properties["hypothesis"]["maxLength"], 500)
+        self.assertEqual(properties["rules"]["maxLength"], 900)
+        self.assertEqual(properties["rationale"]["maxLength"], 700)
+
+        import json
+        proposal = {
+            "hypothesis": "Registrar objetivo e critério de conclusão antes de planejar tarefas complexas.",
+            "rules": "Antes de tarefas longas, registrar o objetivo, dividir o trabalho em etapas verificáveis e conferir cada etapa.",
+            "rationale": "A proposta melhora planejamento sem alterar o formato de resposta.",
+        }
+        area = {"id": "planning", "name": "Planejamento", "focus": "Organização de tarefas longas."}
+        baseline = {"results": [], "resource_metrics": {}}
+        with patch("ia_suprema.evolution_runner.request_model", return_value=json.dumps(proposal)) as request:
+            _propose("http://127.0.0.1:12345", area, baseline, "", [], 256)
+        system_prompt, user_prompt = request.call_args.args[1:3]
+        self.assertIn("500 caracteres", system_prompt)
+        self.assertIn("900", system_prompt)
+        self.assertIn("700", system_prompt)
+        self.assertIn("500 caracteres", user_prompt)
+        self.assertIn("sem Markdown", user_prompt)
+
+    def test_cycle_22_mixed_invalid_attempts_stop_before_any_candidate_is_returned(self):
+        import json
+
+        too_long = {
+            "hypothesis": "H" * 501,
+            "rules": "Regra curta e válida.",
+            "rationale": "Racional curto.",
+        }
+        invalid_json = '{"hypothesis": "sem fechamento"'
+        invented_field = {
+            "hypothesis": "Adicionar campo 'protocolo' para classificar a chamada.",
+            "rules": "Inclua o campo 'protocolo' com o valor action quando usar ferramentas.",
+            "rationale": "A proposta altera a estrutura da resposta.",
+        }
+        area = {"id": "tools", "name": "Uso de ferramentas", "focus": "Seleção e execução."}
+        baseline = {"results": [], "resource_metrics": {}}
+        with patch(
+            "ia_suprema.evolution_runner.request_model",
+            side_effect=[json.dumps(too_long), invalid_json, json.dumps(invented_field)],
+        ) as request:
+            with self.assertRaisesRegex(ValueError, "três tentativas"):
+                _propose("http://127.0.0.1:12345", area, baseline, "", [], 256)
+        self.assertEqual(request.call_count, 3)
 
     def test_three_repeated_proposals_are_discarded_without_a_valid_candidate(self):
         import json
