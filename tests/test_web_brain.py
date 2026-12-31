@@ -234,6 +234,39 @@ class TaskVerificationTests(unittest.TestCase):
             asyncio.run(service._run_task(task["id"]))
         return service, task["id"]
 
+    def test_committed_implementation_diff_is_compared_with_original_base(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, worktree, base, branch = self._git_review_task(tmp, task_id="bbbbbbbbbbbb")
+            service = BrainService(FakeManager(root), database=Path(tmp) / "brain.sqlite3")
+            task = {
+                "id": "bbbbbbbbbbbb", "state": "queued", "agent_id": "goose",
+                "requested_agent": "goose", "prompt": "Implement a committed change.",
+                "workspace": str(root), "worktree": str(worktree),
+                "branch": branch, "base_sha": base,
+            }
+            service.store.create_task(task)
+
+            class Implementer:
+                async def run(self, prompt):
+                    (worktree / "implemented.txt").write_text(
+                        "implementation committed\n", encoding="utf-8"
+                    )
+                    subprocess.run(["git", "-C", str(worktree), "add", "-A"], check=True)
+                    subprocess.run([
+                        "git", "-C", str(worktree), "commit", "-m", "implementation commit"
+                    ], capture_output=True, check=True)
+                    return "Implemented and committed."
+
+            service._commands = lambda: {"goose": ("fake-goose",)}
+            with patch("ia_suprema.web.brain.AgentProtocol", return_value=Implementer()):
+                asyncio.run(service._run_task(task["id"]))
+
+            completed = service.store.task(task["id"])
+            self.assertEqual(completed["state"], "completed")
+            self.assertEqual(completed["diff_check"], "passed")
+            self.assertIn("implemented.txt", completed["diff"])
+            self.assertIn("implementation committed", completed["diff"])
+
     def test_read_only_review_task_is_marked_review_only_and_cannot_merge(self):
         with tempfile.TemporaryDirectory() as tmp:
             service, task_id = self._review_task(tmp)
