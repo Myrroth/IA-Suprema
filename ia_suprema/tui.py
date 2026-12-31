@@ -150,11 +150,11 @@ class TerminalLuma:
         controller = getattr(self, "voice_controller", None)
         if controller is not None and controller.running:
             try:
-                if self.pending_action is None and self.pending_permission is None:
-                    controller.open_followup_window()
-                else:
-                    controller.close_followup_window()
-                controller.speak(text)
+                open_followup = (
+                    self.pending_action is None and self.pending_permission is None
+                )
+                controller.close_followup_window()
+                controller.speak(text, open_followup=open_followup)
             except Exception as exc:
                 self.messages.append(ChatLine("error", f"Falha na síntese de voz: {exc}"))
 

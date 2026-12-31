@@ -1376,8 +1376,8 @@ class TerminalInterfaceTests(unittest.TestCase):
         app.pending_action = None
         app.pending_permission = None
         app._speak("Tudo certo.")
-        app.voice_controller.open_followup_window.assert_called_once()
-        app.voice_controller.speak.assert_called_once_with("Tudo certo.")
+        app.voice_controller.open_followup_window.assert_not_called()
+        app.voice_controller.speak.assert_called_once_with("Tudo certo.", open_followup=True)
 
         app.pending_action = {"tool": "delete_file"}
         app.voice_controller.reset_mock()

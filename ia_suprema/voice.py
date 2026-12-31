@@ -387,7 +387,11 @@ class VoiceController:
         self._speaking.clear()
 
     def speak(
-        self, text: str, on_progress: Callable[[float], None] | None = None
+        self,
+        text: str,
+        on_progress: Callable[[float], None] | None = None,
+        *,
+        open_followup: bool = False,
     ) -> bool:
         """Speak Markdown as plain text and optionally report playback progress."""
         if not self.running:
@@ -395,13 +399,17 @@ class VoiceController:
         message = " ".join(speech_text(text).split())[:700]
         if not message:
             return False
+        self.close_followup_window()
         if TTS_MODEL_PATH.is_file():
-            self._start_neural_speech(message, on_progress)
+            self._start_neural_speech(message, on_progress, open_followup)
             return True
-        return self._speak_espeak(message, on_progress)
+        return self._speak_espeak(message, on_progress, open_followup)
 
     def _start_neural_speech(
-        self, message: str, on_progress: Callable[[float], None] | None = None
+        self,
+        message: str,
+        on_progress: Callable[[float], None] | None = None,
+        open_followup: bool = False,
     ) -> None:
         with self._speech_lock:
             self._speech_stop.set()
@@ -419,14 +427,17 @@ class VoiceController:
             self._speaking.set()
             threading.Thread(
                 target=self._play_neural_speech,
-                args=(message, stop_event, on_progress),
+                args=(message, stop_event, on_progress, open_followup),
                 name="luma-neural-speech",
                 daemon=True,
             ).start()
 
     def _play_neural_speech(
-        self, message: str, stop_event: threading.Event,
+        self,
+        message: str,
+        stop_event: threading.Event,
         on_progress: Callable[[float], None] | None = None,
+        open_followup: bool = False,
     ) -> None:
         audio = None
         stream = None
@@ -489,23 +500,30 @@ class VoiceController:
                     _quiet_native_audio_call(audio.terminate)
                 except Exception:
                     pass
+            completed = False
             with self._speech_lock:
                 if self._speech_stream is stream:
                     self._speech_stream = None
                 if self._tts_audio is audio:
                     self._tts_audio = None
                 if self._speech_stop is stop_event and not fallback_needed:
+                    completed = not stop_event.is_set() and not self._stop.is_set()
                     self._speaking.clear()
 
         # Start the fallback only after neural playback has released its
-        # stream; this keeps interruption and microphone state consistent.
-        if fallback_needed and not self._stop.is_set():
-            started = self._speak_espeak(message, on_progress)
+        # stream; it opens the follow-up window when that playback really ends.
+        if fallback_needed and not self._stop.is_set() and not stop_event.is_set():
+            started = self._speak_espeak(message, on_progress, open_followup)
             if not started and on_progress is not None:
                 on_progress(1.0)
+        elif completed and open_followup:
+            self.open_followup_window()
 
     def _speak_espeak(
-        self, message: str, on_progress: Callable[[float], None] | None = None
+        self,
+        message: str,
+        on_progress: Callable[[float], None] | None = None,
+        open_followup: bool = False,
     ) -> bool:
         executable = shutil.which("espeak-ng")
         if not executable or not self.running or self._stop.is_set():
@@ -524,15 +542,18 @@ class VoiceController:
             self._speaking.set()
         threading.Thread(
             target=self._feed_speech,
-            args=(process, message, on_progress),
+            args=(process, message, on_progress, open_followup),
             name="luma-speech",
             daemon=True,
         ).start()
         return True
 
     def _feed_speech(
-        self, process: subprocess.Popen[bytes], message: str,
+        self,
+        process: subprocess.Popen[bytes],
+        message: str,
         on_progress: Callable[[float], None] | None = None,
+        open_followup: bool = False,
     ) -> None:
         started = time.monotonic()
         estimated_seconds = max(1.0, len(message.split()) * 60.0 / 145.0)
@@ -563,13 +584,17 @@ class VoiceController:
             except OSError:
                 pass
         finally:
+            completed = False
             with self._speech_lock:
                 if self._speech_process is process:
                     self._speech_process = None
                 if self._speech_process is None and self._speech_stream is None:
                     self._speaking.clear()
-                    if process.returncode == 0:
+                    if process.returncode == 0 and not self._stop.is_set():
                         self._last_speech_end = time.monotonic()
+                        completed = True
+            if completed and open_followup:
+                self.open_followup_window()
 
     def _transcribe_with_whisper(self, frames: list[bytes]) -> str:
         executable = shutil.which("whisper-cli")

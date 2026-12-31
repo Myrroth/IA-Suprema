@@ -309,5 +309,37 @@ class VoiceFollowupWindowTests(unittest.TestCase):
         )
 
 
+
+    def test_followup_opens_only_after_completed_espeak_playback(self):
+        class FakeStdin:
+            def write(self, _data):
+                pass
+            def close(self):
+                pass
+
+        class FakeProcess:
+            def __init__(self, returncode):
+                self.stdin = FakeStdin()
+                self.returncode = returncode
+            def poll(self):
+                return self.returncode
+            def wait(self, timeout=None):
+                return self.returncode
+
+        controller = VoiceController()
+        controller._running.set()
+        successful = FakeProcess(0)
+        controller._speech_process = successful
+        with patch("ia_suprema.voice.time.monotonic", return_value=100.0):
+            controller._feed_speech(successful, "Tudo certo.", open_followup=True)
+        self.assertGreater(controller._followup_remaining(now=100.0), 0.0)
+
+        controller.close_followup_window()
+        failed = FakeProcess(1)
+        controller._speech_process = failed
+        with patch("ia_suprema.voice.time.monotonic", return_value=200.0):
+            controller._feed_speech(failed, "Falha.", open_followup=True)
+        self.assertEqual(controller._followup_remaining(now=200.0), 0.0)
+
 if __name__ == "__main__":
     unittest.main()
