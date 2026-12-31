@@ -19,6 +19,8 @@ from ia_suprema.evolution_runner import (
     _set_status,
     _sync_dashboard_baseline,
     _validate_prompt,
+    _validate_proposal_text,
+    _validate_schema_claims,
     _validate_cycle_count,
     sync_saved_best_baseline,
 )
@@ -257,6 +259,36 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertTrue(all(item["hypothesis"] for item in attempts))
         self.assertTrue(all(item["state"] == "rejected" for item in attempts))
 
+    def test_strategy_detector_catches_cycle_15_as_same_protocol_strategy(self):
+        cycle_12 = (
+            "O modelo gera messages de texto em vez de action JSON estruturado, "
+            "ignorando response format para ferramentas; a solução força JSON para message ou action "
+            "e remove texto livre."
+        )
+        cycle_15 = (
+            "O modelo falha em distinguir message de action porque prioriza texto conversacional; "
+            "a solução instrui explicitamente um JSON válido com campo protocolo igual a action ou message, "
+            "ignorando texto livre."
+        )
+        previous = [{"area": "reasoning", "hypothesis": cycle_12}]
+        self.assertTrue(_repeats_previous_strategy(cycle_15, previous))
+
+    def test_candidate_cannot_invent_protocol_field(self):
+        with self.assertRaisesRegex(ValueError, "protocolo"):
+            _validate_proposal_text(
+                "Exigir JSON válido contendo o campo 'protocolo' igual a action ou message.",
+                "Use o campo 'protocolo' para decidir entre mensagem e comando.",
+                "O campo protocolo determina a execução.",
+            )
+        _validate_proposal_text(
+            "Usar o campo 'kind' para distinguir respostas.",
+            "Para mensagem, usar kind=message; para ferramenta, kind=action.",
+            "O campo kind faz parte do esquema real.",
+        )
+
+    def test_negated_unknown_field_is_not_rejected_as_a_schema_claim(self):
+        _validate_schema_claims("O campo 'protocolo' não existe; use somente kind.")
+
     def test_strategy_detector_catches_semantic_rewording_from_cycles_12_and_13(self):
         cycle_12 = (
             "A falha ocorre porque o modelo gera messages de texto em vez de action JSON "
@@ -276,6 +308,71 @@ class EvolutionRunnerTests(unittest.TestCase):
             "Resumir o contexto da conversa e confirmar o objetivo antes de planejar uma sequência de passos.",
             previous,
         ))
+
+    def test_exact_cycle_15_proposal_is_rejected_as_a_repeat_of_cycles_12_and_13(self):
+        cycle_12 = (
+            "A falha ocorre porque o modelo gera 'messages' de texto em vez de 'action' JSON "
+            "estruturado, ignorando a lógica de 'response format' para ferramentas de execução. "
+            "A solução é forçar explicitamente que todas as chamadas de API devem ser 'action' JSON, "
+            "independentemente do contexto, sem priorizar a geração de texto livre."
+        )
+        cycle_13 = (
+            "A falha ocorre porque o modelo prioriza a geração de texto livre em vez de seguir "
+            "a especificação de protocolo para ferramentas específicas. A solução deve forçar "
+            "a estrutura de JSON a seguir strict 'message' ou 'action' para evitar o erro de protocolo, "
+            "independentemente do contexto de leitura ou execução."
+        )
+        cycle_15 = (
+            "O modelo falha em distinguir entre 'message' (texto de estado) e 'action' "
+            "(instrução de comando) porque a instrução de saída padrão do modelo prioriza um texto "
+            "de conversação genérico em vez de um comando JSON válido. A solução é instruir "
+            "explicitamente que a resposta deve ser sempre um JSON válido contendo o campo "
+            "'protocolo' igual a 'action' ou 'message' conforme o tipo de ação solicitada, "
+            "ignorando a tendência de texto livre."
+        )
+        previous = [
+            {"area": "reasoning", "hypothesis": cycle_12},
+            {"area": "coding", "hypothesis": cycle_13},
+        ]
+        self.assertTrue(_repeats_previous_strategy(cycle_15, previous))
+
+    def test_proposal_cannot_invent_response_schema_field(self):
+        with self.assertRaisesRegex(ValueError, "protocolo.*esquema real"):
+            _validate_schema_claims(
+                "A resposta deve conter o campo 'protocolo' igual a action ou message."
+            )
+        _validate_schema_claims(
+            "A resposta deve conter o campo 'kind' com valor message ou action."
+        )
+
+    def test_invalid_schema_proposal_is_retried_before_the_benchmark(self):
+        import json
+
+        baseline = {
+            "accuracy": 15 / 42, "total_cases": 42,
+            "diagnostics": {"action_cases": 28, "action_tool_intent_matches": 16,
+                            "action_argument_intent_matches": 15},
+            "resource_metrics": {"peak_inference_process_rss_mib": 1700},
+            "results": [],
+        }
+        invalid = {
+            "hypothesis": "Distinguir message de action usando um campo 'protocolo'.",
+            "rules": "Sempre inclua o campo 'protocolo' com message ou action.",
+            "rationale": "A estrutura deve ser explicitada.",
+        }
+        valid = {
+            "hypothesis": "Registrar o objetivo e os critérios de conclusão antes de planejar tarefas longas.",
+            "rules": "Em tarefas longas, identifique o objetivo, divida-o em etapas verificáveis e confira cada resultado.",
+            "rationale": "A proposta trabalha o planejamento sem alterar o protocolo de saída.",
+        }
+        area = {"id": "reasoning", "name": "Raciocínio", "focus": "Planejamento e verificação."}
+        with patch(
+            "ia_suprema.evolution_runner.request_model",
+            side_effect=[json.dumps(invalid), json.dumps(valid)],
+        ) as request:
+            proposal = _propose("http://127.0.0.1:12345", area, baseline, "", [], 256)
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(proposal["hypothesis"], valid["hypothesis"])
 
     def test_duplicate_proposal_is_retried_before_benchmarking(self):
         import json

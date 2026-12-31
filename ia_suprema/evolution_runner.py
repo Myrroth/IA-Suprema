@@ -31,6 +31,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from ia_suprema.config import APP_DATA_DIR, DEFAULT_DB
+from ia_suprema.agent import RESPONSE_SCHEMA
 from ia_suprema.evolution import AREAS, EvolutionStore, assess_candidate, normalize_metrics
 from scripts.evaluate import request_model, verify_model_endpoint
 
@@ -329,6 +330,69 @@ def _strategy_tokens(value: str) -> set[str]:
     return tokens
 
 
+
+def _strategy_families(tokens: set[str]) -> set[str]:
+    """Identify the mechanism behind an idea, even when its wording changes."""
+    families: set[str] = set()
+    if tokens.intersection({"json_schema", "protocol", "response", "schema", "format"}):
+        families.add("structured_output")
+    if tokens.intersection({"message", "action", "tool", "tool_call", "command"}):
+        families.add("message_action_dispatch")
+    if tokens.intersection({"free_text", "conversation", "generic", "generation", "priorizar", "prioriza"}):
+        families.add("suppress_free_text")
+    if tokens.intersection({"enforce", "explicitamente", "explicit", "strict", "valid", "always", "sempre"}):
+        families.add("force_output_format")
+    return families
+
+
+def _schema_fields() -> set[str]:
+    properties = RESPONSE_SCHEMA.get("properties", {})
+    return set(properties) if isinstance(properties, dict) else set()
+
+
+def _validate_schema_claims(text: str) -> None:
+    """Reject invented response keys before they become prompt instructions."""
+    allowed = _schema_fields()
+    source = str(text or "")
+    patterns = (
+        re.compile(
+            r"""(?i)\b(?:campo|field|chave|propriedade|key|property)\s+
+            (?:(?:chamado|chamada|denominado|denominada|named|called)\s+)?
+            ["'\x60]?(?P<name>[a-z_][a-z0-9_]*)["'\x60]?""",
+            re.X,
+        ),
+        re.compile(r"""(?i)["'](?P<name>[a-z_][a-z0-9_]*)["']\s*:"""),
+    )
+    unknown: set[str] = set()
+    for pattern in patterns:
+        for match in pattern.finditer(source):
+            name = match.group("name").casefold()
+            if name in allowed:
+                continue
+            start, end = match.span()
+            context = source[max(0, start - 20):min(len(source), end + 45)].casefold()
+            negated = any(marker in context for marker in (
+                "não existe", "nao existe", "não é um campo", "nao e um campo",
+                "não faz parte", "nao faz parte", "inexistente",
+                "does not exist", "is not a field", "not a valid field",
+            ))
+            if not negated:
+                unknown.add(name)
+    if unknown:
+        raise ValueError(
+            "A proposta cita campo(s) inexistente(s): "
+            + ", ".join(sorted(unknown))
+            + ". O esquema real da Luma aceita somente: "
+            + ", ".join(sorted(allowed)) + "."
+        )
+
+
+def _validate_proposal_text(hypothesis: str, rules: str, rationale: str = "") -> None:
+    _validate_schema_claims(hypothesis)
+    _validate_schema_claims(rules)
+    _validate_schema_claims(rationale)
+
+
 def _repeats_previous_strategy(hypothesis: str, previous_attempts: list[dict[str, str]]) -> bool:
     """Detect paraphrased strategies using normalized concept overlap, not exact wording."""
     proposed = _strategy_tokens(hypothesis)
@@ -342,6 +406,15 @@ def _repeats_previous_strategy(hypothesis: str, previous_attempts: list[dict[str
         jaccard = shared / max(1, len(proposed | previous))
         containment = shared / max(1, min(len(proposed), len(previous)))
         if jaccard >= 0.44 or (shared >= 10 and containment >= 0.62):
+            return True
+        previous_families = _strategy_families(previous)
+        proposed_families = _strategy_families(proposed)
+        shared_families = previous_families & proposed_families
+        core_protocol_tokens = {"action", "message", "json_schema"}
+        if (
+            core_protocol_tokens.issubset(proposed & previous)
+            and {"structured_output", "message_action_dispatch", "suppress_free_text"}.issubset(shared_families)
+        ):
             return True
     return False
 
@@ -464,7 +537,10 @@ def _propose(
         "com hypothesis, rules e rationale. Proponha instruções pequenas, testáveis e "
         "específicas para reduzir as falhas listadas. O escopo é somente instruções de prompt. "
         "Não alegue alterar código, runtime, memória, ferramentas, agentes, voz, modelo ou integrações. "
-        "Não sugira shell, código executável, credenciais ou acesso a arquivos."
+        "Não sugira shell, código executável, credenciais ou acesso a arquivos. "
+        "O formato real de resposta da Luma tem exatamente os campos kind, text, tool, arguments e reason. "
+        "kind aceita somente message ou action. Não existe campo chamado protocolo. "
+        "Nunca invente nomes de campos nem recomende que toda solicitação use action."
     )
     base_user = (
         "Competência-alvo: " + str(area["name"]) + "\n"
@@ -473,62 +549,99 @@ def _propose(
         "Falhas observadas (comparação sintética de campos esperados e produzidos; segredos são ocultados): "
         + json.dumps(_failure_summary(baseline), ensure_ascii=False) + "\n"
         "Instruções adicionais já aprovadas: " + (active_prompt or "(nenhuma)") + "\n"
+        "ESQUEMA REAL DA SAÍDA: os únicos campos são kind, text, tool, arguments, reason. "
+        "kind deve ser message para respostas conversacionais ou action para executar uma ferramenta. "
+        "Não existe campo protocolo. O campo tool recebe um nome da ferramenta e arguments recebe um objeto. "
+        "Não proponha novamente forçar JSON/message/action nem suprimir texto livre; essa família de estratégia já foi testada e rejeitada.\n"
     )
     rejected_this_round: list[dict[str, str]] = []
+
+    def reject_attempt(attempt_number: int, reason: str, hypothesis: str = "") -> None:
+        rejected_this_round.append({
+            "area": str(area["id"]),
+            "title": f"Proposta descartada {attempt_number}",
+            "hypothesis": hypothesis or f"Proposta inválida: {reason}",
+            "result": str(reason)[:500],
+            "state": "rejected",
+        })
+
     for attempt_number in range(1, 4):
-        history = (previous_attempts + rejected_this_round)[:15]
+        hypothesis = ""
+        history = (previous_attempts + rejected_this_round)[-15:]
         retry_note = ""
         if rejected_this_round:
             retry_note = (
-                "\nA proposta anterior foi descartada por repetir uma estratégia já testada. "
-                "Não reutilize a mesma ideia mudando apenas palavras; escolha outro mecanismo de melhoria. "
-                "Propostas repetidas nesta execução: "
-                + json.dumps([item["hypothesis"] for item in rejected_this_round], ensure_ascii=False)
-                + "\n"
+                "\nA tentativa anterior foi recusada. Motivos e ideias recusadas: "
+                + json.dumps(
+                    [{"hypothesis": item["hypothesis"], "reason": item["result"]}
+                     for item in rejected_this_round],
+                    ensure_ascii=False,
+                )
+                + "\nNão repita a mesma estratégia, não invente campos e corrija o problema específico. "
+                "Escolha um mecanismo diferente se a ideia já foi testada.\n"
             )
         user = (
             base_user
-            + "Histórico de hipóteses rejeitadas/inconclusivas em todas as competências: "
+            + "Histórico global de hipóteses rejeitadas/inconclusivas: "
             + json.dumps(history, ensure_ascii=False)
             + retry_note
-            + "\nCrie uma hipótese nova, realmente distinta das estratégias no histórico, "
-            "que possa ser testada no benchmark fixo e um sufixo cumulativo com no máximo "
-            "900 caracteres. rules deve conter somente instruções em português para melhorar "
-            "as tarefas da competência-alvo. Não inclua cabeçalhos, markdown decorativo ou "
-            "explicações. Se não houver melhoria plausível, proponha uma mudança mínima e "
-            "verificável, não invente resultados."
-        )
-        raw = request_model(
-            base_url, system, user,
-            thinking_budget_tokens=thinking_budget,
-            response_tokens=1200,
-            response_format=PROPOSAL_FORMAT,
+            + "\nCrie uma hipótese realmente nova, testável no benchmark fixo, e um sufixo cumulativo "
+            "com no máximo 900 caracteres. rules deve conter apenas instruções em português para "
+            "a competência-alvo. Não inclua cabeçalhos nem explicações. Não invente resultados."
         )
         try:
+            raw = request_model(
+                base_url, system, user,
+                thinking_budget_tokens=thinking_budget,
+                response_tokens=1200,
+                response_format=PROPOSAL_FORMAT,
+            )
             proposal = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            raise ValueError("O modelo não retornou a proposta JSON exigida.") from exc
-        if not isinstance(proposal, dict):
-            raise ValueError("A proposta do modelo não é um objeto JSON.")
-        hypothesis = str(proposal.get("hypothesis", "")).strip()
-        rules = str(proposal.get("rules", "")).strip()
-        rationale = str(proposal.get("rationale", "")).strip()
-        if not hypothesis or len(hypothesis) > 500 or not rules or len(rules) > 900:
-            raise ValueError("A proposta não contém hipótese/regras válidas ou excede os limites.")
-        _validate_prompt(rules)
-        combined = (active_prompt + "\n\n" + rules).strip() if active_prompt else rules
-        _validate_prompt(combined)
+            if not isinstance(proposal, dict):
+                raise ValueError("A proposta não é um objeto JSON.")
+            raw_hypothesis = proposal.get("hypothesis")
+            raw_rules = proposal.get("rules")
+            raw_rationale = proposal.get("rationale")
+            if not isinstance(raw_hypothesis, str) or not raw_hypothesis.strip():
+                raise ValueError("A proposta não informou uma hipótese textual.")
+            if not isinstance(raw_rules, str) or not raw_rules.strip():
+                raise ValueError("A proposta não informou regras textuais.")
+            if not isinstance(raw_rationale, str):
+                raise ValueError("A proposta não informou um racional textual.")
+            hypothesis = raw_hypothesis.strip()
+            rules = raw_rules.strip()
+            rationale = raw_rationale.strip()
+            if len(hypothesis) > 500:
+                raise ValueError("A hipótese excede o limite de 500 caracteres.")
+            if len(rules) > 900:
+                raise ValueError("As regras excedem o limite de 900 caracteres.")
+            _validate_prompt(rules)
+            _validate_proposal_text(hypothesis, rules, rationale)
+            combined = (active_prompt + "\n\n" + rules).strip() if active_prompt else rules
+            _validate_prompt(combined)
+            _validate_proposal_text(hypothesis, combined, rationale)
+        except json.JSONDecodeError:
+            reject_attempt(attempt_number, "O modelo não retornou JSON válido.")
+            continue
+        except ValueError as exc:
+            reject_attempt(attempt_number, str(exc), hypothesis)
+            continue
+
         if _repeats_previous_strategy(hypothesis, history):
-            rejected_this_round.append({
-                "area": str(area["id"]),
-                "title": f"Proposta repetida {attempt_number}",
-                "hypothesis": hypothesis,
-                "result": "Descartada pelo detector de estratégias repetidas.",
-                "state": "rejected",
-            })
+            reject_attempt(
+                attempt_number,
+                "Estratégia semanticamente repetida em ciclos anteriores.",
+                hypothesis,
+            )
             continue
         return {"hypothesis": hypothesis, "rules": combined, "rationale": rationale[:700]}
-    raise ValueError("O modelo repetiu estratégias anteriores em três tentativas; nenhum benchmark foi executado.")
+
+    reasons = "; ".join(item["result"] for item in rejected_this_round)
+    raise ValueError(
+        "Nenhuma proposta válida e inédita após três tentativas. "
+        + reasons[:900]
+        + " Nenhum benchmark foi executado."
+    )
 
 
 def _run_benchmark(
