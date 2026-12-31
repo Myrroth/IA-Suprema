@@ -158,13 +158,16 @@ def read_luma_cgroup_stats(
             total_current += current
 
             max_path = group / "memory.max"
-            if max_path.is_file():
-                limit_text = max_path.read_text(encoding="ascii").strip()
-                if limit_text != "max":
-                    limit = int(limit_text)
-                    if limit <= 0 or current > limit:
-                        return None
-                    group_free.append(limit - current)
+            if not max_path.is_file():
+                return None
+            limit_text = max_path.read_text(encoding="ascii").strip()
+            if limit_text == "max":
+                # The application budget alone is not proof of the cgroup's real limit.
+                return None
+            limit = int(limit_text)
+            if limit <= 0 or current > limit:
+                return None
+            group_free.append(limit - current)
 
             cpu_path = group / "cpu.stat"
             if not cpu_path.is_file():
