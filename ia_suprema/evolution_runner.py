@@ -31,6 +31,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from ia_suprema.config import APP_DATA_DIR, DEFAULT_DB
+from ia_suprema.agent import RESPONSE_SCHEMA
 from ia_suprema.evolution import AREAS, EvolutionStore, assess_candidate, normalize_metrics
 from scripts.evaluate import request_model, verify_model_endpoint
 
@@ -329,6 +330,54 @@ def _strategy_tokens(value: str) -> set[str]:
     return tokens
 
 
+
+def _strategy_families(tokens: set[str]) -> set[str]:
+    """Identify the mechanism behind an idea, even when its wording changes."""
+    families: set[str] = set()
+    if tokens.intersection({"json_schema", "protocol", "response", "schema", "format"}):
+        families.add("structured_output")
+    if tokens.intersection({"message", "action", "tool", "tool_call", "command"}):
+        families.add("message_action_dispatch")
+    if tokens.intersection({"free_text", "conversation", "generic", "generation", "priorizar", "prioriza"}):
+        families.add("suppress_free_text")
+    if tokens.intersection({"enforce", "explicitamente", "explicit", "strict", "valid", "always", "sempre"}):
+        families.add("force_output_format")
+    return families
+
+
+def _schema_fields() -> set[str]:
+    properties = RESPONSE_SCHEMA.get("properties", {})
+    return set(properties) if isinstance(properties, dict) else set()
+
+
+def _validate_schema_claims(text: str) -> None:
+    """Reject invented response keys before they become prompt instructions."""
+    allowed = _schema_fields()
+    pattern = re.compile(
+        r"""(?i)\b(?:campo|field|chave|propriedade)\s+
+        (?:(?:chamado|chamada|denominado|denominada|named|called)\s+)?
+        ['"](?P<name>[a-z_][a-z0-9_]*)['"]""",
+        re.X,
+    )
+    unknown = sorted({
+        match.group("name").casefold()
+        for match in pattern.finditer(str(text or ""))
+        if match.group("name").casefold() not in allowed
+    })
+    if unknown:
+        raise ValueError(
+            "A proposta cita campo(s) inexistente(s) no esquema real da Luma: "
+            + ", ".join(unknown)
+            + ". Use somente: " + ", ".join(sorted(allowed)) + "."
+        )
+
+
+def _validate_proposal_text(hypothesis: str, rules: str, rationale: str = "") -> None:
+    _validate_schema_claims(hypothesis)
+    _validate_schema_claims(rules)
+    _validate_schema_claims(rationale)
+
+
 def _repeats_previous_strategy(hypothesis: str, previous_attempts: list[dict[str, str]]) -> bool:
     """Detect paraphrased strategies using normalized concept overlap, not exact wording."""
     proposed = _strategy_tokens(hypothesis)
@@ -342,6 +391,16 @@ def _repeats_previous_strategy(hypothesis: str, previous_attempts: list[dict[str
         jaccard = shared / max(1, len(proposed | previous))
         containment = shared / max(1, min(len(proposed), len(previous)))
         if jaccard >= 0.44 or (shared >= 10 and containment >= 0.62):
+            return True
+        previous_families = _strategy_families(previous)
+        proposed_families = _strategy_families(proposed)
+        shared_families = previous_families & proposed_families
+        core_protocol_tokens = {"action", "message", "json_schema"}
+        if (
+            core_protocol_tokens.issubset(proposed & previous)
+            and {"structured_output", "message_action_dispatch", "suppress_free_text"}.issubset(shared_families)
+            and len(shared) >= 8
+        ):
             return True
     return False
 
