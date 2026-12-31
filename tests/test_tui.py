@@ -1484,6 +1484,30 @@ class TerminalInterfaceTests(unittest.TestCase):
         app.tools.disable_desktop_visual_control.assert_not_called()
         self.assertIn("Persistência solicitada", app.messages[-1].text)
 
+    def test_persistence_toggle_aborts_when_both_portal_shutdown_paths_fail(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.settings = Settings(
+            desktop_visual_control_enabled=True,
+            desktop_visual_persistence_requested=True,
+        )
+        app.tools = Mock()
+        app.tools.disable_desktop_visual_control.side_effect = RuntimeError("input close failed")
+        app.tools.close_desktop_portal.side_effect = RuntimeError("portal disconnect failed")
+        app.messages = []
+        app.status = "PRONTA"
+
+        with patch.object(app.settings, "save"):
+            handled = app._handle_local_command("/controle-visual persist off")
+
+        self.assertTrue(handled)
+        self.assertFalse(app.settings.desktop_visual_control_enabled)
+        self.assertFalse(app.settings.desktop_visual_persistence_requested)
+        app.tools.disable_desktop_visual_control.assert_called_once()
+        app.tools.close_desktop_portal.assert_called_once()
+        app.tools.clear_desktop_restore_token.assert_called_once()
+        self.assertIn("a sessão do portal pode continuar ativa", app.messages[-1].text)
+        self.assertIn("revogue a sessão no KDE", app.messages[-1].text)
+
     def test_persistent_desktop_opt_out_closes_active_input_and_clears_wallet(self):
         app = TerminalLuma.__new__(TerminalLuma)
         app.settings = Settings(
