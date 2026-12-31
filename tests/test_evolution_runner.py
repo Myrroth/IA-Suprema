@@ -8,6 +8,7 @@ from ia_suprema.evolution_runner import (
     MAX_PROMPT_CHARS,
     _failure_summary,
     _metrics,
+    _set_status,
     _validate_prompt,
 )
 
@@ -46,6 +47,20 @@ class EvolutionRunnerTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(RuntimeError, "antes de concluir"):
             _require_complete_benchmark_report(1, "API indisponível", None)
+
+    def test_new_runner_execution_clears_previous_error(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as directory:
+            status_path = Path(directory) / "runner_status.json"
+            status_path.write_text(json.dumps({
+                "state": "failed", "last_error": "Benchmark failed in old run"
+            }), encoding="utf-8")
+            with patch("ia_suprema.evolution_runner.STATUS_FILE", status_path):
+                _set_status(state="starting", message="Starting fresh run")
+            saved = json.loads(status_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["state"], "starting")
+            self.assertNotIn("last_error", saved)
 
     def test_candidate_prompt_is_bounded_and_rejects_security_overrides(self):
         _validate_prompt("Responda com clareza e valide os argumentos antes de agir.")
