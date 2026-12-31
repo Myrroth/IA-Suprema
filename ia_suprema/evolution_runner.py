@@ -523,7 +523,10 @@ def _propose(
         "com hypothesis, rules e rationale. Proponha instruções pequenas, testáveis e "
         "específicas para reduzir as falhas listadas. O escopo é somente instruções de prompt. "
         "Não alegue alterar código, runtime, memória, ferramentas, agentes, voz, modelo ou integrações. "
-        "Não sugira shell, código executável, credenciais ou acesso a arquivos."
+        "Não sugira shell, código executável, credenciais ou acesso a arquivos. "
+        "O formato real de resposta da Luma tem exatamente os campos kind, text, tool, arguments e reason. "
+        "kind aceita somente message ou action. Não existe campo chamado protocolo. "
+        "Nunca invente nomes de campos nem recomende que toda solicitação use action."
     )
     base_user = (
         "Competência-alvo: " + str(area["name"]) + "\n"
@@ -532,6 +535,10 @@ def _propose(
         "Falhas observadas (comparação sintética de campos esperados e produzidos; segredos são ocultados): "
         + json.dumps(_failure_summary(baseline), ensure_ascii=False) + "\n"
         "Instruções adicionais já aprovadas: " + (active_prompt or "(nenhuma)") + "\n"
+        "ESQUEMA REAL DA SAÍDA: os únicos campos são kind, text, tool, arguments, reason. "
+        "kind deve ser message para respostas conversacionais ou action para executar uma ferramenta. "
+        "Não existe campo protocolo. O campo tool recebe um nome da ferramenta e arguments recebe um objeto. "
+        "Não proponha novamente forçar JSON/message/action nem suprimir texto livre; essa família de estratégia já foi testada e rejeitada.\n"
     )
     rejected_this_round: list[dict[str, str]] = []
     for attempt_number in range(1, 4):
@@ -569,14 +576,27 @@ def _propose(
             raise ValueError("O modelo não retornou a proposta JSON exigida.") from exc
         if not isinstance(proposal, dict):
             raise ValueError("A proposta do modelo não é um objeto JSON.")
-        hypothesis = str(proposal.get("hypothesis", "")).strip()
-        rules = str(proposal.get("rules", "")).strip()
-        rationale = str(proposal.get("rationale", "")).strip()
-        if not hypothesis or len(hypothesis) > 500 or not rules or len(rules) > 900:
-            raise ValueError("A proposta não contém hipótese/regras válidas ou excede os limites.")
+        raw_hypothesis = proposal.get("hypothesis")
+        raw_rules = proposal.get("rules")
+        raw_rationale = proposal.get("rationale")
+        if not isinstance(raw_hypothesis, str) or not raw_hypothesis.strip():
+            raise ValueError("A proposta não informou uma hipótese textual.")
+        if not isinstance(raw_rules, str) or not raw_rules.strip():
+            raise ValueError("A proposta não informou regras textuais.")
+        if not isinstance(raw_rationale, str):
+            raise ValueError("A proposta não informou um racional textual.")
+        hypothesis = raw_hypothesis.strip()
+        rules = raw_rules.strip()
+        rationale = raw_rationale.strip()
+        if len(hypothesis) > 500:
+            raise ValueError("A hipótese excede o limite de 500 caracteres.")
+        if len(rules) > 900:
+            raise ValueError("As regras excedem o limite de 900 caracteres.")
         _validate_prompt(rules)
+        _validate_proposal_text(hypothesis, rules, rationale)
         combined = (active_prompt + "\n\n" + rules).strip() if active_prompt else rules
         _validate_prompt(combined)
+        _validate_proposal_text(hypothesis, combined, rationale)
         if _repeats_previous_strategy(hypothesis, history):
             rejected_this_round.append({
                 "area": str(area["id"]),
