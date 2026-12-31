@@ -162,7 +162,7 @@ class AttachmentProcessingTests(unittest.TestCase):
                 if args[0] == "/usr/bin/ffmpeg":
                     Path(args[-1]).write_bytes(b"\xff\xd8\xffcontact-sheet")
                     return subprocess.CompletedProcess(args, 0, b"", b"")
-                return subprocess.CompletedProcess(args, 0, b"fala identificada no vídeo", b"")
+                return subprocess.CompletedProcess(args, 0, "fala identificada no vídeo".encode("utf-8"), b"")
 
             with patch.object(attachments, "ASR_MODEL_PATH", model), \
                  patch.object(attachments.shutil, "which", side_effect=lambda name: "/usr/bin/" + name), \
