@@ -93,6 +93,10 @@ TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "github_create_pr", "description": "Cria um pull request a partir de branch ia-suprema/* já publicada. Não faz merge. Sempre exige autorização.", "arguments": {"repo": "proprietario/repositorio", "head": "branch ia-suprema/* publicada", "base": "branch de destino", "title": "título do PR", "body": "descrição do PR"}},
     {"name": "github_publish_verified_pr", "description": "Publica em uma única etapa autorizada a branch de uma implementação concluída, testada e aprovada por revisor independente, depois abre a PR para a branch base indicada. Exige confirmação explícita, revalida as duas tarefas e nunca faz merge.", "arguments": {"task_id": "ID da tarefa de implementação concluída e testada", "review_task_id": "ID da tarefa de revisão independente somente leitura e aprovada", "repo": "proprietario/repositorio", "base": "branch de destino", "title": "título do PR", "body": "descrição do PR com resumo, testes e revisão"}},
     {"name": "delegate_code_team", "description": "Orquestra autoaperfeiçoamento de código: um agente implementa em worktree isolado e outro agente distinto revisa somente o diff e os testes. A revisão não pode gerar alterações integráveis; Luma decide o resultado. Nunca faz merge.", "arguments": {"prompt": "objetivo, contexto, critérios de sucesso e restrições", "agent_ids": "auto ou dois IDs distintos: implementador,revisor"}},
+    {"name": "start_mission", "description": "Executa um objetivo complexo como missão persistente, com etapas dependentes, pesquisa e implementação revisada.", "arguments": {"goal": "objetivo geral da missão", "steps_json": "lista JSON de 1 a 8 etapas: title, prompt, kind (research ou implementation), depends_on (índices anteriores)"}},
+    {"name": "resume_mission", "description": "Retoma as etapas pendentes de uma missão pausada.", "arguments": {"mission_id": "ID da missão"}},
+    {"name": "list_missions", "description": "Lista missões persistidas e seus estados.", "arguments": {}},
+    {"name": "get_mission", "description": "Consulta plano, etapas, eventos e resultados de uma missão.", "arguments": {"mission_id": "ID da missão"}},
     {"name": "delegate_code_task", "description": "Envia uma solicitação completa a um agente auxiliar por ACP/Codex App Server em worktree isolado. A Luma inclui o contexto recente da conversa e o estado do projeto na prévia de autorização, acompanha a tarefa, recebe resumo/diff/verificação e pode repassar o retorno a outro agente. Sempre exige autorização; nunca faz merge automaticamente.", "arguments": {"prompt": "objetivo, contexto, restrições e critérios de conclusão", "agent_id": "auto, codex, goose, copilot, kiro ou antigravity"}},
     {"name": "delegate_research_team", "description": "Divide uma investigação entre dois agentes distintos disponíveis, inicia ambos em paralelo em worktrees separados, espera os resultados e os devolve juntos para uma única síntese da Luma. Um faz o levantamento factual com fontes primárias; o outro verifica de forma independente, procura evidências contrárias e lacunas. Pesquisa somente leitura, sem integração/merge. Sempre exige autorização inicial.", "arguments": {"prompt": "pergunta ou investigação completa", "agent_ids": "auto ou exatamente dois IDs distintos separados por vírgula"}},
     {"name": "get_delegated_task", "description": "Consulta o estado, resultado, eventos e diff de uma tarefa delegada anteriormente.", "arguments": {"task_id": "identificador retornado ao criar a tarefa"}},
@@ -130,6 +134,11 @@ class ToolExecutor:
         self.task_waiter = None
         self.task_permission_handler = None
         self.task_merger = None
+        self.mission_creator = None
+        self.mission_updater = None
+        self.mission_reader = None
+        self.mission_lister = None
+        self.mission_resumer = None
         self.desktop_portal = DesktopPortal()
         self.mobile_companion = MobileCompanionStore()
 
@@ -303,6 +312,45 @@ class ToolExecutor:
             required.discard("end_line")
         if required - set(arguments) or set(arguments) - required - optional:
             raise SafetyError("Argumentos ausentes ou não permitidos.")
+        mission_tools = {"start_mission", "resume_mission", "list_missions", "get_mission"}
+        if name in mission_tools and any(callback is None for callback in (
+            self.mission_creator, self.mission_updater, self.mission_reader,
+            self.mission_lister, self.mission_resumer,
+        )):
+            raise SafetyError("A central de missões exige a ponte autenticada com o Cérebro.")
+        if name in {"start_mission", "resume_mission"} and any(callback is None for callback in (
+            self.task_submitter, self.task_waiter, self.task_permission_handler,
+        )):
+            raise SafetyError("A execução de missões exige agentes delegáveis, espera e autorização conectadas.")
+        if name == "start_mission":
+            if not 1 <= len(arguments["goal"].strip()) <= 4000:
+                raise SafetyError("O objetivo da missão deve ter de 1 a 4.000 caracteres.")
+            if len(arguments["steps_json"]) > 20000:
+                raise SafetyError("O plano da missão ultrapassa 20.000 caracteres.")
+            try:
+                plan = json.loads(arguments["steps_json"])
+            except (TypeError, ValueError) as exc:
+                raise SafetyError("steps_json precisa conter uma lista JSON válida.") from exc
+            if not isinstance(plan, list) or not 1 <= len(plan) <= 8:
+                raise SafetyError("O plano precisa conter de 1 a 8 etapas.")
+            for index, step in enumerate(plan):
+                if not isinstance(step, dict) or set(step) - {"title", "prompt", "kind", "depends_on"}:
+                    raise SafetyError(f"Formato inválido na etapa {index + 1}.")
+                if not isinstance(step.get("title"), str) or not 1 <= len(step["title"].strip()) <= 120:
+                    raise SafetyError(f"Título inválido na etapa {index + 1}.")
+                if not isinstance(step.get("prompt"), str) or not 1 <= len(step["prompt"].strip()) <= 4000:
+                    raise SafetyError(f"Descrição inválida na etapa {index + 1}.")
+                if step.get("kind", "implementation") not in {"research", "implementation"}:
+                    raise SafetyError(f"Tipo inválido na etapa {index + 1}.")
+                dependencies = step.get("depends_on", [])
+                if not isinstance(dependencies, list) or len(dependencies) > index:
+                    raise SafetyError(f"Dependências inválidas na etapa {index + 1}.")
+                if any(isinstance(dep, bool) or not isinstance(dep, int) or dep < 0 or dep >= index for dep in dependencies):
+                    raise SafetyError(f"Dependências devem apontar para etapas anteriores (etapa {index + 1}).")
+                if len(set(dependencies)) != len(dependencies):
+                    raise SafetyError(f"Dependências duplicadas na etapa {index + 1}.")
+        if name in {"resume_mission", "get_mission"} and not re.fullmatch(r"[a-f0-9]{12}", arguments["mission_id"]):
+            raise SafetyError("ID de missão inválido.")
         if name == "control_desktop_visual" and not (
             self.settings.screen_capture_enabled and self.settings.desktop_visual_control_enabled
         ):
@@ -648,6 +696,188 @@ class ToolExecutor:
                 f"{pushed}. A branch foi enviada, mas a PR não foi criada: {exc}"
             ) from exc
         return pushed + "\n" + pull_request
+
+    def _tool_start_mission(self, goal: str, steps_json: str) -> str:
+        steps = json.loads(steps_json)
+        mission = self.mission_creator(goal, steps)
+        if not isinstance(mission, dict) or not mission.get("id"):
+            raise SafetyError("O Cérebro não confirmou a criação da missão.")
+        return self._execute_mission(mission)
+
+    def _tool_resume_mission(self, mission_id: str) -> str:
+        mission = self.mission_resumer(mission_id)
+        if not isinstance(mission, dict):
+            raise SafetyError("Missão não encontrada ou indisponível para retomada.")
+        if mission.get("state") == "completed":
+            return json.dumps({"id": mission_id, "state": "completed", "message": "A missão já estava concluída."}, ensure_ascii=False)
+        return self._execute_mission(mission)
+
+    def _tool_list_missions(self) -> str:
+        items = self.mission_lister()
+        return json.dumps([
+            {
+                "id": item.get("id"), "goal": item.get("goal"),
+                "state": item.get("state"), "summary": item.get("summary"),
+                "created_at": item.get("created_at"),
+                "completed_steps": sum(1 for step in item.get("steps", []) if step.get("state") == "completed"),
+                "total_steps": len(item.get("steps", [])),
+            }
+            for item in items[:30]
+        ], ensure_ascii=False, indent=2)
+
+    def _tool_get_mission(self, mission_id: str) -> str:
+        mission = self.mission_reader(mission_id)
+        if not isinstance(mission, dict):
+            raise SafetyError("Missão não encontrada.")
+        return json.dumps(mission, ensure_ascii=False, indent=2)[:24000]
+
+    @staticmethod
+    def _mission_text(value: str) -> str:
+        normalized = unicodedata.normalize("NFKD", str(value).casefold())
+        return "".join(char for char in normalized if not unicodedata.combining(char))
+
+    def _execute_mission(self, mission: dict[str, Any]) -> str:
+        mission_id = str(mission.get("id", ""))
+        mission = self.mission_reader(mission_id) or mission
+        steps = mission.get("steps", [])
+        if not mission_id or not isinstance(steps, list):
+            raise SafetyError("O Cérebro retornou um plano de missão inválido.")
+        self.mission_updater(mission_id, {"state": "running", "error": ""})
+        report: list[dict[str, Any]] = []
+        for index, step in enumerate(steps):
+            state = str(step.get("state", "pending"))
+            if state == "completed":
+                report.append({"step": index + 1, "title": step.get("title"), "state": "completed", "resumed": True})
+                continue
+            dependencies = step.get("depends_on", [])
+            if not isinstance(dependencies, list) or any(
+                dep >= index or dep < 0 or steps[dep].get("state") != "completed"
+                for dep in dependencies if isinstance(dep, int) and not isinstance(dep, bool)
+            ) or any(not isinstance(dep, int) or isinstance(dep, bool) for dep in dependencies):
+                reason = "Dependência ainda não concluída; a etapa foi bloqueada."
+                self.mission_updater(mission_id, {
+                    "step_id": step["id"], "step_state": "blocked", "step_error": reason,
+                })
+                self.mission_updater(mission_id, {
+                    "state": "paused", "error": reason, "summary": f"Missão pausada na etapa {index + 1}.",
+                })
+                report.append({"step": index + 1, "title": step.get("title"), "state": "blocked", "error": reason})
+                break
+            dependency_context = []
+            for dep in dependencies:
+                previous = steps[dep]
+                dependency_context.append(
+                    f"ETAPA {dep + 1} — {previous.get('title', '')}:\n"
+                    + str(previous.get("result", ""))[:550]
+                )
+            prompt = (
+                "MISSÃO: " + str(mission.get("goal", ""))[:1000]
+                + "\nETAPA: " + str(step.get("title", ""))
+                + "\nOBJETIVO E CRITÉRIOS:\n" + str(step.get("prompt", ""))[:4000]
+                + ("\nRESULTADOS DAS DEPENDÊNCIAS:\n" + "\n\n".join(dependency_context) if dependency_context else "")
+                + "\n\nTrabalhe somente nesta etapa. Não faça merge, push ou publicação. "
+                "Retorne evidências verificáveis, limitações e identificadores das tarefas."
+            )
+            self.mission_updater(mission_id, {
+                "step_id": step["id"], "step_state": "running", "step_error": "",
+            })
+            try:
+                if step.get("kind", "implementation") == "research":
+                    raw = self._tool_delegate_research_team(prompt, "auto")
+                    data = json.loads(raw)
+                    agents = data.get("agents", [])
+                    completed = (
+                        len(agents) == 2 and data.get("partial") is False
+                        and all(
+                            item.get("state") == "completed"
+                            and not item.get("unexpected_changes")
+                            and not item.get("wait_timed_out")
+                            for item in agents
+                        )
+                    )
+                    step_state = "completed" if completed else "review_needed"
+                    error = "" if completed else "A equipe não concluiu as duas pesquisas independentes sem alterações inesperadas."
+                    implementation_id = ""
+                    review_id = ""
+                else:
+                    raw = self._tool_delegate_code_team(prompt, "auto")
+                    data = json.loads(raw)
+                    implementation = data.get("implementation") or {}
+                    review = data.get("review") or {}
+                    verdict = self._mission_text(review.get("result", ""))
+                    approved = (
+                        data.get("decision") == "review-ready"
+                        and implementation.get("state") == "completed"
+                        and implementation.get("diff_check") == "passed"
+                        and bool(str(implementation.get("diff", "")).strip())
+                        and review.get("state") == "completed"
+                        and review.get("diff_check") == "review-only"
+                        and review.get("read_only_verified") is True
+                        and not review.get("unexpected_changes")
+                        and "aprovado" in verdict
+                        and not any(term in verdict for term in ("reprovado", "ressalva", "nao aprovado"))
+                    )
+                    step_state = "completed" if approved else (
+                        "review_needed" if implementation.get("state") == "completed" else "failed"
+                    )
+                    error = "" if approved else "Implementação, testes ou aprovação independente não satisfizeram todos os critérios."
+                    implementation_id = str(implementation.get("task_id", ""))
+                    review_id = str(review.get("task_id", ""))
+                self.mission_updater(mission_id, {
+                    "step_id": step["id"], "step_state": step_state,
+                    "implementation_task_id": implementation_id,
+                    "review_task_id": review_id,
+                    "result": raw[:16000], "step_error": error,
+                })
+                report.append({
+                    "step": index + 1, "title": step.get("title"),
+                    "kind": step.get("kind", "implementation"),
+                    "state": step_state, "implementation_task_id": implementation_id,
+                    "review_task_id": review_id, "details": raw[:2200],
+                    "error": error,
+                })
+                if step_state != "completed":
+                    self.mission_updater(mission_id, {
+                        "state": "paused", "error": error,
+                        "summary": f"Missão pausada na etapa {index + 1} de {len(steps)}.",
+                    })
+                    break
+            except Exception as exc:
+                error = str(exc)[:1000]
+                self.mission_updater(mission_id, {
+                    "step_id": step["id"], "step_state": "failed", "step_error": error,
+                })
+                self.mission_updater(mission_id, {
+                    "state": "paused", "error": error,
+                    "summary": f"Missão pausada na etapa {index + 1} de {len(steps)}.",
+                })
+                report.append({"step": index + 1, "title": step.get("title"), "state": "failed", "error": error})
+                break
+            mission = self.mission_reader(mission_id) or mission
+            steps = mission.get("steps", steps)
+        latest = self.mission_reader(mission_id) or mission
+        completed_steps = sum(1 for item in latest.get("steps", []) if item.get("state") == "completed")
+        total_steps = len(latest.get("steps", []))
+        complete = total_steps > 0 and completed_steps == total_steps
+        summary = (
+            f"{completed_steps}/{total_steps} etapas concluídas. "
+            + ("As alterações de código permanecem em worktrees isolados; integração exige etapa separada." if complete else "Use resume_mission após resolver a pendência.")
+        )
+        self.mission_updater(mission_id, {
+            "state": "completed" if complete else "paused",
+            "summary": summary,
+            "error": "" if complete else str(latest.get("error") or "Há etapas pendentes ou que precisam de revisão."),
+        })
+        final = self.mission_reader(mission_id) or latest
+        return json.dumps({
+            "mission_id": mission_id,
+            "goal": final.get("goal"),
+            "state": final.get("state"),
+            "progress": {"completed": completed_steps, "total": total_steps},
+            "summary": final.get("summary"),
+            "steps": report,
+            "merge_policy": "Nenhuma alteração foi integrada automaticamente. Cada branch continua sujeita à validação e à confirmação de integração.",
+        }, ensure_ascii=False, indent=2)
 
     def _tool_delegate_research_team(self, prompt: str, agent_ids: str = "auto") -> str:
         """Run two bounded, independent read-only research assignments and return them together."""

@@ -36,6 +36,8 @@ COMMAND_DEFINITIONS = (
     ("/conversas", "[delete]", "Abre o navegador de conversas. Use delete para excluir uma conversa.", False),
     ("/resume", "[ID]", "Sem ID, resume e arquiva o contexto; com ID, restaura uma conversa.", False),
     ("/metricas", "", "Mostra desempenho medido das ferramentas.", False),
+    ("/missoes", "", "Lista missões e progresso salvo no Cérebro.", False),
+    ("/missao", "[ID]", "Mostra o plano e os resultados de uma missão.", False),
     ("/voz", "on|off", "Ativa ou desativa microfone e fala da Luma.", True),
     ("/tela", "on|off|status", "Ativa, desativa ou consulta a captura visual da tela.", True),
     ("/controle-visual", "on|off|status", "Autoriza ou revoga mouse e teclado pelo portal.", True),
@@ -63,6 +65,11 @@ class TerminalLuma:
         self.tools.task_waiter = self.task_client.wait_for_task if bridge_ready else None
         self.tools.task_permission_handler = self._request_agent_permission if bridge_ready else None
         self.tools.task_merger = self.task_client.merge_task if bridge_ready else None
+        self.tools.mission_creator = self.task_client.create_mission if bridge_ready else None
+        self.tools.mission_updater = self.task_client.update_mission if bridge_ready else None
+        self.tools.mission_reader = self.task_client.get_mission if bridge_ready else None
+        self.tools.mission_lister = self.task_client.list_missions if bridge_ready else None
+        self.tools.mission_resumer = self.task_client.resume_mission if bridge_ready else None
         self.agent = SupremaAgent(self.runtime, self.memory, self.tools)
         bridge_message = (
             "Cérebro central conectado: ponte de tarefas disponível; agentes serão detectados antes de cada delegação."
@@ -633,6 +640,64 @@ class TerminalLuma:
                 )
             except (ValueError, OSError) as exc:
                 self.messages.append(ChatLine("error", str(exc)))
+            self.status = "PRONTA"
+            return True
+        if command == "/missoes" and not argument:
+            if not self.bridge_ready:
+                self.messages.append(ChatLine("error", "O Cérebro está offline; inicie ia-suprema-web para consultar missões."))
+                return True
+            try:
+                missions = self.task_client.list_missions(30)
+                lines = ["MISSÕES — progresso persistente"]
+                if not missions:
+                    lines.append("Nenhuma missão registrada.")
+                for item in missions:
+                    done = sum(1 for step in item.get("steps", []) if step.get("state") == "completed")
+                    total = len(item.get("steps", []))
+                    lines.append(
+                        f"- {item.get('id')} [{item.get('state')}] {done}/{total} — "
+                        f"{str(item.get('goal', ''))[:120]}"
+                    )
+                lines.append("Use /missao ID para ver etapas e resultados.")
+                self.messages.append(ChatLine("system", "\n".join(lines)))
+            except Exception as exc:
+                self.messages.append(ChatLine("error", "Não consegui consultar missões: " + str(exc)[:500]))
+            self.status = "PRONTA"
+            return True
+        if command == "/missao":
+            if not argument:
+                self.messages.append(ChatLine("system", "Use /missoes para listar ou /missao ID para consultar uma missão. Para retomar, peça à Luma: retome a missão ID."))
+                return True
+            if not self.bridge_ready:
+                self.messages.append(ChatLine("error", "O Cérebro está offline; inicie ia-suprema-web para consultar missões."))
+                return True
+            try:
+                mission = self.task_client.get_mission(argument)
+                if mission is None:
+                    raise ValueError("Missão não encontrada.")
+                lines = [
+                    f"MISSÃO {mission['id']} — {mission['state']}",
+                    str(mission.get("goal", "")),
+                    f"Progresso: {sum(1 for step in mission.get('steps', []) if step.get('state') == 'completed')}/{len(mission.get('steps', []))}",
+                ]
+                for index, step in enumerate(mission.get("steps", []), start=1):
+                    lines.append(
+                        f"{index}. [{step.get('state')}] {step.get('title')} "
+                        f"(tipo: {step.get('kind')}; depende de: {step.get('depends_on', [])})"
+                    )
+                    if step.get("implementation_task_id"):
+                        lines.append("   Implementação: " + str(step["implementation_task_id"]))
+                    if step.get("review_task_id"):
+                        lines.append("   Revisão: " + str(step["review_task_id"]))
+                    if step.get("error"):
+                        lines.append("   Pendência: " + str(step["error"])[:300])
+                if mission.get("summary"):
+                    lines.append("Resumo: " + str(mission["summary"]))
+                if mission.get("error"):
+                    lines.append("Erro: " + str(mission["error"]))
+                self.messages.append(ChatLine("system", "\n".join(lines)))
+            except Exception as exc:
+                self.messages.append(ChatLine("error", "Não consegui consultar a missão: " + str(exc)[:500]))
             self.status = "PRONTA"
             return True
         if command == "/metricas" and not argument:
