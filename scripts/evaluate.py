@@ -11,6 +11,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 import urllib.error
@@ -22,9 +23,27 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from ia_suprema.agent import RESPONSE_FORMAT, SYSTEM_PROMPT, parse_assistant_payload
+from ia_suprema.agent import RESPONSE_FORMAT, SupremaAgent, parse_assistant_payload
 from ia_suprema.config import Settings
+from ia_suprema.memory import ConversationMemory
 from ia_suprema.tools import TOOL_CATALOG, SafetyError, ToolExecutor
+
+
+def build_evaluation_context(workspace: Path) -> tuple[ToolExecutor, str, dict[str, Any]]:
+    """Build the same compact prompt and filtered output schema as the production agent."""
+    settings = Settings(
+        approved_roots=[str(workspace)],
+        full_home_access=False,
+    )
+    executor = ToolExecutor(settings)
+    # An empty disposable memory keeps the benchmark reproducible without reading
+    # or changing the user's private conversation database.
+    with tempfile.TemporaryDirectory(prefix="luma-evaluation-memory-") as memory_dir:
+        memory = ConversationMemory(Path(memory_dir) / "memory.sqlite3")
+        agent = SupremaAgent(runtime=None, memory=memory, tools=executor)
+        system_prompt = agent._system_message()
+        response_format = agent._response_format()
+    return executor, system_prompt, response_format
 
 
 def supports_bounded_reasoning() -> bool:
@@ -74,6 +93,7 @@ def request_model(
     thinking_budget_tokens: int = 0,
     response_tokens: int = 2200,
     reasoning_supported: bool | None = None,
+    response_format: dict[str, Any] | None = None,
 ) -> str:
     """Use the same generation budget, sampling and reasoning controls as production."""
     if not 0 <= thinking_budget_tokens <= 2048:
@@ -95,7 +115,7 @@ def request_model(
         "presence_penalty": 0.0,
         "max_tokens": min(6144, thinking_budget_tokens + response_tokens),
         "stream": False,
-        "response_format": RESPONSE_FORMAT,
+        "response_format": response_format or RESPONSE_FORMAT,
     }
     if reasoning_supported:
         payload["thinking_budget_tokens"] = thinking_budget_tokens
@@ -547,11 +567,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     if not workspace.is_dir():
         raise ValueError("--workspace precisa ser uma pasta.")
     verify_model_endpoint(args.base_url)
-    settings = Settings(approved_roots=[str(workspace)])
-    executor = ToolExecutor(settings)
-    catalog = json.dumps(TOOL_CATALOG, ensure_ascii=False, indent=2)
-    system_prompt = SYSTEM_PROMPT.replace("{tools}", catalog)
-    system_prompt += "\nPASTAS APROVADAS PELO USUÁRIO:\n- " + str(workspace)
+    executor, system_prompt, response_format = build_evaluation_context(workspace)
 
     tasks = json.loads((ROOT / "evals" / "tasks.json").read_text(encoding="utf-8"))
     if not isinstance(tasks, list) or not tasks:
@@ -571,6 +587,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "response_tokens": getattr(args, "response_tokens", 2200),
         "reasoning_controls_supported": reasoning_supported,
         "reasoning_control_source": reasoning_mode,
+        "tool_count": len(response_format["schema"]["properties"]["tool"]["enum"]) - 1,
+        "prompt_mode": "production_compact_catalog_sandboxed_empty_memory",
     }
     baseline = load_baseline(getattr(args, "baseline_report", None))
 
@@ -585,6 +603,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                     args.base_url, system_prompt, prompt, args.thinking_budget,
                     response_tokens=args.response_tokens,
                     reasoning_supported=reasoning_supported,
+                    response_format=response_format,
                 )
                 evaluated = assess_case(task, raw, executor, workspace)
                 results.append({
