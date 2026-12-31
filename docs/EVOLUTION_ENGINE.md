@@ -14,7 +14,7 @@ A página também pode ser aberta pelo link **Evolution Engine** na central web.
 
 ## Ciclo autônomo de prompt (v1)
 
-O painel oferece **Iniciar evolução autônoma** e **Parar**. A execução é iniciada explicitamente pelo usuário, roda em processo separado e pode ser interrompida. Cada solicitação aceita de 1 a 5 ciclos para limitar carga e consumo no computador local.
+O painel oferece **Iniciar evolução autônoma** e **Parar**. A execução é iniciada explicitamente pelo usuário, roda em processo separado e pode ser interrompida. O seletor aceita lotes de 1, 2, 3, 4, 5, 10, 50 ou 100 ciclos. Os ciclos são sempre executados em sequência, nunca em paralelo; lotes de 50 ou 100 podem levar muitas horas e manter a CPU ocupada por longos períodos. Escolha lotes grandes somente quando puder deixar a máquina ligada e monitorada.
 
 Para cada ciclo, o executor:
 
