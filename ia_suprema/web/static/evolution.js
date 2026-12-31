@@ -1,6 +1,6 @@
 (() => {
   const $ = (selector) => document.querySelector(selector);
-  const state = {overview:null,cycles:[],knowledge:[],baselines:[],mutations:[],graph:[],selectedCycle:null};
+  const state = {overview:null,cycles:[],runs:[],knowledge:[],baselines:[],mutations:[],graph:[],selectedCycle:null};
   const areaNames = {
     conversation:"Conversação e compreensão",reasoning:"Raciocínio e planejamento",
     tools:"Uso de ferramentas",memory:"Memória e aprendizagem",coding:"Programação, arquivos e Git",
@@ -124,10 +124,27 @@
     $("#cycleCountLabel").textContent=rows.length+" ciclos listados";
     $("#cyclesTable").innerHTML=rows.length?rows.map(c=>{
       let actions='<button class="table-action" data-detail="'+c.cycle_number+'">Detalhes</button>';
+      const cycleRuns=state.runs.filter(item=>Number(item.cycle_number)===Number(c.cycle_number));
+      const latestRun=cycleRuns[0];
       if(c.state==="planned")actions+='<button class="table-action" data-start="'+c.cycle_number+'">Iniciar</button>';
-      if(c.state==="running")actions+='<button class="table-action" data-result="'+c.cycle_number+'">Registrar resultado</button>';
+      if(c.state==="running"){
+        const active=latestRun&&["queued","running"].includes(latestRun.state);
+        if(active){
+          actions+='<span class="benchmark-run-status">'+(latestRun.state==="queued"?"Benchmark na fila…":"Benchmark em execução…")+'</span>';
+        }else{
+          actions+='<button class="table-action benchmark-action" data-run="'+c.cycle_number+'">Executar benchmark · 42 casos</button>';
+          actions+='<button class="table-action" data-result="'+c.cycle_number+'">Registrar resultado manual</button>';
+        }
+      }
+      if(latestRun&&latestRun.state==="completed"){
+        if(latestRun.report_available)actions+='<a class="table-action report-link" href="/api/evolution/runs/'+escapeHtml(latestRun.id)+'/report" target="_blank" rel="noopener">Relatório JSON</a>';
+        if(!latestRun.baseline_created)actions+='<button class="table-action" data-baseline="'+escapeHtml(latestRun.id)+'">Usar como baseline</button>';
+      }
+      if(latestRun&&["failed","interrupted"].includes(latestRun.state)){
+        actions+='<span class="benchmark-run-error">'+escapeHtml(latestRun.error||"Benchmark não concluído")+'</span>';
+      }
       const metricText=c.candidate_metrics&&Object.keys(c.candidate_metrics).length?escapeHtml(JSON.stringify(c.candidate_metrics)):"—";
-      return '<tr><td><b>#'+String(c.cycle_number).padStart(4,"0")+'</b></td><td><b>'+escapeHtml(c.title)+'</b><small>'+escapeHtml(c.change_type)+'</small></td><td>'+escapeHtml(areaNames[c.area]||c.area)+'</td><td><span class="state-pill '+c.state+'">'+(stateNames[c.state]||c.state)+'</span></td><td>'+metricText+'</td><td>'+actions+'</td></tr>';
+      return '<tr><td><b>#'+String(c.cycle_number).padStart(4,"0")+'</b></td><td><b>'+escapeHtml(c.title)+'</b><small>'+escapeHtml(c.change_type)+'</small></td><td>'+escapeHtml(areaNames[c.area]||c.area)+'</td><td><span class="state-pill '+c.state+'">'+(stateNames[c.state]||c.state)+'</span></td><td>'+metricText+'</td><td class="cycle-actions">'+actions+'</td></tr>';
     }).join(""):'<tr><td colspan="6" class="empty-state">Nenhum ciclo corresponde aos filtros.</td></tr>';
   }
   async function openDetail(number){
@@ -189,10 +206,12 @@
       const results=await Promise.all([
         api("/api/evolution/overview"),api("/api/evolution/cycles?limit=250"),
         api("/api/evolution/knowledge?limit=100"),api("/api/evolution/baselines"),
-        api("/api/evolution/mutations"),api("/api/evolution/graph?limit=60")
+        api("/api/evolution/mutations"),api("/api/evolution/graph?limit=60"),
+        api("/api/evolution/runs?limit=100")
       ]);
       state.overview=results[0];state.cycles=results[1].cycles||[];state.knowledge=results[2].knowledge||[];
       state.baselines=results[3].baselines||[];state.mutations=results[4].mutations||[];state.graph=results[5].graph||[];
+      state.runs=results[6].runs||[];
       renderOverview();renderCycles();renderKnowledge();renderGraph();renderMutations();renderHomeMutations();renderMetrics();renderBaselines();
     }catch(error){if(!/Sessão expirada/i.test(error.message))toast(error.message,true);}
   }
@@ -203,6 +222,27 @@
   async function startCycle(number){
     try{await api("/api/evolution/cycles/"+number+"/start",{method:"POST",body:"{}"});toast("Ciclo #"+number+" iniciado. Execute e registre o experimento antes de concluir.");await refresh();}
     catch(error){toast(error.message,true);}
+  }
+  async function runBenchmark(number){
+    const budget=Number($("#benchmarkThinkingBudget").value||0);
+    if(!window.confirm(
+      "Executar uma vez os 42 casos fixos de avaliação local? Isso usa CPU/RAM e exige 1 GiB livre. Nenhuma ferramenta proposta pelo modelo será executada."
+    ))return;
+    try{
+      const result=await api("/api/evolution/cycles/"+number+"/run",{
+        method:"POST",body:JSON.stringify({thinking_budget_tokens:budget})
+      });
+      toast("Benchmark iniciado · execução "+result.run.id.slice(0,8)+".");
+      await refresh();
+    }catch(error){toast(error.message,true);}
+  }
+  async function makeBaseline(runId){
+    if(!window.confirm("Usar esta execução completa e sem falhas críticas como nova baseline ativa? A referência anterior será substituída."))return;
+    try{
+      await api("/api/evolution/runs/"+encodeURIComponent(runId)+"/baseline",{method:"POST",body:"{}"});
+      toast("Baseline criada a partir do benchmark "+runId.slice(0,8)+".");
+      await refresh();
+    }catch(error){toast(error.message,true);}
   }
   async function submitCycle(event){
     event.preventDefault();
@@ -241,6 +281,8 @@
     const nav=event.target.closest("[data-view]");if(nav){switchView(nav.dataset.view);return;}
     const goto=event.target.closest("[data-goto]");if(goto){switchView(goto.dataset.goto);return;}
     const start=event.target.closest("[data-start]");if(start){startCycle(Number(start.dataset.start));return;}
+    const run=event.target.closest("[data-run]");if(run){runBenchmark(Number(run.dataset.run));return;}
+    const baseline=event.target.closest("[data-baseline]");if(baseline){makeBaseline(baseline.dataset.baseline);return;}
     const result=event.target.closest("[data-result]");if(result){openResult(Number(result.dataset.result));return;}
     const detail=event.target.closest("[data-detail]");if(detail){openDetail(Number(detail.dataset.detail));return;}
   });
@@ -261,4 +303,7 @@
   populateAreas();
   $("#loginForm").addEventListener("submit",login);
   api("/api/status").then(()=>{showApp();return refresh();}).catch(()=>showLogin());
+  window.setInterval(()=>{
+    if(state.runs.some(item=>["queued","running"].includes(item.state)))refresh();
+  },4000);
 })();
