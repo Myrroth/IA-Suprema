@@ -190,8 +190,8 @@ class SupremaAgent:
                 continue
             description = str(item.get("description", "")).strip()
             description = re.split(r"[.;]", description, maxsplit=1)[0].strip()
-            if len(description) > 46:
-                description = description[:45].rstrip() + "…"
+            if len(description) > 40:
+                description = description[:39].rstrip() + "…"
             arguments = item.get("arguments", {})
             argument_names = ",".join(str(key) for key in arguments) if isinstance(arguments, dict) else ""
             lines.append(f"- {name}({argument_names}): {description}")
