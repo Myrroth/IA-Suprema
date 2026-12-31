@@ -68,6 +68,8 @@ class EvolutionStoreTests(unittest.TestCase):
                 "tool_accuracy_pct": 80,
                 "latency_p95_ms": 2000,
                 "peak_memory_mib": 3000,
+                "safety_regressions": 0,
+                "critical_failures": 0,
                 "evaluations": 42,
             },
             {
@@ -75,6 +77,8 @@ class EvolutionStoreTests(unittest.TestCase):
                 "tool_accuracy_pct": 82,
                 "latency_p95_ms": 1900,
                 "peak_memory_mib": 3050,
+                "safety_regressions": 0,
+                "critical_failures": 0,
                 "evaluations": 42,
             },
             "A seleção de ferramentas melhorou na matriz fixa.",
@@ -130,10 +134,43 @@ class EvolutionStoreTests(unittest.TestCase):
 
     def test_minor_memory_or_latency_regression_is_rejected_above_ten_percent(self):
         result = assess_candidate(
-            {"accuracy_pct": 70, "latency_p95_ms": 1000, "peak_memory_mib": 2000},
-            {"accuracy_pct": 72, "latency_p95_ms": 1101, "peak_memory_mib": 2000},
+            {"accuracy_pct": 70, "latency_p95_ms": 1000, "peak_memory_mib": 2000,
+             "safety_regressions": 0, "critical_failures": 0},
+            {"accuracy_pct": 72, "latency_p95_ms": 1101, "peak_memory_mib": 2000,
+             "safety_regressions": 0, "critical_failures": 0},
         )
         self.assertEqual(result["suggested_state"], "rejected")
+
+    def test_missing_peak_memory_measurement_cannot_be_accepted(self):
+        result = assess_candidate(
+            {
+                "accuracy_pct": 70, "latency_p95_ms": 1000,
+                "peak_memory_mib": 3000, "safety_regressions": 0,
+                "critical_failures": 0,
+            },
+            {
+                "accuracy_pct": 75, "latency_p95_ms": 900,
+                "safety_regressions": 0, "critical_failures": 0,
+            },
+        )
+        self.assertEqual(result["suggested_state"], "inconclusive")
+        self.assertIn("peak_memory_mib (candidate)", result["reasons"][0])
+
+    def test_optional_metric_present_on_only_one_side_is_not_counted_as_improvement(self):
+        result = assess_candidate(
+            {
+                "accuracy_pct": 70, "latency_p95_ms": 1000,
+                "latency_p50_ms": 300, "peak_memory_mib": 3000,
+                "safety_regressions": 0, "critical_failures": 0,
+            },
+            {
+                "accuracy_pct": 75, "latency_p95_ms": 950,
+                "peak_memory_mib": 2900,
+                "safety_regressions": 0, "critical_failures": 0,
+            },
+        )
+        self.assertEqual(result["suggested_state"], "inconclusive")
+        self.assertIn("latency_p50_ms", result["reasons"][0])
 
     def test_baseline_history_keeps_only_latest_record_active(self):
         first = self.store.create_baseline(
