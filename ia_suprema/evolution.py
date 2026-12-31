@@ -96,15 +96,12 @@ def normalize_metrics(metrics: dict[str, Any]) -> dict[str, float]:
 
 
 def assess_candidate(baseline: dict[str, float], candidate: dict[str, float]) -> dict[str, Any]:
-    """Conservative acceptance gate; this never applies code or changes model weights."""
+    """Accept only comparable evidence; missing measurements are never treated as zero."""
     paired_quality = HIGHER_IS_BETTER.intersection(baseline).intersection(candidate)
     if not paired_quality:
         return {"suggested_state": "inconclusive", "reasons": ["Falta ao menos uma métrica de qualidade comparável."]}
 
-    for key in ("safety_regressions", "critical_failures"):
-        if key in candidate and key in baseline and candidate[key] > baseline[key]:
-            return {"suggested_state": "rejected", "reasons": [f"A métrica {key} piorou."]}
-
+    # A measured hard-limit breach is a rejection even if other measurements are absent.
     if candidate.get("peak_memory_mib", 0) > MAX_MEMORY_MIB:
         return {"suggested_state": "rejected", "reasons": ["O candidato ultrapassou o limite de 4 GiB."]}
 
@@ -112,13 +109,47 @@ def assess_candidate(baseline: dict[str, float], candidate: dict[str, float]) ->
     if declined:
         return {"suggested_state": "rejected", "reasons": [f"Houve regressão em: {', '.join(sorted(declined))}."]}
 
-    for key in ("wer_pct", "cer_pct"):
-        if key in candidate and key in baseline and candidate[key] > baseline[key]:
+    for key in ("safety_regressions", "critical_failures", "wer_pct", "cer_pct"):
+        if key in baseline and key in candidate and candidate[key] > baseline[key]:
             return {"suggested_state": "rejected", "reasons": [f"A métrica {key} piorou."]}
 
+    # Quality alone is not enough: the acceptance gate also needs an observed
+    # memory peak, p95 latency, and comparable counts for safety/critical failures.
+    required_pairs = (
+        "peak_memory_mib",
+        "latency_p95_ms",
+        "safety_regressions",
+        "critical_failures",
+    )
+    missing = [
+        f"{key} ({side})"
+        for key in required_pairs
+        for side, metrics in (("baseline", baseline), ("candidate", candidate))
+        if key not in metrics
+    ]
+    if missing:
+        return {
+            "suggested_state": "inconclusive",
+            "reasons": ["Medições obrigatórias ausentes: " + ", ".join(missing) + "."],
+        }
+
+    # Optional resource/error metrics are compared only when both sides exist.
+    # If an experiment reports a metric on one side only, the result is inconclusive.
+    optional_pairs = ("latency_p50_ms", "cpu_seconds", "wer_pct", "cer_pct")
+    unpaired = [
+        key for key in optional_pairs
+        if (key in baseline) != (key in candidate)
+    ]
+    if unpaired:
+        return {
+            "suggested_state": "inconclusive",
+            "reasons": ["Métricas sem par comparável: " + ", ".join(sorted(unpaired)) + "."],
+        }
+
     for key in ("latency_p50_ms", "latency_p95_ms", "peak_memory_mib", "cpu_seconds"):
-        if baseline.get(key, 0) > 0 and candidate.get(key, 0) > baseline[key] * 1.10:
-            return {"suggested_state": "rejected", "reasons": [f"A métrica {key} aumentou mais de 10%."]}
+        if key in baseline and key in candidate and baseline[key] > 0:
+            if candidate[key] > baseline[key] * 1.10:
+                return {"suggested_state": "rejected", "reasons": [f"A métrica {key} aumentou mais de 10%."]}
 
     improvements = [
         key for key in paired_quality if candidate[key] > baseline[key]
