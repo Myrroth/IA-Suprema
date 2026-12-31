@@ -133,10 +133,12 @@ def _metrics(report: dict[str, Any]) -> dict[str, float]:
     }
     if action_cases:
         tool_matches = float(diagnostics.get("action_tool_intent_matches") or 0)
+        argument_matches = float(diagnostics.get("action_argument_intent_matches") or 0)
         metrics["tool_accuracy_pct"] = tool_matches / action_cases * 100.0
+        metrics["tool_argument_accuracy_pct"] = argument_matches / action_cases * 100.0
+    # The 4 GiB limit applies to inference RSS, not an unrelated web cgroup.
+    # Missing /proc measurements must remain unknown and block approval.
     memory = resources.get("peak_inference_process_rss_mib")
-    if not isinstance(memory, (int, float)):
-        memory = resources.get("peak_cgroup_memory_mib")
     if isinstance(memory, (int, float)):
         metrics["peak_memory_mib"] = float(memory)
     cpu = resources.get("inference_process_cpu_seconds")
