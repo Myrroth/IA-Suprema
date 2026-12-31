@@ -6,7 +6,7 @@ if [[ "$EUID" -eq 0 ]]; then
   exit 1
 fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-sudo pacman -S --needed python python-pip python-pyaudio portaudio espeak-ng whisper-cpp bubblewrap llama-cpp git github-cli wl-clipboard xclip xdg-desktop-portal xdg-desktop-portal-kde pipewire gstreamer gst-plugins-base gst-plugins-good gst-plugin-pipewire
+sudo pacman -S --needed python python-pip python-pyaudio portaudio espeak-ng whisper-cpp bubblewrap llama-cpp git github-cli wl-clipboard xclip xdg-desktop-portal xdg-desktop-portal-kde pipewire gstreamer ffmpeg poppler gst-plugins-base gst-plugins-good gst-plugin-pipewire
 
 # Rebuild the GStreamer registry after installing plugins and verify screen-capture elements.
 rm -f "$HOME"/.cache/gstreamer-1.0/registry.*.bin

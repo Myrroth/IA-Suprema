@@ -122,3 +122,15 @@ O primeiro núcleo está implementado na branch do protótipo web: memória expl
 - [ ] Medir RAM/CPU de uma missão completa no Acer.
 
 A missão concluída registra execução e revisão das etapas. Ela não faz merge das branches dos agentes automaticamente; cada integração continua sendo uma ação separada e protegida.
+
+
+## Marco 11 — Anexos multimídia pelo navegador móvel
+
+- [x] Enviar fotos do navegador do celular para a visão local.
+- [x] Extrair TXT, Markdown, CSV, JSON, DOCX e PDF no notebook sem reter o arquivo original.
+- [x] Transcrever áudio com Whisper local, limite de 120 segundos e proteção por memória livre.
+- [x] Receber vídeo e encaminhar um quadro de amostra ao modelo visual, declarando que não equivale a compreensão temporal.
+- [x] Validar assinatura, MIME, extensão, nome e limite de 16 MiB (8 MiB para imagens), usando diretórios temporários restritos.
+- [ ] Validar upload real pelo navegador Android, conexões TLS locais e limites no Acer.
+- [ ] Adicionar seletor SAF e envio direto no APK nativo.
+- [ ] Adicionar análise temporal de múltiplos quadros e trilha de áudio de vídeo com orçamento explícito de CPU/RAM.
