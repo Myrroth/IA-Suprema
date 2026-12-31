@@ -756,8 +756,12 @@ class BrainService:
                 # Capture the original worktree after verification. Tests
                 # run only in a disposable copy and cannot mutate this branch.
                 subprocess.run(["git","-C",str(worktree),"add","-N","--","."],capture_output=True,timeout=20)
-                diff=_git(worktree,"diff","--no-ext-diff","--no-color","HEAD",timeout=40)[:80000]
-                check=subprocess.run(["git","-C",str(worktree),"diff","--check","HEAD"],capture_output=True,text=True,timeout=20)
+                # Compare with the task's original base, not HEAD: agents may
+                # commit inside the worktree despite the no-commit instruction.
+                # Those committed edits must still be reviewed and verified.
+                base_sha = str(task.get("base_sha") or "HEAD")
+                diff=_git(worktree,"diff","--no-ext-diff","--no-color",base_sha,timeout=40)[:80000]
+                check=subprocess.run(["git","-C",str(worktree),"diff","--check",base_sha],capture_output=True,text=True,timeout=20)
                 verification_parts=[]
                 if check.returncode==0:
                     verification_parts.append("git diff --check: PASSOU")
@@ -767,10 +771,12 @@ class BrainService:
                     verification_parts.append(project_checks[1])
                     result += "\\n\\nVERIFICAÇÃO INDEPENDENTE DA IA-SUPREMA:\\n"+project_checks[1]
                 if is_review:
-                    if diff.strip():
+                    head_sha = _git(worktree,"rev-parse","HEAD")
+                    committed_changes = bool(task.get("base_sha")) and head_sha != str(task.get("base_sha"))
+                    if diff.strip() or committed_changes:
                         verification_ok = False
-                        verification = "failed: revisor modificou arquivos; revisão não é somente leitura"
-                        result += "\\n\\nALERTA: o revisor alterou o worktree; este relatório não pode validar a integração."
+                        verification = "failed: revisor modificou arquivos ou criou commits; revisão não é somente leitura"
+                        result += "\\n\\nALERTA: o revisor alterou ou commitou arquivos no worktree; este relatório não pode validar a integração."
                     else:
                         verification_ok = check.returncode == 0
                         verification = "review-only" if verification_ok else "failed: git diff --check"
