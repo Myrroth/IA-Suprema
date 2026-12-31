@@ -187,7 +187,7 @@ def read_luma_cgroup_stats(
         return None
 
     global_free = app_memory_budget_bytes - total_current
-    effective_free = min([global_free, *group_free]) if group_free else global_free
+    effective_free = min(global_free, sum(group_free)) if group_free else global_free
     effective_limit = total_current + max(0, effective_free)
     result = {
         "memory_bytes": float(total_current),
