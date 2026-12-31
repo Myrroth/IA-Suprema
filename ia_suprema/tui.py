@@ -42,7 +42,7 @@ COMMAND_DEFINITIONS = (
     ("/missao", "[ID]", "Mostra o plano e os resultados de uma missão.", False),
     ("/voz", "on|off", "Ativa ou desativa microfone e fala da Luma.", True),
     ("/tela", "on|off|status", "Ativa, desativa ou consulta a captura visual da tela.", True),
-    ("/controle-visual", "on|off|status", "Autoriza ou revoga mouse e teclado pelo portal.", True),
+    ("/controle-visual", "on|off|status|persist on|persist off", "Autoriza o portal; persistência exige opt-in e KDE Wallet.", True),
     ("/desktop", "on|off", "Ativa ou revoga o acesso de acessibilidade AT-SPI.", True),
     ("/desktop-text-auto", "on|off", "Permite ou desativa preenchimento automático não sensível.", True),
     ("/agentes-auto", "on|off", "Autoriza ou revoga delegação persistente a agentes auxiliares.", True),
