@@ -125,6 +125,12 @@ class BrainPermissionPayload(BaseModel):
     option_id: str = Field(min_length=1, max_length=160)
 
 
+class MissionResumeRequestUpdatePayload(BaseModel):
+    state: str = Field(min_length=1, max_length=20)
+    result: str = Field(default="", max_length=1200)
+    error: str = Field(default="", max_length=1200)
+
+
 class LumaChatPayload(BaseModel):
     message: str = Field(default="", max_length=3000)
     image_base64: str | None = Field(default=None, max_length=11_184_812)
@@ -449,6 +455,28 @@ def create_app(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return {"ok": True}
 
+    @app.get(
+        "/api/internal/luma/mission-resume-requests/pending",
+        dependencies=[Depends(require_internal)],
+    )
+    async def internal_pending_mission_resume_request():
+        return {"request": app.state.brain.store.pending_mission_resume_request()}
+
+    @app.patch(
+        "/api/internal/luma/mission-resume-requests/{request_id}",
+        dependencies=[Depends(require_internal)],
+    )
+    async def internal_update_mission_resume_request(
+        request_id: str, payload: MissionResumeRequestUpdatePayload
+    ):
+        try:
+            request = app.state.brain.store.update_mission_resume_request(
+                request_id, payload.state, result=payload.result, error=payload.error
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"request": request}
+
     @app.post("/api/internal/luma/missions", dependencies=[Depends(require_internal)])
     async def internal_mission_create(payload: MissionCreatePayload):
         try:
@@ -488,7 +516,12 @@ def create_app(
 
     @app.get("/api/brain/missions", dependencies=[Depends(require_login)])
     async def brain_missions():
-        return {"missions": app.state.brain.store.missions(30)}
+        missions = app.state.brain.store.missions(30)
+        for mission in missions:
+            mission["resume_request"] = app.state.brain.store.latest_mission_resume_request(
+                str(mission.get("id", ""))
+            )
+        return {"missions": missions}
 
     @app.get("/api/brain/missions/{mission_id}", dependencies=[Depends(require_login)])
     async def brain_mission(mission_id: str):
@@ -496,6 +529,20 @@ def create_app(
         if mission is None:
             raise HTTPException(status_code=404, detail="Missão não encontrada.")
         return {"mission": mission}
+
+    @app.post(
+        "/api/brain/missions/{mission_id}/resume-request",
+        dependencies=[Depends(require_login)],
+    )
+    async def brain_request_mission_resume(mission_id: str):
+        try:
+            request = app.state.brain.store.create_mission_resume_request(mission_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {
+            "request": request,
+            "message": "Solicitação enviada. A retomada só começa depois da confirmação no terminal.",
+        }
 
     @app.get("/api/luma/status", dependencies=[Depends(require_login)])
     async def luma_status():

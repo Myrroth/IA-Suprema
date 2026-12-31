@@ -110,6 +110,17 @@ class SharedMemoryStore:
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
                 CREATE INDEX IF NOT EXISTS mission_events_idx ON mission_events(mission_id,id);
+                CREATE TABLE IF NOT EXISTS mission_resume_requests(
+                    id TEXT PRIMARY KEY,
+                    mission_id TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE,
+                    state TEXT NOT NULL DEFAULT 'pending',
+                    result TEXT NOT NULL DEFAULT '',
+                    error TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX IF NOT EXISTS mission_resume_requests_state_idx
+                    ON mission_resume_requests(state,created_at);
             """)
         if self.database.exists():
             os.chmod(self.database, 0o600)
@@ -391,6 +402,124 @@ class SharedMemoryStore:
             ).fetchall()
         return [item for row in rows if (item := self.mission(str(row["id"]))) is not None]
 
+
+    def create_mission_resume_request(self, mission_id: str) -> dict[str, Any]:
+        """Queue a phone-originated resume request; execution remains in the terminal."""
+        if not isinstance(mission_id, str) or len(mission_id) != 12:
+            raise ValueError("Identificador de missão inválido.")
+        with self._connect() as db:
+            mission = db.execute(
+                "SELECT goal,state FROM missions WHERE id=?", (mission_id,)
+            ).fetchone()
+            if mission is None:
+                raise ValueError("Missão não encontrada.")
+            state = str(mission["state"])
+            if state == "completed":
+                raise ValueError("A missão já está concluída.")
+            if state == "running":
+                raise ValueError("A missão já está em execução.")
+            existing = db.execute(
+                "SELECT * FROM mission_resume_requests WHERE mission_id=? "
+                "AND state IN ('pending','running') ORDER BY created_at LIMIT 1",
+                (mission_id,),
+            ).fetchone()
+            if existing is not None:
+                request = dict(existing)
+            else:
+                request_id = uuid.uuid4().hex[:12]
+                db.execute(
+                    "INSERT INTO mission_resume_requests(id,mission_id,state) VALUES(?,?,'pending')",
+                    (request_id, mission_id),
+                )
+                db.execute(
+                    "INSERT INTO mission_events(mission_id,kind,payload) VALUES(?,?,?)",
+                    (
+                        mission_id, "resume_requested",
+                        json.dumps({"request_id": request_id, "source": "mobile"}, ensure_ascii=False),
+                    ),
+                )
+                request = dict(db.execute(
+                    "SELECT * FROM mission_resume_requests WHERE id=?", (request_id,)
+                ).fetchone())
+        return {
+            **request,
+            "goal": str(mission["goal"]),
+            "mission_state": state,
+        }
+
+    def pending_mission_resume_request(self) -> dict[str, Any] | None:
+        """Return the oldest pending phone request for the single local terminal."""
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT r.*,m.goal,m.state AS mission_state,m.summary "
+                "FROM mission_resume_requests r JOIN missions m ON m.id=r.mission_id "
+                "WHERE r.state='pending' ORDER BY r.created_at,r.id LIMIT 1"
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+
+    def latest_mission_resume_request(self, mission_id: str) -> dict[str, Any] | None:
+        if not isinstance(mission_id, str) or len(mission_id) != 12:
+            raise ValueError("Identificador de missão inválido.")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT id,state,result,error,created_at,updated_at "
+                "FROM mission_resume_requests WHERE mission_id=? "
+                "ORDER BY created_at DESC,id DESC LIMIT 1",
+                (mission_id,),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def update_mission_resume_request(
+        self, request_id: str, state: str, *, result: str = "", error: str = ""
+    ) -> dict[str, Any]:
+        """Advance a terminal-reviewed request through a strict state machine."""
+        if not isinstance(request_id, str) or len(request_id) != 12:
+            raise ValueError("Identificador da solicitação inválido.")
+        allowed = {"running", "rejected", "completed", "failed"}
+        if state not in allowed:
+            raise ValueError("Estado da solicitação inválido.")
+        result = str(result)[:1200]
+        error = str(error)[:1200]
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT mission_id,state FROM mission_resume_requests WHERE id=?",
+                (request_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("Solicitação de retomada não encontrada.")
+            current = str(row["state"])
+            transitions = {
+                "pending": {"running", "rejected"},
+                "running": {"completed", "failed"},
+                "rejected": set(),
+                "completed": set(),
+                "failed": set(),
+            }
+            if state == current:
+                pass
+            elif state not in transitions.get(current, set()):
+                raise ValueError(f"Transição inválida da solicitação: {current} → {state}.")
+            else:
+                db.execute(
+                    "UPDATE mission_resume_requests SET state=?,result=?,error=?,"
+                    "updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                    (state, result, error, request_id),
+                )
+                db.execute(
+                    "INSERT INTO mission_events(mission_id,kind,payload) VALUES(?,?,?)",
+                    (
+                        str(row["mission_id"]), "resume_request_" + state,
+                        json.dumps({
+                            "request_id": request_id, "result": result, "error": error,
+                        }, ensure_ascii=False),
+                    ),
+                )
+            updated = db.execute(
+                "SELECT * FROM mission_resume_requests WHERE id=?", (request_id,)
+            ).fetchone()
+        return dict(updated)
+
     def update_mission(
         self, mission_id: str, *, state: str | None = None,
         summary: str | None = None, error: str | None = None,
@@ -547,6 +676,12 @@ class SharedMemoryStore:
         with self._connect() as db:
             db.execute("UPDATE tasks SET state='failed',error='Servidor reiniciado antes do fim.',updated_at=CURRENT_TIMESTAMP WHERE state IN ('queued','running')")
             db.execute("UPDATE permissions SET state='server_restarted' WHERE state='pending'")
+            # A terminal may have exited while processing a phone request. The mission itself
+            # is paused below, so re-queue only the approval request and let the next TUI decide.
+            db.execute(
+                "UPDATE mission_resume_requests SET state='pending',error='Terminal reiniciado; confirme novamente.' "
+                "WHERE state='running'"
+            )
             db.execute(
                 "UPDATE mission_steps SET state='pending',implementation_task_id='',review_task_id='',"
                 "error='Etapa interrompida pela reinicialização; precisa ser retomada.' "

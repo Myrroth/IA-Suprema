@@ -214,5 +214,59 @@ class LumaTaskClientTests(unittest.TestCase):
                 client.resolve_pending_action(True, "short")
             open_url.assert_not_called()
 
+
+    def test_pending_mission_resume_request_uses_internal_loopback_endpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token = Path(tmp) / "luma-internal-token"
+            token.write_text("secret-local-token", encoding="utf-8")
+            body = json.dumps({
+                "request": {"id": "a" * 12, "mission_id": "b" * 12, "state": "pending"}
+            }).encode()
+            client = LumaTaskClient()
+            with patch("ia_suprema.web.luma_client.TOKEN_FILE", token), patch("ia_suprema.web.luma_client.urllib.request.urlopen",
+                       return_value=_Response(body)) as open_url:
+                result = client.pending_mission_resume_request()
+            request = open_url.call_args.args[0]
+            self.assertEqual(
+                request.full_url,
+                "https://127.0.0.1:8443/api/internal/luma/mission-resume-requests/pending",
+            )
+            self.assertEqual(request.method, "GET")
+            self.assertEqual(request.get_header("X-luma-internal-token"), "secret-local-token")
+            self.assertEqual(result["id"], "a" * 12)
+
+    def test_mission_resume_decision_uses_authenticated_patch_endpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token = Path(tmp) / "luma-internal-token"
+            token.write_text("secret-local-token", encoding="utf-8")
+            body = json.dumps({
+                "request": {"id": "a" * 12, "state": "completed"}
+            }).encode()
+            client = LumaTaskClient()
+            with patch("ia_suprema.web.luma_client.TOKEN_FILE", token), patch("ia_suprema.web.luma_client.urllib.request.urlopen",
+                       return_value=_Response(body)) as open_url:
+                result = client.update_mission_resume_request(
+                    "a" * 12, "completed", result="Retomada concluída."
+                )
+            request = open_url.call_args.args[0]
+            self.assertEqual(
+                request.full_url,
+                "https://127.0.0.1:8443/api/internal/luma/mission-resume-requests/" + "a" * 12,
+            )
+            self.assertEqual(request.method, "PATCH")
+            self.assertEqual(json.loads(request.data), {
+                "state": "completed", "result": "Retomada concluída.", "error": "",
+            })
+            self.assertEqual(result["state"], "completed")
+
+    def test_mission_resume_decision_rejects_invalid_ids_and_states(self):
+        client = LumaTaskClient()
+        with patch("ia_suprema.web.luma_client.urllib.request.urlopen") as open_url:
+            with self.assertRaises(ValueError):
+                client.update_mission_resume_request("short", "running")
+            with self.assertRaises(ValueError):
+                client.update_mission_resume_request("a" * 12, "always")
+            open_url.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()

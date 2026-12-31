@@ -187,6 +187,34 @@ class LumaTaskClient:
             raise RuntimeError("O Cérebro não confirmou a retomada da missão.")
         return mission
 
+
+    def pending_mission_resume_request(self) -> dict[str, Any] | None:
+        """Read one mobile-originated mission resume request for terminal review."""
+        result = self._request(
+            "/api/internal/luma/mission-resume-requests/pending", timeout=1
+        )
+        request = result.get("request")
+        return request if isinstance(request, dict) else None
+
+    def update_mission_resume_request(
+        self, request_id: str, state: str, *, result: str = "", error: str = ""
+    ) -> dict[str, Any]:
+        if not isinstance(request_id, str) or len(request_id) != 12:
+            raise ValueError("Identificador da solicitação de retomada inválido.")
+        if state not in {"running", "rejected", "completed", "failed"}:
+            raise ValueError("Decisão sobre a solicitação inválida.")
+        response = self._request(
+            "/api/internal/luma/mission-resume-requests/"
+            + urllib.parse.quote(request_id, safe=""),
+            payload={"state": state, "result": str(result)[:1200], "error": str(error)[:1200]},
+            timeout=8,
+            method="PATCH",
+        )
+        updated = response.get("request")
+        if not isinstance(updated, dict):
+            raise RuntimeError("O Cérebro não confirmou a decisão sobre a retomada.")
+        return updated
+
     def wait_for_task(
         self,
         task_id: str,
