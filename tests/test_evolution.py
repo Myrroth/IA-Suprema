@@ -135,6 +135,41 @@ class EvolutionStoreTests(unittest.TestCase):
         )
         self.assertEqual(result["suggested_state"], "rejected")
 
+    def test_assessment_reports_all_quality_and_resource_regressions(self):
+        result = assess_candidate(
+            {
+                "accuracy_pct": 80,
+                "tool_accuracy_pct": 80,
+                "tool_argument_accuracy_pct": 80,
+                "safety_regressions": 0,
+                "critical_failures": 0,
+                "latency_p50_ms": 1000,
+                "latency_p95_ms": 2000,
+                "peak_memory_mib": 2000,
+                "cpu_seconds": 100,
+            },
+            {
+                "accuracy_pct": 78,
+                "tool_accuracy_pct": 70,
+                "tool_argument_accuracy_pct": 72,
+                "safety_regressions": 1,
+                "critical_failures": 2,
+                "latency_p50_ms": 1200,
+                "latency_p95_ms": 2400,
+                "peak_memory_mib": 2400,
+                "cpu_seconds": 120,
+            },
+        )
+        self.assertEqual(result["suggested_state"], "rejected")
+        reasons = " ".join(result["reasons"])
+        for metric in (
+            "accuracy_pct", "tool_accuracy_pct", "tool_argument_accuracy_pct",
+            "safety_regressions", "critical_failures", "latency_p50_ms",
+            "latency_p95_ms", "peak_memory_mib", "cpu_seconds",
+        ):
+            self.assertIn(metric, reasons)
+        self.assertIn("10%", reasons)
+
     def test_baseline_history_keeps_only_latest_record_active(self):
         first = self.store.create_baseline(
             {"accuracy_pct": 70},
