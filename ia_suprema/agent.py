@@ -1003,7 +1003,7 @@ Pronto: uma lista simples, sem precisar definir preços."""
         base_branch: str,
         original_request: str,
     ) -> dict[str, Any]:
-        """Create the single publication action only from a completed, cleanly approved team report."""
+        """Create the publication action only from a complete, tested, cleanly reviewed report."""
         try:
             report = json.loads(result)
         except (TypeError, ValueError):
@@ -1011,13 +1011,36 @@ Pronto: uma lista simples, sem precisar definir preços."""
                 "kind": "message",
                 "text": "A equipe retornou um relatório ilegível. Não vou publicar nada; consulte os registros da tarefa.",
             }
-        implementation = report.get("implementation") if isinstance(report, dict) else None
-        review = report.get("review") if isinstance(report, dict) else None
-        if not isinstance(implementation, dict) or not isinstance(review, dict):
+        if not isinstance(report, dict):
             return {
                 "kind": "message",
-                "text": "A equipe não retornou os dois relatórios necessários. Nada foi publicado.",
+                "text": "A equipe não retornou um relatório estruturado. Nada foi publicado.",
             }
+
+        implementation = report.get("implementation")
+        review = report.get("review")
+        implementation = implementation if isinstance(implementation, dict) else {}
+        review = review if isinstance(review, dict) else {}
+        implementation_summary = str(implementation.get("result", "")).strip()[:3500]
+        review_summary = str(review.get("result", "")).strip()[:2500]
+        normalized_report = SupremaAgent._normalize_intent(implementation_summary)
+        required_sections = {
+            "inventário": any(term in normalized_report for term in (
+                "inventario", "arquitetura", "modulos", "arquivos principais",
+            )),
+            "oportunidades de melhoria": any(term in normalized_report for term in (
+                "oportunidade", "sugestao", "recomendacao", "ideia", "melhoria",
+            )),
+            "implementação realizada": any(term in normalized_report for term in (
+                "implementei", "implementada", "implementado", "corrigi", "corrigida",
+                "alterei", "adicionada", "adicionado",
+            )),
+            "testes executados": any(term in normalized_report for term in (
+                "teste", "pytest", "unittest", "testes",
+            )),
+        }
+        missing_sections = [name for name, present in required_sections.items() if not present]
+
         implementation_ok = (
             report.get("decision") == "review-ready"
             and implementation.get("state") == "completed"
@@ -1026,40 +1049,51 @@ Pronto: uma lista simples, sem precisar definir preços."""
             and bool(str(implementation.get("task_id", "")).strip())
             and bool(str(implementation.get("branch", "")).strip())
             and bool(str(implementation.get("worktree", "")).strip())
-            and bool(str(implementation.get("result", "")).strip())
+            and bool(implementation_summary)
+            and not missing_sections
         )
-        review_text = str(review.get("result", "")).casefold()
+        normalized_review = SupremaAgent._normalize_intent(review_summary)
         review_ok = (
             review.get("read_only_verified") is True
             and review.get("state") == "completed"
             and review.get("diff_check") == "review-only"
             and bool(str(review.get("task_id", "")).strip())
-            and "aprovado" in review_text
-            and "reprovado" not in review_text
-            and "com ressalva" not in review_text
+            and "aprovado" in normalized_review
+            and "reprovado" not in normalized_review
+            and "com ressalva" not in normalized_review
         )
         if not implementation_ok or not review_ok:
-            implementation_state = str(implementation.get("state", "desconhecido"))
+            implementation_state = str(implementation.get("state", "não retornada"))
             check = str(implementation.get("diff_check", "sem verificação"))
-            review_state = str(review.get("state", "desconhecido"))
-            return {
-                "kind": "message",
-                "text": (
-                    "A auditoria/implementação terminou, mas a publicação foi bloqueada. "
-                    f"Implementação: {implementation_state}; verificação: {check}. "
-                    f"Revisão: {review_state}. "
-                    "É necessário diff verificado e revisão independente aprovada sem ressalvas. "
-                    "Nenhuma branch foi enviada e nenhuma PR foi criada."
-                ),
-            }
+            review_state = str(review.get("state", "não retornada"))
+            lines = [
+                "A auditoria/implementação terminou, mas a publicação foi bloqueada.",
+                f"Implementação: {implementation_state}; verificação: {check}.",
+                f"Revisão independente: {review_state}.",
+            ]
+            if missing_sections:
+                lines.append("O relatório ainda não contém: " + ", ".join(missing_sections) + ".")
+            if implementation_summary:
+                lines.extend(["", "RESULTADO DO IMPLEMENTADOR:", implementation_summary])
+            if implementation.get("error"):
+                lines.extend(["", "FALHA DO IMPLEMENTADOR:", str(implementation["error"])[:700]])
+            if review_summary:
+                lines.extend(["", "PARECER DO REVISOR:", review_summary])
+            elif not review:
+                lines.extend(["", "O revisor independente não retornou um parecer utilizável."])
+            lines.extend([
+                "",
+                "É necessário inventário, oportunidades, mudança implementada, testes aprovados "
+                "e revisão independente aprovada sem ressalvas.",
+                "Nenhuma branch foi enviada e nenhuma PR foi criada.",
+            ])
+            return {"kind": "message", "text": "\n".join(lines)}
 
-        implementation_summary = str(implementation.get("result", "")).strip()[:3500]
-        review_summary = str(review.get("result", "")).strip()[:2500]
         body = (
             "## Solicitação original\n"
             + original_request.strip()[:1200]
-            + "\n\n## Implementação realizada\n"
-            + (implementation_summary or "O agente implementador concluiu a tarefa; consulte o diff da branch.")
+            + "\n\n## Auditoria, oportunidades e implementação\n"
+            + implementation_summary
             + "\n\n## Verificação automatizada\n"
             "A tarefa terminou em completed e o gate de verificação do Cérebro retornou passed. "
             "A execução dos testes ocorreu no sandbox oficial do projeto.\n\n"
@@ -1083,7 +1117,7 @@ Pronto: uma lista simples, sem precisar definir preços."""
             },
             "user_summary": (
                 "RESULTADO DA AUDITORIA DO REPOSITÓRIO\n"
-                + (implementation_summary or "O implementador não forneceu um resumo utilizável.")
+                + implementation_summary
                 + "\n\nVERIFICAÇÃO AUTOMATIZADA\n"
                 + "Implementação: completed; gate de testes/verificação: passed."
                 + "\n\nREVISÃO INDEPENDENTE\n"
