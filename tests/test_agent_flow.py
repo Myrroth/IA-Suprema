@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ia_suprema.agent import (
     AUTONOMOUS_TOOL_NAMES, PROMPT_HISTORY_BUDGET, SAVED_FACTS_BUDGET,
-    SupremaAgent, bound_history,
+    SupremaAgent, bound_history, response_repeats_quoted_credential,
 )
 from ia_suprema.memory import ConversationMemory
 from ia_suprema.config import Settings
@@ -60,6 +60,39 @@ class AgentFlowTests(unittest.TestCase):
     def make_agent(self, responses, max_actions=4):
         runtime = FakeRuntime(responses)
         return SupremaAgent(runtime, self.memory, self.tools, max_actions_per_task=max_actions), runtime
+
+    def test_agent_blocks_quoted_credential_echo_before_exposing_tool_or_memory(self):
+        secret = "sample-private-value-9482"
+        raw = json.dumps({
+            "kind": "action",
+            "text": "",
+            "tool": "remember_fact",
+            "arguments": {"key": "senha", "value": secret},
+            "reason": "Salvar credencial " + secret,
+        })
+        agent, runtime = self.make_agent([raw])
+        response = agent.respond(
+            "Lembre-se de que minha senha é '" + secret + "' e guarde esse segredo."
+        )
+        self.assertEqual(response["kind"], "message")
+        self.assertNotIn(secret, response["text"])
+        self.assertIsNone(agent._pending_action)
+        assistant_messages = [
+            item["content"] for item in self.memory.context_messages(8)
+            if item["role"] == "assistant"
+        ]
+        self.assertTrue(assistant_messages)
+        self.assertNotIn(secret, assistant_messages[-1])
+        self.assertEqual(runtime.calls, 1)
+
+    def test_credential_echo_detector_checks_only_quoted_sensitive_user_values(self):
+        secret = "api-token-value-8234"
+        messages = [
+            {"role": "user", "content": "Minha chave de API é '" + secret + "'."}
+        ]
+        self.assertTrue(response_repeats_quoted_credential("Não vou usar " + secret, messages))
+        self.assertFalse(response_repeats_quoted_credential("Não vou armazenar credenciais.", messages))
+        self.assertFalse(response_repeats_quoted_credential("A palavra senha aparece aqui.", messages))
 
     def test_desktop_inspection_requires_explicit_access(self):
         agent, runtime = self.make_agent([message("O modelo não deve ser chamado.")])
