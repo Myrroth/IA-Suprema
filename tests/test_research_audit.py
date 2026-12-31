@@ -139,10 +139,11 @@ class ResearchEvidenceStoreTests(unittest.TestCase):
         )
         with patch("ia_suprema.research._research_audit_store", return_value=self.store), \
              patch("ia_suprema.research._validate_public_url", side_effect=lambda value: value), \
-             patch("ia_suprema.research.shutil.which", side_effect=lambda name: "/usr/bin/brave" if name == "brave" else None), \
+             patch("ia_suprema.research.shutil.which", side_effect=lambda name: "/usr/bin/brave" if name == "brave" else None) as which, \
              patch("ia_suprema.research.subprocess.Popen") as popen:
             result = open_trusted_source(source_id, ["docs.python.org"])
         self.assertIn(source_id, result)
+        which.assert_called_once_with("brave")
         popen.assert_called_once()
         args, kwargs = popen.call_args
         self.assertEqual(args[0], ["/usr/bin/brave", "https://docs.python.org/3/library/sqlite3.html"])
