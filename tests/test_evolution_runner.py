@@ -245,8 +245,11 @@ class EvolutionRunnerTests(unittest.TestCase):
             ):
                 cycle = store.create_cycle(area, "Ciclo " + area, "Diagnóstico", change_type="prompt")
                 store.start_cycle(cycle["cycle_number"])
+                candidate_metrics = dict(metrics)
+                if decision == "accepted":
+                    candidate_metrics["accuracy_pct"] += 1
                 store.finish_cycle(
-                    cycle["cycle_number"], decision, metrics, metrics, summary, []
+                    cycle["cycle_number"], decision, metrics, candidate_metrics, summary, []
                 )
             store.add_knowledge("research", "Nota manual", "Não é uma tentativa rejeitada.")
             attempts = _global_previous_attempts(store, limit=12)
