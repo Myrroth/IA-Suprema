@@ -175,10 +175,10 @@ A missão concluída registra execução e revisão das etapas. Ela não faz mer
 - [x] Registrar ciclos e evidências com validação numérica e gate conservador de regressões.
 - [x] Bloquear scores artificiais: métricas vazias e campos não medidos permanecem desconhecidos.
 - [x] Registrar automaticamente conclusões dos ciclos na base de conhecimento do laboratório.
-- [ ] Conectar a execução do avaliador e a coleta de métricas de forma controlada, com orçamento de CPU/RAM e execução única.
+- [x] Conectar `scripts/evaluate.py` ao ciclo em execução: suíte fixa de 42 casos, uma repetição, workspace descartável, endpoint loopback, mínimo de 1 GiB livre, timeout de 30 minutos, um worker ativo, métricas de precisão/latência/segurança/cgroup e relatório privado com recuperação de interrupções.
 - [ ] Conectar propostas/revisões de agentes ao fluxo de experimento, mantendo branches isoladas e aprovação humana.
 - [ ] Adicionar histórico de custo somente quando houver dados reais de provedores/uso.
 - [ ] Executar ciclos no Acer e validar a UI/SQLite no serviço CachyOS real.
 - [ ] Preparar LoRA somente após dataset revisado, treinamento externo, métricas separadas e export validado.
 
-**Limite desta entrega:** o Evolution Engine administra e audita experimentos; ainda não conduz autonomamente a implementação ou a execução do avaliador. Aprovar um resultado não aplica alterações no repositório, não faz merge e não modifica pesos.
+**Limite desta entrega:** o Evolution Engine já executa o avaliador local fixo e registra suas métricas; ainda não delega automaticamente implementação/revisão a agentes nem aplica alterações. Aprovar um resultado não aplica alterações no repositório, não faz merge e não modifica pesos. A execução, os limites de RAM no serviço e a restauração após reinicialização ainda precisam de validação física no Acer/CachyOS.
