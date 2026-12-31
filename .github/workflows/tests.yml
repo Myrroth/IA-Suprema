@@ -18,5 +18,8 @@ jobs:
         run: python -m compileall -q ia_suprema scripts tests
       - name: Validate shell scripts
         run: for script in scripts/*.sh; do bash -n "$script"; done
+      - name: Validate web JavaScript syntax
+        run: for script in ia_suprema/web/static/*.js; do node --check "$script"; done
+
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
