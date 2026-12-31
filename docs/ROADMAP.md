@@ -175,7 +175,7 @@ A missão concluída registra execução e revisão das etapas. Ela não faz mer
 - [x] Registrar ciclos e evidências com validação numérica e gate conservador de regressões.
 - [x] Bloquear scores artificiais: métricas vazias e campos não medidos permanecem desconhecidos.
 - [x] Registrar automaticamente conclusões dos ciclos na base de conhecimento do laboratório.
-- [x] Conectar `scripts/evaluate.py` ao ciclo em execução: suíte fixa de 42 casos, uma repetição, workspace descartável, endpoint loopback, mínimo de 1 GiB livre, timeout de 30 minutos, um worker ativo, métricas de precisão/latência/segurança/cgroup e relatório privado com recuperação de interrupções.
+- [x] Conectar `scripts/evaluate.py` ao ciclo em execução: suíte fixa de 42 casos, uma repetição, workspace descartável, endpoint loopback, mínimo de 1 GiB livre, teto de 4 GiB com abortamento ao ultrapassar, timeout de 30 minutos, um worker ativo, métricas de precisão/latência/segurança/cgroup e relatório privado com recuperação de interrupções.
 - [ ] Conectar propostas/revisões de agentes ao fluxo de experimento, mantendo branches isoladas e aprovação humana.
 - [ ] Adicionar histórico de custo somente quando houver dados reais de provedores/uso.
 - [ ] Executar ciclos no Acer e validar a UI/SQLite no serviço CachyOS real.
