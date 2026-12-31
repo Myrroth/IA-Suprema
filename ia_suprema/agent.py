@@ -1899,6 +1899,17 @@ Pronto: uma lista simples, sem precisar definir preços."""
         self._pending_action = None
         result = self.tools.execute(action["tool"], action["arguments"])
 
+        if action["tool"] == "control_desktop":
+            answer = (
+                "Resultado da ação AT-SPI:\n"
+                + result
+                + "\nNão trate a aceitação do evento como prova de que o objetivo foi alcançado. "
+                "Relate somente a evidência observável acima; campos de texto não são relidos."
+            )
+            self.memory.add("assistant", answer)
+            self.cancel_chain()
+            return {"result": result, "next": {"kind": "message", "text": answer}}
+
         if action["tool"] == "control_desktop_visual":
             self.memory.add(
                 "user",

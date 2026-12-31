@@ -60,7 +60,7 @@ TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "inspect_desktop", "description": "Inspeciona somente a árvore de acessibilidade AT-SPI do desktop: nomes de janelas e controles, funções e estados. Não lê conteúdo de campos de texto/senha. Só usar quando o usuário perguntar sobre janelas, controles ou o que está aberto.", "arguments": {}},
     {"name": "inspect_window", "description": "Inspeciona uma única janela identificada pelo nome exato e retorna controles acessíveis, funções, estados e apenas ações seguras disponíveis no AT-SPI. Limita tamanho/profundidade; omite valores digitados, conteúdo de páginas, texto estático e senhas. Use antes de controlar uma aplicação específica.", "arguments": {"window_name": "nome exato da janela/aplicativo"}},
     {"name": "manage_window", "description": "Minimiza, maximiza, restaura ou fecha uma janela pelo nome exato e ação AT-SPI exposta pelo aplicativo. Sempre exige aprovação. Fechar afeta somente a janela; não mata processos nem força encerramento de dados não salvos.", "arguments": {"window_name": "nome exato da janela", "action": "minimize, maximize, restore ou close"}},
-    {"name": "control_desktop", "description": "Controla um controle AT-SPI pelo nome exato: ativa um botão/menu/link/opção ou preenche um campo de texto não sensível. Ativar controles exige aprovação; preencher texto só é autônomo com consentimento persistente explícito. Não usa coordenadas, não lê o conteúdo preenchido e nunca manipula senhas.", "arguments": {"window_name": "nome exato da janela", "control_name": "nome exato do controle", "action": "activate ou set_text", "text": "texto obrigatório somente para set_text"}},
+    {"name": "control_desktop", "description": "Controla um controle AT-SPI pelo nome exato. Exige snapshot completo antes e comparação de nomes/funções/estados depois da ação, sem ler valores de campos. Se não houver mudança observável ou a inspeção falhar, informa que o resultado não foi confirmado. Ativação exige aprovação; set_text só é autônomo com consentimento persistente explícito. Nunca lê valores de campos ou manipula senhas.", "arguments": {"window_name": "nome exato da janela", "control_name": "nome exato do controle", "action": "activate ou set_text", "text": "texto obrigatório somente para set_text"}},
     {"name": "control_desktop_visual", "description": "Controle visual pontual pelas coordenadas do último quadro: click, double_click, right_click, scroll ou press_key. Usa somente teclas/atalhos permitidos e exige confirmação Y em cada ação.", "arguments": {"action": "click, double_click, right_click, scroll ou press_key", "x": "coordenada horizontal no último quadro até 960x540", "y": "coordenada vertical no último quadro até 960x540", "key": "atalho permitido ou texto vazio", "scroll_y": "rolagem inteira entre -600 e 600; zero quando não usada"}},
     {"name": "inspect_self", "description": "Inspeciona o estado real da própria Luma: versão, branch e commit locais, módulos presentes, interface ativa, modelo, servidor de inferência, memória, ferramentas habilitadas, limites configurados e conexão com o Cérebro. Somente leitura; não adivinha nem revela credenciais.", "arguments": {}},
     {"name": "list_available_agents", "description": "Detecta CLIs instaladas, conectores de delegação ACP/Codex e estado da ponte com o Cérebro. Distingue agentes delegáveis de CLIs manuais; não presume autenticação: login e handshake só são verificados ao iniciar uma tarefa. Mostra modelos Ollama locais. Somente leitura.", "arguments": {}},
@@ -1738,12 +1738,41 @@ class ToolExecutor:
         except RuntimeError as exc:
             raise SafetyError(str(exc)) from exc
 
+    @staticmethod
+    def _desktop_snapshot_is_complete(snapshot: Any, window_name: str) -> bool:
+        if not isinstance(snapshot, str) or not snapshot.strip():
+            return False
+        if not snapshot.startswith(f"JANELA: {window_name}\n"):
+            return False
+        return not any(marker in snapshot for marker in (
+            "… inspeção reduzida", "… árvore reduzida", "… saída limitada"
+        ))
+
+    @staticmethod
+    def _desktop_snapshot_changes(before: str, after: str) -> tuple[list[str], list[str]]:
+        before_lines = set(before.splitlines())
+        after_lines = set(after.splitlines())
+        added = [line for line in after.splitlines() if line not in before_lines]
+        removed = [line for line in before.splitlines() if line not in after_lines]
+        return added[:8], removed[:8]
+
     def _tool_control_desktop(
         self, window_name: str, control_name: str, action: str, text: str = ""
     ) -> str:
-        """Perform one exact, approval-gated AT-SPI action on a non-sensitive control."""
+        """Act on one exact AT-SPI target and compare privacy-safe metadata before/after."""
         try:
-            return control_accessible_desktop(
+            before = inspect_accessible_window(window_name=window_name)
+        except Exception as exc:
+            raise SafetyError(
+                "Inspeção AT-SPI anterior indisponível; nenhuma ação foi executada."
+            ) from exc
+        if not self._desktop_snapshot_is_complete(before, window_name):
+            raise SafetyError(
+                "O snapshot AT-SPI anterior está ausente ou incompleto; nenhuma ação foi executada."
+            )
+
+        try:
+            action_result = control_accessible_desktop(
                 window_name=window_name,
                 control_name=control_name,
                 action=action,
@@ -1751,6 +1780,46 @@ class ToolExecutor:
             )
         except RuntimeError as exc:
             raise SafetyError(str(exc)) from exc
+
+        try:
+            after = inspect_accessible_window(window_name=window_name)
+        except Exception:
+            return (
+                action_result
+                + "\nVerificação pós-ação indisponível: a solicitação foi aceita pelo AT-SPI, "
+                "mas não foi possível inspecionar novamente a janela. Resultado não confirmado."
+            )
+        if not self._desktop_snapshot_is_complete(after, window_name):
+            return (
+                action_result
+                + "\nVerificação pós-ação incompleta: o snapshot posterior foi truncado ou "
+                "não pôde ser identificado. Resultado não confirmado."
+            )
+
+        added, removed = self._desktop_snapshot_changes(before, after)
+        if not added and not removed:
+            verification = (
+                "Verificação pós-ação: nenhum nome, função ou estado acessível mudou no snapshot. "
+                "A solicitação pode ter sido recebida, mas não há evidência observável de efeito; "
+                "resultado não confirmado."
+            )
+        else:
+            evidence = []
+            if added:
+                evidence.append("novos metadados: " + " | ".join(item[:180] for item in added))
+            if removed:
+                evidence.append("metadados removidos/alterados: " + " | ".join(item[:180] for item in removed))
+            verification = (
+                "Verificação pós-ação: mudança observável na árvore AT-SPI ("
+                + "; ".join(evidence)
+                + "). Isso é evidência de mudança na interface, não prova por si só que o objetivo "
+                "do usuário foi alcançado."
+            )
+        if action == "set_text":
+            verification += (
+                " O valor digitado não foi relido por privacidade; o conteúdo do campo não foi confirmado."
+            )
+        return action_result + "\n" + verification
 
 
     def capture_desktop_image(self) -> tuple[str, dict[str, int]]:

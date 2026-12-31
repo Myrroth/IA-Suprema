@@ -146,6 +146,29 @@ class AgentFlowTests(unittest.TestCase):
         self.assertIn("control_desktop_visual(", agent._system_message())
         self.assertNotIn("control_desktop_visual", AUTONOMOUS_TOOL_NAMES)
 
+
+    def test_approved_atspi_action_returns_verification_without_model_success_claim(self):
+        agent, runtime = self.make_agent([message("O modelo não deve ser chamado.")])
+        arguments = {
+            "window_name": "Brave", "control_name": "Nova guia", "action": "activate",
+        }
+        pending = {
+            "kind": "action", "text": "", "tool": "control_desktop",
+            "arguments": arguments, "reason": "Abrir uma nova guia.",
+        }
+        agent._pending_action = pending
+        result = (
+            "AT-SPI aceitou a solicitação de ativação.\n"
+            "Verificação pós-ação: nenhum nome, função ou estado acessível mudou; resultado não confirmado."
+        )
+        with patch.object(agent.tools, "execute", return_value=result) as execute:
+            outcome = agent.execute_approved(pending)
+        execute.assert_called_once_with("control_desktop", arguments)
+        self.assertEqual(outcome["next"]["kind"], "message")
+        self.assertIn("resultado não confirmado", outcome["next"]["text"])
+        self.assertNotIn("O modelo não deve ser chamado", outcome["next"]["text"])
+        self.assertEqual(runtime.calls, 0)
+
     def test_approved_visual_action_is_followed_by_a_fresh_screenshot_verification(self):
         agent, runtime = self.make_agent([message("A nova tela confirma que a ação foi concluída.")])
         self.tools.settings.screen_capture_enabled = True
