@@ -166,6 +166,7 @@ def _propose(
     area: dict[str, Any],
     baseline: dict[str, Any],
     active_prompt: str,
+    previous_attempts: list[dict[str, str]],
     thinking_budget: int,
 ) -> dict[str, str]:
     system = (
@@ -181,7 +182,9 @@ def _propose(
         "Métricas da melhor versão atual: " + json.dumps(_metrics(baseline), ensure_ascii=False) + "\n"
         "Falhas observadas (somente IDs e categorias, sem conteúdo privado): "
         + json.dumps(_failure_summary(baseline), ensure_ascii=False) + "\n"
-        "Instruções adicionais já aprovadas: " + (active_prompt or "(nenhuma)") + "\n\n"
+        "Instruções adicionais já aprovadas: " + (active_prompt or "(nenhuma)") + "\n"
+        "Tentativas e aprendizados anteriores nesta competência: "
+        + json.dumps(previous_attempts[:6], ensure_ascii=False) + "\n\n"
         "Crie uma hipótese que possa ser testada no benchmark fixo e um sufixo cumulativo "
         "com no máximo 900 caracteres. rules deve conter somente instruções em português "
         "para melhorar as tarefas da competência-alvo. Não inclua cabeçalhos, markdown "
@@ -339,7 +342,14 @@ def run(
             candidate_path = EVOLUTION_DIR / "candidates" / f"cycle-{number:04d}.md"
             report_path = EVOLUTION_DIR / "reports" / f"cycle-{number:04d}.json"
             try:
-                proposal = _propose(base_url, area, best_report, active_prompt, min(768, max(256, thinking_budget or 256)))
+                previous_attempts = [
+                    {"title": item["title"], "result": item["content"][:650]}
+                    for item in store.knowledge(area=area["id"], limit=6)
+                ]
+                proposal = _propose(
+                    base_url, area, best_report, active_prompt,
+                    previous_attempts, min(768, max(256, thinking_budget or 256)),
+                )
                 _atomic_text(candidate_path, proposal["rules"])
                 _set_status(stage="evaluating", message="Executando benchmark isolado do candidato.", current_cycle=number)
                 candidate_report = _run_benchmark(
