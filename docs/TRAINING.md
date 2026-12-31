@@ -51,6 +51,24 @@ python scripts/evaluate.py \
 ```
 
 Os relatórios registram taxa de acerto, tempo total, latência média, p50 e p95, e orçamento usado. Os três testes devem usar o mesmo modelo, computador, pasta de teste e condições. Isso permite descobrir se 768 tokens melhoram as respostas o suficiente para justificar a demora.
+## Comparação entre versões e recursos
+
+Os relatórios da evolução também registram commit/branch local, versão do Python, endpoint, rótulo informado e horário UTC. O avaliador amostra, quando disponível, o RSS dos processos llama-server/Ollama em `/proc`, o consumo/CPU do cgroup v2 e o RSS/CPU do próprio avaliador. Campos `null` significam que o contador não estava disponível; eles não devem ser tratados como zero nem como consumo medido do modelo.
+
+Crie uma linha de base:
+
+```bash
+python scripts/evaluate.py --workspace "$HOME/Projetos/luma-eval-sandbox" --thinking-budget 0 --repeat 1 --label "Qwen base" --output "$HOME/.local/share/ia-suprema/evaluations/base.json"
+```
+
+Depois de alterar prompt, runtime, modelo ou ferramentas, execute a mesma matriz e compare:
+
+```bash
+python scripts/evaluate.py --workspace "$HOME/Projetos/luma-eval-sandbox" --thinking-budget 0 --repeat 1 --label "candidato" --baseline-report "$HOME/.local/share/ia-suprema/evaluations/base.json" --output "$HOME/.local/share/ia-suprema/evaluations/candidato.json"
+```
+
+O campo `baseline_comparison` mostra deltas de precisão, latência e recursos disponíveis. Uma queda superior a 1 ponto percentual na precisão ou aumento superior a 10% no p95 marca `rollback_candidate`; melhoria exige precisão não inferior e redução de pelo menos 5% no p95. Resultados mistos/inconclusivos pedem revisão. O laboratório não troca modelos, reverte arquivos nem faz checkout automaticamente: usa evidências para orientar uma reversão manual e segura. Repita a avaliação em condições equivalentes; uma comparação com temperatura, modelo, hardware ou tarefas diferentes não é conclusiva.
+
 ## Como interpretar 1.500 ciclos
 
 A meta é um processo de melhoria controlada, não executar o mesmo prompt 1.500 vezes. Cada ciclo supervisionado deve:
