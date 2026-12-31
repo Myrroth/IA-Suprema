@@ -36,9 +36,11 @@ No CachyOS/Arch, instale os componentes do portal KDE e captura com:
 
     sudo pacman -S --needed xdg-desktop-portal xdg-desktop-portal-kde pipewire gstreamer gst-plugins-base gst-plugins-good gst-plugin-pipewire
 
-Instale o extra Python no mesmo ambiente em que o comando luma roda:
+O instalador CachyOS/Arch (`bash scripts/install_arch.sh`) já instala o portal KDE, PipeWire, GStreamer e os extras Python `[voice,desktop]` no ambiente virtual da Luma. Para atualizar uma instalação existente, atualize o repositório e execute novamente:
 
-    python -m pip install -e '.[desktop]'
+    bash scripts/install_arch.sh
+
+O ambiente virtual usado pelo comando `luma` fica em `~/.local/share/ia-suprema/venv`.
 
 Feche e reabra a TUI após instalar dependências ou alterar os portais.
 
