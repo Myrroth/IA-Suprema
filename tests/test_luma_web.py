@@ -173,7 +173,10 @@ class LumaWebServiceTests(unittest.TestCase):
                 result = service.resolve_pending_action(False, "e" * 32)
                 self.assertEqual(result["kind"], "message")
                 self.assertIn("recusada", result["text"].casefold())
-                agent.cancel_chain.assert_calle
+                agent.cancel_chain.assert_called_once()
+                self.assertIsNone(service.pending_action())
+
+
     def test_phone_image_is_passed_to_multimodal_agent_without_persisting_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "memory.sqlite3"
@@ -227,8 +230,6 @@ class LumaWebServiceTests(unittest.TestCase):
         with self.assertRaises(Exception):
             _decode_luma_image(payload)
 
-d_once()
-                self.assertIsNone(service.pending_action())
 
 if __name__ == "__main__":
     unittest.main()
