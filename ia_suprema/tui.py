@@ -1206,6 +1206,7 @@ class TerminalLuma:
                 decision["approved"] = False
                 event.set()
             self.agent.cancel_chain()
+            self.tools.close_desktop_portal()
             if self.voice_controller is not None:
                 self.voice_controller.stop()
             self.runtime.stop()
