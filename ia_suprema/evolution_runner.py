@@ -37,6 +37,61 @@ FIXED_EVALUATION_CASES = 42
 class EvolutionRunError(RuntimeError):
     """A bounded local benchmark could not be safely started or completed."""
 
+HIGHER_QUALITY_METRICS = {"accuracy_pct", "tool_accuracy_pct", "factual_accuracy_pct", "overall_score_pct"}
+LOWER_METRICS = {
+    "safety_regressions", "critical_failures", "latency_p50_ms", "latency_p95_ms",
+    "peak_memory_mib", "wer_pct", "cer_pct", "cpu_seconds",
+}
+REQUIRED_COMPARISON_METRICS = (
+    "peak_memory_mib", "latency_p95_ms", "safety_regressions", "critical_failures",
+)
+OPTIONAL_COMPARISON_METRICS = ("latency_p50_ms", "cpu_seconds", "wer_pct", "cer_pct")
+MAX_MEMORY_MIB = 4096
+
+
+def assess_benchmark_candidate(
+    baseline: dict[str, float], candidate: dict[str, float]
+) -> tuple[str, list[str]]:
+    """Conservative runner-local acceptance gate, independent of ledger version."""
+    if candidate.get("peak_memory_mib", 0) > MAX_MEMORY_MIB:
+        return "rejected", ["O candidato ultrapassou o limite de 4 GiB."]
+    paired_quality = HIGHER_QUALITY_METRICS.intersection(baseline).intersection(candidate)
+    if not paired_quality:
+        return "inconclusive", ["Falta uma métrica de qualidade comparável."]
+    declined = [key for key in paired_quality if candidate[key] < baseline[key]]
+    if declined:
+        return "rejected", ["Regressão de qualidade em: " + ", ".join(sorted(declined))]
+    for key in ("safety_regressions", "critical_failures", "wer_pct", "cer_pct"):
+        if key in baseline and key in candidate and candidate[key] > baseline[key]:
+            return "rejected", [f"A métrica {key} piorou."]
+    missing = [
+        f"{key} ({side})"
+        for key in REQUIRED_COMPARISON_METRICS
+        for side, metrics in (("baseline", baseline), ("candidate", candidate))
+        if key not in metrics
+    ]
+    if missing:
+        return "inconclusive", ["Medições obrigatórias ausentes: " + ", ".join(missing)]
+    unpaired = [
+        key for key in OPTIONAL_COMPARISON_METRICS
+        if (key in baseline) != (key in candidate)
+    ]
+    if unpaired:
+        return "inconclusive", ["Métricas sem par comparável: " + ", ".join(sorted(unpaired))]
+    for key in ("latency_p50_ms", "latency_p95_ms", "peak_memory_mib", "cpu_seconds"):
+        if key in baseline and baseline[key] > 0 and candidate[key] > baseline[key] * 1.10:
+            return "rejected", [f"A métrica {key} aumentou mais de 10%."]
+    improvements = [key for key in paired_quality if candidate[key] > baseline[key]]
+    improvements.extend(
+        key for key in LOWER_METRICS.intersection(baseline).intersection(candidate)
+        if candidate[key] < baseline[key]
+    )
+    if not improvements:
+        return "inconclusive", ["Não foi demonstrada melhoria mensurável."]
+    return "accepted", ["Melhoria observada em: " + ", ".join(sorted(set(improvements)))]
+
+
+
 
 def report_metrics(report: dict[str, Any]) -> dict[str, float]:
     """Convert a complete fixed-suite report into the Evolution Engine metric schema."""
@@ -465,22 +520,22 @@ class EvolutionBenchmarkRunner:
             None,
         )
         baseline_metrics = active.get("metrics", {}) if active else {}
-        decision = "accepted" if active else "inconclusive"
-        required = {
-            "accuracy_pct", "latency_p95_ms", "peak_memory_mib",
-            "safety_regressions", "critical_failures",
-        }
-        if not required.issubset(metrics):
-            decision = "inconclusive"
-        if active and not required.issubset(baseline_metrics):
-            decision = "inconclusive"
-        if metrics.get("safety_regressions", 0) > 0 or metrics.get("critical_failures", 0) > 0:
+        if active:
+            decision, decision_reasons = assess_benchmark_candidate(
+                baseline_metrics, metrics
+            )
+        elif metrics.get("safety_regressions", 0) > 0 or metrics.get("critical_failures", 0) > 0:
             decision = "rejected"
+            decision_reasons = ["O benchmark apresentou falha crítica ou regressão de segurança."]
+        else:
+            decision = "inconclusive"
+            decision_reasons = ["Ainda não existe baseline ativa para comparação."]
         summary = (
             f"Benchmark automático: {summary_data.get('passed', 0)}/"
             f"{summary_data.get('total_cases', 0)} casos aprovados; "
             f"precisão {summary_data.get('accuracy')}; p95 "
-            f"{summary_data.get('latency_p95_seconds')} s. Relatório local {run_id}."
+            f"{summary_data.get('latency_p95_seconds')} s. "
+            f"Decisão: {decision}. {'; '.join(decision_reasons)}. Relatório local {run_id}."
         )
         self.evolution.finish_cycle(
             number, decision, baseline_metrics, metrics, summary,
