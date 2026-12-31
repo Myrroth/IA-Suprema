@@ -58,11 +58,11 @@ Os números são fornecidos como JSON e precisam ser finitos e não negativos. P
 - `cpu_seconds`: tempo de CPU.
 - `evaluations`: quantidade de avaliações executadas.
 
-O gate de aprovação exige ao menos uma métrica de qualidade comparável, impede queda das métricas de qualidade fornecidas, rejeita aumento de regressões de segurança/falhas críticas, bloqueia memória acima de 4.096 MiB e rejeita piora superior a 10% em latência, memória ou CPU. WER/CER não podem piorar. Uma decisão solicitada como aprovada vira rejeitada ou inconclusiva quando não cumpre essas condições.
+O gate de aprovação exige ao menos uma métrica de qualidade comparável e medições baseline/candidato de pico de memória, latência p95, regressões de segurança e falhas críticas. Impede queda das métricas de qualidade fornecidas, rejeita aumento de regressões de segurança/falhas críticas, bloqueia memória acima de 4.096 MiB e rejeita piora superior a 10% em latência, memória ou CPU. WER/CER não podem piorar. Métricas opcionais presentes em apenas um dos lados tornam o resultado inconclusivo; ausência nunca é interpretada como zero. Uma decisão solicitada como aprovada vira rejeitada ou inconclusiva quando não cumpre essas condições.
 
 Ausência de métrica não é interpretada como zero nem como sucesso. A comparação é tão confiável quanto os números e as evidências registrados pelo operador.
 
-## Segurança e limites da primeira entrega
+As linhas de base guardam o identificador do modelo, commit, ambiente e métricas. Um commit informado deve ser um SHA hexadecimal de 7 a 64 caracteres; identificadores do modelo, commit, nota e ambiente passam pela verificação heurística de credenciais.\n\n## Segurança e limites da primeira entrega
 
 - A página entrega dados somente por endpoints autenticados pela sessão web local.
 - O banco usa permissões POSIX privadas e o mesmo arquivo SQLite da Luma.
