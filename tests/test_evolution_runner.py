@@ -92,6 +92,28 @@ class EvolutionRunnerTests(unittest.TestCase):
                 store.overview()["active_baseline"]["metrics"]["accuracy_pct"], 15 / 42 * 100, places=3
             )
 
+    def test_autopilot_sync_does_not_overwrite_manual_baseline(self):
+        from ia_suprema.evolution import EvolutionStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = EvolutionStore(Path(directory) / "memory.sqlite3")
+            manual = store.create_baseline(
+                {"accuracy_pct": 60.0}, model_id="Manual reference", note="Baseline escolhida manualmente."
+            )
+            report = {
+                "accuracy": 15 / 42,
+                "total_cases": 42,
+                "latency_p50_seconds": 1.0,
+                "latency_p95_seconds": 2.0,
+                "diagnostics": {"action_cases": 0},
+                "resource_metrics": {"peak_inference_process_rss_mib": 1200.0},
+            }
+            _sync_dashboard_baseline(store, report)
+            active = store.overview()["active_baseline"]
+            self.assertEqual(active["id"], manual["id"])
+            self.assertEqual(active["metrics"]["accuracy_pct"], 60.0)
+            self.assertEqual(len(store.baselines()), 1)
+
     def test_dashboard_recovers_saved_best_baseline_without_running_cycle(self):
         import json
 
