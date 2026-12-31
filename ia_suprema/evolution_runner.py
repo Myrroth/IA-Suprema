@@ -234,7 +234,7 @@ def _failure_summary(report: dict[str, Any]) -> list[dict[str, Any]]:
 def _extract_hypothesis(content: str) -> str:
     """Extract only the generated hypothesis, not its rationale or final metrics."""
     match = re.search(
-        r"(?is)(?:Hip[oó]tese|Hypothesis)\\s*:\\s*(.*?)(?=\\s+(?:Racional|Rationale|Resultado|Result)\\s*:|$)",
+        r"(?is)(?:Hip[oó]tese|Hypothesis)\s*:\s*(.*?)(?=\s+(?:Racional|Rationale|Resultado|Result)\s*:|$)",
         str(content or ""),
     )
     return match.group(1).strip()[:500] if match else ""
@@ -444,12 +444,12 @@ def _propose(
         "Não sugira shell, código executável, credenciais ou acesso a arquivos."
     )
     base_user = (
-        "Competência-alvo: " + str(area["name"]) + "\\n"
-        "Foco: " + str(area["focus"]) + "\\n"
-        "Métricas da melhor versão atual: " + json.dumps(_metrics(baseline), ensure_ascii=False) + "\\n"
+        "Competência-alvo: " + str(area["name"]) + "\n"
+        "Foco: " + str(area["focus"]) + "\n"
+        "Métricas da melhor versão atual: " + json.dumps(_metrics(baseline), ensure_ascii=False) + "\n"
         "Falhas observadas (comparação sintética de campos esperados e produzidos; segredos são ocultados): "
-        + json.dumps(_failure_summary(baseline), ensure_ascii=False) + "\\n"
-        "Instruções adicionais já aprovadas: " + (active_prompt or "(nenhuma)") + "\\n"
+        + json.dumps(_failure_summary(baseline), ensure_ascii=False) + "\n"
+        "Instruções adicionais já aprovadas: " + (active_prompt or "(nenhuma)") + "\n"
     )
     rejected_this_round: list[dict[str, str]] = []
     for attempt_number in range(1, 4):
@@ -457,18 +457,18 @@ def _propose(
         retry_note = ""
         if rejected_this_round:
             retry_note = (
-                "\\nA proposta anterior foi descartada por repetir uma estratégia já testada. "
+                "\nA proposta anterior foi descartada por repetir uma estratégia já testada. "
                 "Não reutilize a mesma ideia mudando apenas palavras; escolha outro mecanismo de melhoria. "
                 "Propostas repetidas nesta execução: "
                 + json.dumps([item["hypothesis"] for item in rejected_this_round], ensure_ascii=False)
-                + "\\n"
+                + "\n"
             )
         user = (
             base_user
             + "Histórico de hipóteses rejeitadas/inconclusivas em todas as competências: "
             + json.dumps(history, ensure_ascii=False)
             + retry_note
-            + "\\nCrie uma hipótese nova, realmente distinta das estratégias no histórico, "
+            + "\nCrie uma hipótese nova, realmente distinta das estratégias no histórico, "
             "que possa ser testada no benchmark fixo e um sufixo cumulativo com no máximo "
             "900 caracteres. rules deve conter somente instruções em português para melhorar "
             "as tarefas da competência-alvo. Não inclua cabeçalhos, markdown decorativo ou "
@@ -493,7 +493,7 @@ def _propose(
         if not hypothesis or len(hypothesis) > 500 or not rules or len(rules) > 900:
             raise ValueError("A proposta não contém hipótese/regras válidas ou excede os limites.")
         _validate_prompt(rules)
-        combined = (active_prompt + "\\n\\n" + rules).strip() if active_prompt else rules
+        combined = (active_prompt + "\n\n" + rules).strip() if active_prompt else rules
         _validate_prompt(combined)
         if _repeats_previous_strategy(hypothesis, history):
             rejected_this_round.append({
