@@ -23,6 +23,8 @@
 - [ ] Validar todos os argumentos, versões e chat template no Arch/CachyOS.
 - [ ] Testar fluxos reais do desktop e dispositivo de áudio.
 
+- [x] Conversação por voz com janela automática de continuação de até 25 segundos após resposta, encerramento por voz e cancelamento durante ações/permissões pendentes.
+
 ## Marco 2 — Validação no Acer
 - [ ] Confirmar o modelo e o servidor compilados pelo pacote do CachyOS.
 - [ ] Medir pico de RAM do grupo da IA com voz desligada e ligada.
@@ -122,7 +124,7 @@ O primeiro núcleo está implementado na branch do protótipo web: memória expl
 - [x] Exibir resultados/erros/IDs de implementação e revisão no painel móvel, consultar relatórios autenticados e baixar os diffs registrados sem expor caminhos de worktree.
 - [ ] Executar missão real no Acer/CachyOS com Codex/Goose e revisar o fluxo de permissões no terminal.
 - [ ] Validar retomada após interromper o serviço durante uma tarefa real.
-- [x] Permitir que etapas declarem explicitamente quais dependências compartilham artefatos de texto; o Cérebro persiste conteúdo limitado, tipo, origem e SHA-256, rejeita credenciais e não copia worktrees.
+- [ ] Permitir compartilhamento explícito de artefatos entre etapas de implementação sem remover o isolamento de worktrees.
 - [ ] Medir RAM/CPU de uma missão completa no Acer.
 
 A missão concluída registra execução e revisão das etapas. Ela não faz merge das branches dos agentes automaticamente; cada integração continua sendo uma ação separada e protegida.

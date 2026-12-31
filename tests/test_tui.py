@@ -30,8 +30,6 @@ class TerminalInterfaceTests(unittest.TestCase):
             assert callable(tools.task_waiter)
             assert callable(tools.task_permission_handler)
             assert callable(tools.task_merger)
-            assert callable(tools.mission_artifact_writer)
-            assert callable(tools.mission_artifact_reader)
             agent_type.assert_called_once()
 
     def test_tela_on_refuses_when_multimodal_projector_was_not_loaded(self):
@@ -818,7 +816,10 @@ class TerminalInterfaceTests(unittest.TestCase):
             app._sync_visible_history()
             app._sync_visible_history()
 
-            app.voice_controller.speak.assert_called_once_with("Resposta sincronizada.")
+            app.voice_controller.close_followup_window.assert_called_once()
+            app.voice_controller.speak.assert_called_once_with(
+                "Resposta sincronizada.", open_followup=True
+            )
 
 
     def test_slash_command_palette_filters_and_completes_commands(self):
@@ -1240,7 +1241,6 @@ class TerminalInterfaceTests(unittest.TestCase):
             {
                 "title": "Implementar", "prompt": "Implemente e teste.",
                 "kind": "implementation", "depends_on": [0],
-                "share_artifacts_from": [0],
             },
         ]
 
@@ -1466,6 +1466,23 @@ class TerminalInterfaceTests(unittest.TestCase):
         self.assertFalse(app.settings.desktop_visual_control_enabled)
         app.tools.disable_desktop_visual_control.assert_called_once()
         self.assertIn("revogado", app.messages[-1].text.casefold())
+
+
+    def test_spoken_response_opens_followup_only_without_pending_approval(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.voice_controller = Mock()
+        app.voice_controller.running = True
+        app.pending_action = None
+        app.pending_permission = None
+        app._speak("Tudo certo.")
+        app.voice_controller.close_followup_window.assert_called_once()
+        app.voice_controller.speak.assert_called_once_with("Tudo certo.", open_followup=True)
+
+        app.pending_action = {"tool": "delete_file"}
+        app.voice_controller.reset_mock()
+        app._speak("Confirme a ação.")
+        app.voice_controller.close_followup_window.assert_called_once()
+        app.voice_controller.speak.assert_called_once_with("Confirme a ação.", open_followup=False)
 
 if __name__ == "__main__":
     unittest.main()
