@@ -565,25 +565,26 @@ def _propose(
         })
 
     for attempt_number in range(1, 4):
+        hypothesis = ""
         history = (previous_attempts + rejected_this_round)[-15:]
         retry_note = ""
         if rejected_this_round:
             retry_note = (
-                "\\nA tentativa anterior foi recusada. Motivos e ideias recusadas: "
+                "\nA tentativa anterior foi recusada. Motivos e ideias recusadas: "
                 + json.dumps(
                     [{"hypothesis": item["hypothesis"], "reason": item["result"]}
                      for item in rejected_this_round],
                     ensure_ascii=False,
                 )
-                + "\\nNão repita a mesma estratégia, não invente campos e corrija o problema específico. "
-                "Escolha um mecanismo diferente se a ideia já foi testada.\\n"
+                + "\nNão repita a mesma estratégia, não invente campos e corrija o problema específico. "
+                "Escolha um mecanismo diferente se a ideia já foi testada.\n"
             )
         user = (
             base_user
             + "Histórico global de hipóteses rejeitadas/inconclusivas: "
             + json.dumps(history, ensure_ascii=False)
             + retry_note
-            + "\\nCrie uma hipótese realmente nova, testável no benchmark fixo, e um sufixo cumulativo "
+            + "\nCrie uma hipótese realmente nova, testável no benchmark fixo, e um sufixo cumulativo "
             "com no máximo 900 caracteres. rules deve conter apenas instruções em português para "
             "a competência-alvo. Não inclua cabeçalhos nem explicações. Não invente resultados."
         )
@@ -615,14 +616,14 @@ def _propose(
                 raise ValueError("As regras excedem o limite de 900 caracteres.")
             _validate_prompt(rules)
             _validate_proposal_text(hypothesis, rules, rationale)
-            combined = (active_prompt + "\\n\\n" + rules).strip() if active_prompt else rules
+            combined = (active_prompt + "\n\n" + rules).strip() if active_prompt else rules
             _validate_prompt(combined)
             _validate_proposal_text(hypothesis, combined, rationale)
         except json.JSONDecodeError:
             reject_attempt(attempt_number, "O modelo não retornou JSON válido.")
             continue
         except ValueError as exc:
-            reject_attempt(attempt_number, str(exc), locals().get("hypothesis", ""))
+            reject_attempt(attempt_number, str(exc), hypothesis)
             continue
 
         if _repeats_previous_strategy(hypothesis, history):
