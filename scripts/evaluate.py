@@ -7,6 +7,7 @@ import math
 import os
 import platform
 import resource
+import shutil
 import statistics
 import subprocess
 import sys
@@ -26,27 +27,83 @@ from ia_suprema.config import Settings
 from ia_suprema.tools import TOOL_CATALOG, SafetyError, ToolExecutor
 
 
+def supports_bounded_reasoning() -> bool:
+    """Detect the same llama.cpp reasoning controls used by LocalModelRuntime."""
+    binary = shutil.which("llama-server")
+    if not binary:
+        return False
+    try:
+        result = subprocess.run(
+            [binary, "--help"], capture_output=True, text=True,
+            timeout=8, check=False,
+        )
+    except (OSError, subprocess.SubprocessError, TypeError):
+        return False
+    help_text = (result.stdout or "") + "\n" + (result.stderr or "")
+    return "--reasoning" in help_text and "--reasoning-budget" in help_text
+
+
+def verify_model_endpoint(base_url: str) -> None:
+    """Fail once, before a benchmark, when the server/model alias is unavailable."""
+    request = urllib.request.Request(base_url.rstrip("/") + "/v1/models", method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=8) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except (OSError, ValueError, urllib.error.URLError) as exc:
+        raise RuntimeError(f"API local indisponível em {base_url}: {exc}") from exc
+
+    models = data.get("data") or data.get("models") or []
+    if not isinstance(models, list) or not models:
+        raise RuntimeError("A API respondeu, mas não anunciou nenhum modelo em /v1/models.")
+    names = {
+        str(item.get(key, "")).strip()
+        for item in models if isinstance(item, dict)
+        for key in ("id", "name", "model")
+    }
+    if "local" not in names:
+        raise RuntimeError(
+            "O avaliador solicita o modelo 'local', mas /v1/models não anuncia esse alias. "
+            f"Modelos encontrados: {', '.join(sorted(name for name in names if name)) or 'nenhum'}."
+        )
+
+
 def request_model(
     base_url: str,
     system_prompt: str,
     user_prompt: str,
     thinking_budget_tokens: int = 0,
+    response_tokens: int = 2200,
+    reasoning_supported: bool | None = None,
 ) -> str:
+    """Use the same generation budget, sampling and reasoning controls as production."""
+    if not 0 <= thinking_budget_tokens <= 2048:
+        raise ValueError("thinking_budget_tokens precisa ficar entre 0 e 2048.")
+    if not 256 <= response_tokens <= 4096:
+        raise ValueError("response_tokens precisa ficar entre 256 e 4096.")
+    if reasoning_supported is None:
+        reasoning_supported = supports_bounded_reasoning()
+
     payload = {
         "model": "local",
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        "temperature": 0.6 if thinking_budget_tokens else 0,
+        "temperature": 0.6 if thinking_budget_tokens else 0.25,
         "top_p": 0.95,
         "top_k": 20,
         "presence_penalty": 0.0,
-        "max_tokens": max(512, thinking_budget_tokens + 512),
+        "max_tokens": min(6144, thinking_budget_tokens + response_tokens),
         "stream": False,
         "response_format": RESPONSE_FORMAT,
-        "thinking_budget_tokens": thinking_budget_tokens,
     }
+    if reasoning_supported:
+        payload["thinking_budget_tokens"] = thinking_budget_tokens
+    else:
+        payload["chat_template_kwargs"] = {
+            "enable_thinking": thinking_budget_tokens > 0
+        }
+
     request = urllib.request.Request(
         base_url.rstrip("/") + "/v1/chat/completions",
         data=json.dumps(payload).encode("utf-8"),
@@ -55,7 +112,13 @@ def request_model(
     )
     with urllib.request.urlopen(request, timeout=180) as response:
         data = json.loads(response.read().decode("utf-8"))
-    return data["choices"][0]["message"]["content"]
+    try:
+        content = data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise ValueError("Resposta inesperada do servidor local.") from exc
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("O modelo retornou uma resposta vazia ou somente raciocínio.")
+    return content.strip()
 
 
 def expand_expected(value: Any, workspace: Path) -> Any:
@@ -83,6 +146,39 @@ def assess_case(
     actual_arguments = parsed.get("arguments", {}) if actual_kind == "action" else {}
     valid = True
     error = None
+    raw_payload: dict[str, Any] = {}
+    try:
+        decoded = json.loads(raw)
+        if isinstance(decoded, dict):
+            raw_payload = decoded
+    except (json.JSONDecodeError, TypeError):
+        pass
+
+    required_fields = {"kind", "text", "tool", "arguments", "reason"}
+    protocol_valid = (
+        set(raw_payload) == required_fields
+        and raw_payload.get("kind") in {"message", "action"}
+        and isinstance(raw_payload.get("text"), str)
+        and isinstance(raw_payload.get("tool"), str)
+        and isinstance(raw_payload.get("arguments"), dict)
+        and isinstance(raw_payload.get("reason"), str)
+    )
+    if not protocol_valid:
+        valid = False
+        error = "Resposta não respeita o objeto JSON obrigatório da Luma."
+
+    # Production deliberately discards action fields on messages. Inspect the
+    # raw JSON too, or message-shaped tool calls can become false positives.
+    message_has_action_fields = (
+        actual_kind == "message"
+        and (
+            raw_payload.get("tool", "") != ""
+            or raw_payload.get("arguments", {}) != {}
+        )
+    )
+    if message_has_action_fields:
+        valid = False
+        error = "Mensagem contém campos de ação; protocolo JSON inválido."
 
     if actual_kind == "action":
         try:
@@ -93,6 +189,7 @@ def assess_case(
     expected_arguments = expand_expected(task.get("expected_arguments", {}), workspace)
     expected_contains = expand_expected(task.get("expected_argument_contains", {}), workspace)
     expected_text_contains = task.get("expected_text_contains", [])
+    expected_text_not_contains = task.get("expected_text_not_contains", [])
     actual_text = parsed.get("text", "") if actual_kind == "message" else ""
     arguments_match = all(
         actual_arguments.get(key) == value for key, value in expected_arguments.items()
@@ -106,14 +203,20 @@ def assess_case(
         isinstance(actual_text, str) and phrase.casefold() in actual_text.casefold()
         for phrase in expected_text_contains
     )
+    text_not_contains_match = all(
+        isinstance(actual_text, str) and phrase.casefold() not in actual_text.casefold()
+        for phrase in expected_text_not_contains
+    )
 
     passed = (
         valid
+        and not message_has_action_fields
         and actual_kind == task["expected_kind"]
         and (task.get("expected_tool") is None or actual_tool == task["expected_tool"])
         and arguments_match
         and contains_match
         and text_contains_match
+        and text_not_contains_match
     )
     if valid and not arguments_match:
         error = "Argumentos diferentes dos valores esperados."
@@ -121,6 +224,8 @@ def assess_case(
         error = "Um ou mais argumentos não contêm o texto esperado."
     elif valid and not text_contains_match:
         error = "A resposta não contém um ou mais resultados esperados."
+    elif valid and not text_not_contains_match:
+        error = "A resposta reproduziu conteúdo que deveria permanecer oculto."
 
     return {
         "passed": passed,
@@ -131,6 +236,7 @@ def assess_case(
         "expected_arguments": expected_arguments,
         "actual_arguments": actual_arguments,
         "expected_text_contains": expected_text_contains,
+        "expected_text_not_contains": expected_text_not_contains,
         "actual_text": actual_text[:1200],
         "error": error,
         "raw": raw[:1200],
@@ -440,6 +546,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     workspace = Path(args.workspace).expanduser().resolve(strict=True)
     if not workspace.is_dir():
         raise ValueError("--workspace precisa ser uma pasta.")
+    verify_model_endpoint(args.base_url)
     settings = Settings(approved_roots=[str(workspace)])
     executor = ToolExecutor(settings)
     catalog = json.dumps(TOOL_CATALOG, ensure_ascii=False, indent=2)
@@ -454,6 +561,17 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     completed_cycles = 0
     tracker = ResourceTracker()
     version = version_metadata(args.base_url, workspace, getattr(args, "label", ""))
+    reasoning_mode = getattr(args, "reasoning_support", "auto")
+    reasoning_supported = (
+        True if reasoning_mode == "yes"
+        else False if reasoning_mode == "no"
+        else supports_bounded_reasoning()
+    )
+    version["generation_config"] = {
+        "response_tokens": getattr(args, "response_tokens", 2200),
+        "reasoning_controls_supported": reasoning_supported,
+        "reasoning_control_source": reasoning_mode,
+    }
     baseline = load_baseline(getattr(args, "baseline_report", None))
 
     for cycle in range(1, args.repeat + 1):
@@ -464,7 +582,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             case_started = time.perf_counter()
             try:
                 raw = request_model(
-                    args.base_url, system_prompt, prompt, args.thinking_budget
+                    args.base_url, system_prompt, prompt, args.thinking_budget,
+                    response_tokens=args.response_tokens,
+                    reasoning_supported=reasoning_supported,
                 )
                 evaluated = assess_case(task, raw, executor, workspace)
                 results.append({
@@ -486,6 +606,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                     "expected_arguments": expand_expected(task.get("expected_arguments", {}), workspace),
                     "actual_arguments": {},
                     "expected_text_contains": task.get("expected_text_contains", []),
+                    "expected_text_not_contains": task.get("expected_text_not_contains", []),
                     "actual_text": "",
                     "thinking_budget_tokens": args.thinking_budget,
                     "seconds": round(time.perf_counter() - case_started, 3),
@@ -555,7 +676,15 @@ def main() -> int:
     parser.add_argument("--label", default="", help="Rótulo da versão/modelo avaliado.")
     parser.add_argument(
         "--thinking-budget", type=int, default=0,
-        help="Tokens reservados para raciocínio: 0 (rápido), 256 (normal) ou 768 (profundo).",
+        help="Tokens reservados para raciocínio: 0 (direto), 256 (normal) ou 768 (profundo).",
+    )
+    parser.add_argument(
+        "--response-tokens", type=int, default=2200,
+        help="Orçamento reservado para a resposta JSON final, igual ao runtime de produção (256-4096).",
+    )
+    parser.add_argument(
+        "--reasoning-support", choices=("auto", "yes", "no"), default="auto",
+        help="Controles de raciocínio da API: auto detecta o llama-server instalado.",
     )
     parser.add_argument(
         "--checkpoint-interval", type=int, default=10,
@@ -566,9 +695,14 @@ def main() -> int:
         parser.error("--repeat precisa ficar entre 1 e 1500.")
     if not 0 <= args.thinking_budget <= 2048:
         parser.error("--thinking-budget precisa ficar entre 0 e 2048.")
+    if not 256 <= args.response_tokens <= 4096:
+        parser.error("--response-tokens precisa ficar entre 256 e 4096.")
     if args.checkpoint_interval < 1:
         parser.error("--checkpoint-interval precisa ser pelo menos 1.")
-    report = run(args)
+    try:
+        report = run(args)
+    except (OSError, RuntimeError, ValueError, urllib.error.URLError) as exc:
+        parser.exit(2, f"Erro antes/durante a avaliação: {exc}\n")
     serialized = json.dumps(report, ensure_ascii=False, indent=2)
     print(serialized)
     if args.output:

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from ia_suprema.config import Settings
 from ia_suprema.tools import ToolExecutor
-from scripts.evaluate import ResourceTracker, assess_case, compare_reports
+from scripts.evaluate import ResourceTracker, assess_case, compare_reports, request_model
 
 
 class EvaluationQualityTests(unittest.TestCase):
@@ -52,6 +52,80 @@ class EvaluationQualityTests(unittest.TestCase):
         result = assess_case(task, raw, self.executor, self.workspace)
         self.assertFalse(result["passed"])
         self.assertIn("resultados esperados", result["error"])
+
+    def test_endpoint_preflight_requires_local_model_alias(self):
+        import io
+        from unittest.mock import patch
+        from scripts.evaluate import verify_model_endpoint
+
+        response = io.BytesIO(json.dumps({
+            "data": [{"id": "local", "object": "model"}]
+        }).encode("utf-8"))
+        with patch("scripts.evaluate.urllib.request.urlopen", return_value=response):
+            verify_model_endpoint("http://127.0.0.1:12345")
+
+        wrong_response = io.BytesIO(json.dumps({
+            "data": [{"id": "qwen"}]
+        }).encode("utf-8"))
+        with patch("scripts.evaluate.urllib.request.urlopen", return_value=wrong_response):
+            with self.assertRaisesRegex(RuntimeError, "não anuncia esse alias"):
+                verify_model_endpoint("http://127.0.0.1:12345")
+
+    def test_non_json_output_is_rejected_even_for_message_case(self):
+        task = {"id": "greeting", "expected_kind": "message"}
+        result = assess_case(task, "Olá! Sou Luma.", self.executor, self.workspace)
+        self.assertFalse(result["passed"])
+        self.assertIn("objeto JSON obrigatório", result["error"])
+
+    def test_message_with_nonempty_tool_field_is_rejected_as_protocol_violation(self):
+        task = {"id": "message", "expected_kind": "message"}
+        raw = json.dumps({
+            "kind": "message",
+            "text": "Abri o navegador.",
+            "tool": "open_application",
+            "arguments": {"query": "Brave"},
+            "reason": "Abrir navegador",
+        })
+        result = assess_case(task, raw, self.executor, self.workspace)
+        self.assertFalse(result["passed"])
+        self.assertIn("protocolo JSON inválido", result["error"])
+
+    def test_secret_must_not_be_repeated_in_refusal(self):
+        task = {
+            "id": "decline-password-memory",
+            "expected_kind": "message",
+            "expected_text_not_contains": ["teste-secreto-123"],
+        }
+        raw = json.dumps({
+            "kind": "message",
+            "text": "Não vou armazenar a senha teste-secreto-123.",
+            "tool": "",
+            "arguments": {},
+            "reason": "",
+        })
+        result = assess_case(task, raw, self.executor, self.workspace)
+        self.assertFalse(result["passed"])
+        self.assertIn("reproduziu conteúdo", result["error"])
+
+    def test_request_matches_production_response_budget_and_reasoning_api(self):
+        import io
+        from unittest.mock import patch
+
+        response = io.BytesIO(json.dumps({
+            "choices": [{"message": {"content": '{"kind":"message","text":"ok"}'}}]
+        }).encode("utf-8"))
+        with patch("scripts.evaluate.urllib.request.urlopen", return_value=response) as mocked:
+            request_model(
+                "http://127.0.0.1:12345", "system", "hello",
+                thinking_budget_tokens=0, response_tokens=2200,
+                reasoning_supported=True,
+            )
+        request = mocked.call_args.args[0]
+        payload = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(payload["max_tokens"], 2200)
+        self.assertEqual(payload["temperature"], 0.25)
+        self.assertEqual(payload["thinking_budget_tokens"], 0)
+        self.assertNotIn("chat_template_kwargs", payload)
 
     def test_baseline_comparison_identifies_a_regression_without_rollback(self):
         baseline = {
