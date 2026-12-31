@@ -17,6 +17,8 @@ A detecção parcial da palavra de ativação também funciona durante a escuta 
 
 O botão **Microfone** permite selecionar explicitamente uma entrada, por exemplo o microfone do fone de ouvido. A escolha fica salva em `~/.config/ia-suprema/settings.json`. Se o dispositivo escolhido desaparecer ou não puder ser aberto, a Luma tenta voltar ao microfone padrão do sistema e informa a troca. O benchmark usa a mesma entrada salva.
 
+Depois de cada comando reconhecido, a escuta permanece em modo de conversa por até 30 segundos: você pode fazer a próxima pergunta sem repetir “Luma”. Cada nova fala renova a janela. Após 30 segundos de silêncio, o listener volta ao modo de ativação por palavra-chave. Se a Luma estiver falando, a detecção parcial de “Luma” continua ativa para interromper a síntese; o áudio de saída e sua cauda acústica são descartados para evitar que a própria voz seja interpretada como comando.
+
 A Luma remove da transcrição variantes comuns em que o Whisper pode escrever o nome de ativação incorretamente, por exemplo “lu na” e “lu ma”, sem aceitar variantes do nome antigo. Essa limpeza só ocorre depois que o Vosk já detectou a palavra de ativação; não altera comandos digitados nem falas normais. Se a transcrição contiver somente o nome de ativação, ela não será enviada como pedido vazio: o período para falar o comando permanece aberto.
 
 O Whisper base é maior que o modelo tiny anterior e pode reconhecer melhor nomes e frases em português, mas exige mais memória e CPU durante a transcrição. Para respeitar o limite de 4 GiB da Luma, a transcrição é pulada quando restam menos de 1 GiB livres no cgroup; nesse caso, o Vosk é usado como alternativa. A execução de reconhecimento ocorre localmente, com o idioma fixado em português e sem envio de áudio pela rede. O WAV temporário existe somente em `/dev/shm` (memória RAM) durante a transcrição e é removido logo após.
@@ -37,13 +39,21 @@ Para repetir só as gravações, use `python scripts/voice_benchmark.py record`.
 
 WER e CER são taxas de erro, não taxas de acerto. A comparação só mede o microfone, o ambiente, as frases e o modelo do seu computador; não representa uma taxa universal. A qualidade natural da voz de saída precisa ser comparada ouvindo os três WAVs, porque duração e volume não medem naturalidade.
 
-## Inspeção visual do desktop
-Ative **Acesso visual ao desktop** no painel ou diga “Luma, ative acesso visual ao desktop”.
-Depois, pergunte “Luma, olhe minha tela e diga o que está aberto”. A primeira etapa usa
-AT-SPI em modo somente-leitura: identifica nomes de janelas e controles, funções e estados,
-mas não coleta valores digitados, texto corrido de páginas ou senhas. Para revogar a permissão,
-desmarque o controle ou diga “Luma, revogue acesso visual ao desktop”. Captura de tela,
-cliques e digitação ainda não estão implementados.
+## Inspeção e controle visual do desktop
+
+O acesso AT-SPI é separado da captura de pixels. Ative **Acesso visual ao desktop** para
+inspecionar janelas e controles acessíveis, sem coletar valores digitados ou senhas. Para
+observar pixels, use `/tela on` no terminal e conceda a solicitação do portal do KDE. A
+captura ocorre sob demanda e não é arquivada pela Luma.
+
+Para ações visuais, use `/controle-visual on` e conceda teclado e ponteiro no portal KDE.
+Cada ação exige a confirmação `Y` no terminal e usa coordenadas do último quadro, limitado
+a 960×540. Estão disponíveis clique simples/duplo/direito, rolagem, atalhos permitidos e
+arraste com origem/destino no mesmo quadro. O arraste envia movimento interpolado e libera
+o botão mesmo se ocorrer uma falha. Após a ação, peça nova captura para conferir o resultado.
+Revogue com `/controle-visual off` ou `/tela off`; isso encerra a sessão de teclado/ponteiro.
+O controle depende do desktop KDE/Wayland ativo, do consentimento do portal e da acessibilidade
+do aplicativo; não é uma garantia de controle de todos os aplicativos ou diálogos privados.
 
 ## Fala de saída
 A voz neural tiny-voca pt-BR oferece uma voz feminina e uma masculina em um modelo ONNX de aproximadamente 21,4 MB. A Luma usa a voz feminina por padrão. ONNX Runtime executa em CPU, sem PyTorch ou GPU. eSpeak NG continua disponível como alternativa quando o modelo neural ou suas dependências não estão disponíveis.
