@@ -72,12 +72,6 @@ class TerminalLuma:
         self.tools.mission_reader = self.task_client.get_mission if bridge_ready else None
         self.tools.mission_lister = self.task_client.list_missions if bridge_ready else None
         self.tools.mission_resumer = self.task_client.resume_mission if bridge_ready else None
-        self.tools.mission_artifact_writer = (
-            self.task_client.create_mission_artifact if bridge_ready else None
-        )
-        self.tools.mission_artifact_reader = (
-            self.task_client.list_mission_artifacts if bridge_ready else None
-        )
         self.agent = SupremaAgent(self.runtime, self.memory, self.tools)
         bridge_message = (
             "Cérebro central conectado: ponte de tarefas disponível; agentes serão detectados antes de cada delegação."
@@ -157,7 +151,12 @@ class TerminalLuma:
         controller = getattr(self, "voice_controller", None)
         if controller is not None and controller.running:
             try:
-                controller.speak(text)
+                open_followup = (
+                    getattr(self, "pending_action", None) is None
+                    and getattr(self, "pending_permission", None) is None
+                )
+                controller.close_followup_window()
+                controller.speak(text, open_followup=open_followup)
             except Exception as exc:
                 self.messages.append(ChatLine("error", f"Falha na síntese de voz: {exc}"))
 
@@ -165,6 +164,8 @@ class TerminalLuma:
         controller = getattr(self, "voice_controller", None)
         if controller is not None:
             controller.set_confirmation_pending(pending)
+            if pending:
+                controller.close_followup_window()
 
 
     @staticmethod
@@ -280,6 +281,15 @@ class TerminalLuma:
         elif event == "interrupted":
             if not self.busy:
                 self.status = "OUVINDO"
+        elif event == "followup_open":
+            if not self.busy and self.pending_action is None and self.pending_permission is None:
+                self.status = "MODO CONVERSA"
+        elif event == "followup_ended":
+            if not self.busy and self.pending_action is None and self.pending_permission is None:
+                self.status = "AGUARDANDO LUMA"
+                self.messages.append(ChatLine(
+                    "system", "Modo conversa encerrado. A próxima solicitação exige a palavra Luma."
+                ))
         elif event == "error":
             self.messages.append(ChatLine("error", f"Voz: {payload}"))
             self.status = "VOZ INDISPONÍVEL"
@@ -617,14 +627,8 @@ class TerminalLuma:
                         " · depende de " + ", ".join(str(item + 1) for item in dependencies)
                         if dependencies else ""
                     )
-                    shared_from = step.get("share_artifacts_from", [])
-                    sharing_text = (
-                        " · recebe artefatos da(s) etapa(s) "
-                        + ", ".join(str(item + 1) for item in shared_from)
-                        if shared_from else ""
-                    )
                     plan_lines.append(
-                        f"{index}. [{step['kind']}] {step['title']}{dependency_text}{sharing_text}\n"
+                        f"{index}. [{step['kind']}] {step['title']}{dependency_text}\n"
                         f"   {step['prompt'][:420]}"
                     )
                 action = {
