@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock
@@ -224,7 +225,7 @@ class EvolutionRunnerTests(unittest.TestCase):
         run = runner.start(self.cycle_number, 0)
         runner.wait_for_run(run["id"], timeout=5)
         self.assertEqual(self.store.cycle(self.cycle_number)["state"], "rejected")
-        self.assertEqual(run["state"], "queued")
+        self.assertEqual(runner.get_run(run["id"])["state"], "completed")
 
     def test_insufficient_free_memory_blocks_before_any_process_is_started(self):
         popen = Mock()
@@ -262,7 +263,11 @@ class EvolutionRunnerTests(unittest.TestCase):
     def test_restarted_runner_marks_orphaned_run_interrupted_and_cycle_inconclusive(self):
         runner = self.make_runner(popen=BlockingProcess)
         run = runner.start(self.cycle_number, 0)
+        deadline = time.monotonic() + 2
         raw = runner._raw_run(run["id"])
+        while raw["state"] != "running" and time.monotonic() < deadline:
+            time.sleep(0.01)
+            raw = runner._raw_run(run["id"])
         self.assertEqual(raw["state"], "running")
         BlockingProcess.release.set()
         runner.wait_for_run(run["id"], timeout=5)
