@@ -991,8 +991,35 @@ class TerminalLuma:
             if getattr(self.settings, "desktop_visual_control_enabled", False):
                 try:
                     self.tools.disable_desktop_visual_control()
-                except Exception:
-                    self.tools.close_desktop_portal()
+                except Exception as disable_exc:
+                    try:
+                        self.tools.close_desktop_portal()
+                    except Exception as close_exc:
+                        # Do not change the preference or start another consent flow
+                        # while a live remote-input session may still exist.
+                        self.settings.desktop_visual_control_enabled = False
+                        self.settings.desktop_visual_persistence_requested = False
+                        cleanup_note = ""
+                        try:
+                            self.tools.clear_desktop_restore_token()
+                        except Exception as token_exc:
+                            cleanup_note = (
+                                " Também não consegui remover o token do cofre: "
+                                + str(token_exc)[:180]
+                            )
+                        self.settings.save()
+                        self.messages.append(ChatLine(
+                            "error",
+                            "Não alterei a autorização persistente: a sessão do portal pode "
+                            "continuar ativa. Falharam o fechamento específico ("
+                            + str(disable_exc)[:120]
+                            + ") e o fechamento completo ("
+                            + str(close_exc)[:120]
+                            + "). Confira/revogue a sessão no KDE antes de tentar novamente."
+                            + cleanup_note,
+                        ))
+                        self.status = "PRONTA"
+                        return True
                 self.settings.desktop_visual_control_enabled = False
             # Every new opt-in starts a fresh consent cycle and cannot reuse a
             # stale token left behind by a previously unavailable Secret Service.
