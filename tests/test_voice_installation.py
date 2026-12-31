@@ -22,7 +22,11 @@ class VoiceInstallationTests(unittest.TestCase):
         self.assertIn("python-pyaudio", script)
         self.assertIn("portaudio", script)
         self.assertIn("python -m venv --system-site-packages", script)
-        self.assertIn('-e "${ROOT}[voice]"', script)
+        self.assertIn('-e "${ROOT}[voice,desktop]"', script)
+        self.assertIn("xdg-desktop-portal-kde", script)
+        self.assertIn("pipewire", script)
+        self.assertIn("gstreamer", script)
+        self.assertIn("gst-plugin-pipewire", script)
 
     def test_voice_import_error_explains_arch_repair(self):
         source = (ROOT / "ia_suprema/voice.py").read_text(encoding="utf-8")
