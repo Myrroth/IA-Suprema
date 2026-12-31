@@ -384,6 +384,9 @@ def _needs_confirmation(baseline: dict[str, Any], candidate: dict[str, Any]) -> 
     candidate_memory = metrics_after.get("peak_memory_mib")
     if candidate_memory is None or candidate_memory >= MAX_MEMORY_MIB:
         return False
+    baseline_memory = metrics_before.get("peak_memory_mib")
+    if baseline_memory is not None and baseline_memory > 0 and candidate_memory > baseline_memory * 1.50:
+        return False
     # Large resource spikes are not worth an extra run; moderate increases should
     # be measured again rather than used to skip confirmation.
     for key in ("latency_p50_ms", "latency_p95_ms", "cpu_seconds"):
@@ -749,10 +752,32 @@ def run(
             report_path = EVOLUTION_DIR / "reports" / f"cycle-{number:04d}.json"
             try:
                 previous_attempts = _global_previous_attempts(store, limit=12)
-                proposal = _propose(
-                    base_url, area, best_report, active_prompt,
-                    previous_attempts, min(768, max(256, thinking_budget or 256)),
-                )
+                try:
+                    proposal = _propose(
+                        base_url, area, best_report, active_prompt,
+                        previous_attempts, min(768, max(256, thinking_budget or 256)),
+                    )
+                except ValueError as exc:
+                    # An invalid or repeated model proposal is a cycle-level
+                    # inconclusive result, not a reason to abort a 50/100 batch.
+                    summary = (
+                        "Proposta descartada antes do benchmark; ciclo inconclusivo. "
+                        "Nenhuma alteração foi promovida. Motivo: " + str(exc)
+                    )[:1950]
+                    store.finish_cycle(
+                        number, "inconclusive", _metrics(best_report), {},
+                        summary,
+                        ["Nenhum benchmark executado; prompt ativo preservado."],
+                    )
+                    completed += 1
+                    _set_status(
+                        state="running", stage="cycle_complete", current_cycle=number,
+                        last_decision="inconclusive",
+                        message="Proposta descartada; ciclo inconclusivo. Continuando a sequência.",
+                        cycles_completed=completed, cycles_requested=max_cycles,
+                        best_accuracy_pct=round(float(best_report.get("accuracy", 0)) * 100, 2),
+                    )
+                    continue
                 _atomic_text(candidate_path, proposal["rules"])
                 _set_status(stage="evaluating", message="Executando benchmark isolado do candidato.", current_cycle=number)
                 candidate_report = _run_benchmark(
