@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import urllib.request
 import uuid
 from contextlib import contextmanager
@@ -711,12 +712,95 @@ class BrainService:
             found["codex"] = (exe,"app-server")
         return found
 
+    @staticmethod
+    def _task_category(prompt: str) -> str:
+        value = unicodedata.normalize("NFKD", str(prompt).casefold())
+        value = "".join(char for char in value if not unicodedata.combining(char))
+        if "equipe de pesquisa" in value or any(
+            word in value for word in ("pesquise", "pesquisar", "investigue", "investigar", "fontes primarias")
+        ):
+            return "research"
+        if any(word in value for word in (
+            "teste", "testes", "pytest", "unittest", "benchmark", "regressao", "validar", "validacao",
+        )):
+            return "testing"
+        if any(word in value for word in (
+            "documentacao", "readme", "manual", "tutorial", "guia", "escreva um texto",
+        )):
+            return "documentation"
+        if any(word in value for word in (
+            "implemente", "implementar", "corrija", "corrigir", "refatore", "refatorar",
+            "codigo", "bug", "funcao", "script", "pull request", "commit",
+        )):
+            return "coding"
+        return "general"
+
+    def _performance_ranking(self, found: dict[str, Any], category: str) -> list[dict[str, Any]]:
+        rows = self.store.agent_metrics(category) if category != "all" else []
+        eligible = [item for item in rows if item["agent_id"] in found and item["attempts"] >= 2]
+        scope = category
+        if len(eligible) < 2:
+            rows = self.store.agent_metrics("all")
+            eligible = [item for item in rows if item["agent_id"] in found and item["attempts"] >= 2]
+            scope = "all"
+        ranked = []
+        for item in eligible:
+            attempts = int(item["attempts"])
+            confidence = min(1.0, attempts / 5.0)
+            reliability = (int(item["verified"]) + 1) / (attempts + 2)
+            speed = 1.0 / (1.0 + float(item["average_ms"]) / 120000.0)
+            raw_score = 0.85 * reliability + 0.15 * speed
+            score = confidence * raw_score + (1.0 - confidence) * 0.5
+            ranked.append({
+                "agent_id": item["agent_id"], "attempts": attempts,
+                "verified_rate": item["verified_rate"],
+                "completion_rate": item["completion_rate"],
+                "average_ms": item["average_ms"],
+                "score": round(score, 4), "scope": scope,
+            })
+        return sorted(ranked, key=lambda item: (item["score"], item["attempts"]), reverse=True)
+
     def catalog(self):
         found = self._commands()
-        return [{"id":name,"installed":name in found,
-                 "protocol":"Codex App Server" if name=="codex" else "ACP",
-                 "command":list(found[name]) if name in found else []}
-                for name in ("codex","goose","copilot","kiro","antigravity")]
+        metric_rows = {item["agent_id"]: item for item in self.store.agent_metrics("all")}
+        result = []
+        for name in ("codex", "goose", "copilot", "kiro", "antigravity"):
+            metric = metric_rows.get(name)
+            result.append({
+                "id": name, "installed": name in found,
+                "protocol": "Codex App Server" if name == "codex" else "ACP",
+                "command": list(found[name]) if name in found else [],
+                "performance": metric,
+            })
+        return result
+
+    def _ollama_route(self, prompt: str, found: dict[str, Any]) -> str | None:
+        models = self.manager.ollama_models()
+        if not models:
+            return None
+        choices = ",".join(sorted(found))
+        instruction = (
+            'Escolha o agente mais adequado e retorne apenas JSON {"agent":"id"}. '
+            "Considere capacidades declaradas e a tarefa; não escolha um agente indisponível. "
+            "Opções: " + choices + ". Tarefa: " + prompt[:2500]
+        )
+        try:
+            body = json.dumps({
+                "model": models[0],
+                "messages": [{"role": "user", "content": instruction}],
+                "stream": False, "format": "json", "options": {"num_predict": 80},
+            }).encode()
+            request = urllib.request.Request(
+                "http://127.0.0.1:11434/api/chat", data=body,
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(request, timeout=12) as response:
+                selected = json.loads(
+                    json.loads(response.read())["message"]["content"]
+                ).get("agent")
+            return selected if selected in found else None
+        except Exception:
+            return None
 
     def _route(self, prompt, requested="auto"):
         found = self._commands()
@@ -726,31 +810,43 @@ class BrainService:
             return requested
         if not found:
             raise ValueError("Nenhum agente com ACP ou Codex App Server foi detectado.")
-        models = self.manager.ollama_models()
-        if models:
-            choices = ",".join(sorted(found))
-            instruction = ('Escolha um agente e retorne apenas JSON {"agent":"id"}. '
-                'Opções: '+choices+'. Priorize Goose para tarefas locais e Codex para programação. Tarefa: '+prompt[:2500])
-            try:
-                body = json.dumps({"model":models[0],"messages":[{"role":"user","content":instruction}],
-                                   "stream":False,"format":"json","options":{"num_predict":80}}).encode()
-                request = urllib.request.Request("http://127.0.0.1:11434/api/chat",data=body,
-                    headers={"Content-Type":"application/json"})
-                with urllib.request.urlopen(request,timeout=12) as response:
-                    selected = json.loads(json.loads(response.read())["message"]["content"]).get("agent")
-                if selected in found:
-                    return selected
-            except Exception:
-                pass
-        for name in ("goose","codex","copilot","kiro","antigravity"):
+
+        category = self._task_category(prompt)
+        ranking = self._performance_ranking(found, category)
+        model_choice = self._ollama_route(prompt, found)
+        if ranking:
+            best = ranking[0]
+            if model_choice is None:
+                return best["agent_id"]
+            model_metrics = next(
+                (item for item in ranking if item["agent_id"] == model_choice), None
+            )
+            model_score = model_metrics["score"] if model_metrics else 0.5
+            # Historical data overrides the model only when the measured margin is meaningful.
+            if best["agent_id"] != model_choice and best["score"] >= model_score + 0.10:
+                return best["agent_id"]
+        if model_choice is not None:
+            return model_choice
+        for name in ("goose", "codex", "copilot", "kiro", "antigravity"):
             if name in found:
                 return name
         return sorted(found)[0]
 
     def route_preview(self, prompt):
+        found = self._commands()
+        category = self._task_category(prompt)
+        ranking = self._performance_ranking(found, category)
         selected = self._route(prompt)
-        return {"agent_id":selected,"catalog":self.catalog(),
-                "reason":"Roteamento local via Ollama quando disponível; fallback determinístico."}
+        reason = (
+            "Escolha ajustada por histórico medido de conclusão verificada e latência."
+            if ranking else
+            "Sem histórico comparável suficiente; usa Ollama e fallback determinístico."
+        )
+        return {
+            "agent_id": selected, "category": category,
+            "performance_ranking": ranking, "catalog": self.catalog(),
+            "reason": reason,
+        }
 
     def _repository(self, workspace):
         root = Path(self.manager._resolve_workspace(workspace)).resolve()
