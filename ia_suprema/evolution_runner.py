@@ -19,7 +19,7 @@ from typing import Any, Callable, Iterator
 
 from .config import APP_DATA_DIR, DEFAULT_DB, Settings
 from .evolution import EvolutionStore, _check_secret
-from .memory_monitor import read_memory_stats
+from .memory_monitor import read_luma_memory_stats
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -131,7 +131,7 @@ class EvolutionBenchmarkRunner:
         self.workspace_root = self.data_dir / "evolution-workspaces"
         self.report_root = self.data_dir / "evaluations"
         self._popen = popen_factory or subprocess.Popen
-        self._memory_reader = memory_reader or read_memory_stats
+        self._memory_reader = memory_reader or read_luma_memory_stats
         self._health_check = health_check or self._probe_local_model
         self.max_runtime_seconds = max(60, min(3600, int(max_runtime_seconds)))
         self._lock = threading.RLock()
@@ -258,8 +258,8 @@ class EvolutionBenchmarkRunner:
             raise ValueError("Ciclo de evolução não encontrado.")
         if cycle.get("state") != "running":
             raise ValueError("Inicie o ciclo no painel antes de executar o benchmark.")
-        self._check_memory_headroom()
         self._health_check()
+        self._check_memory_headroom()
         with self._lock:
             run_id = uuid.uuid4().hex
             workspace, report_path = self._private_dirs(run_id, cycle_number)
