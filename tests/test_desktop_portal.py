@@ -185,6 +185,27 @@ class DesktopPortalPersistenceTests(unittest.IsolatedAsyncioTestCase):
             portal._check_persistent_support.assert_not_called()
             await portal._close_session()
 
+    async def test_partial_device_grant_clears_persistent_token_and_closes_session(self):
+        started = {
+            "streams": [(7, {"size": (1280, 720), "logical_size": (1280, 720)})],
+            "devices": 1,
+            "restore_token": "token-for-incomplete-input",
+        }
+        portal, _requests, fake_dbus, _old_token = await self._run_fake_session(started)
+        with patch.dict(sys.modules, {"dbus_next": fake_dbus}), \
+             patch("ia_suprema.desktop_portal.os.dup", return_value=77), \
+             patch("ia_suprema.desktop_portal.os.close"), \
+             patch("ia_suprema.desktop_secrets.load_restore_token", return_value=None), \
+             patch("ia_suprema.desktop_secrets.store_restore_token") as store, \
+             patch("ia_suprema.desktop_secrets.clear_restore_token") as clear:
+            with self.assertRaisesRegex(RuntimeError, "teclado e ponteiro"):
+                await portal._enable_input(persistent=True)
+        store.assert_called_once_with("token-for-incomplete-input")
+        clear.assert_called_once()
+        self.assertIsNone(portal._session_handle)
+        self.assertFalse(portal._persistence_active)
+        self.assertEqual(portal._devices, 0)
+
     async def test_failed_token_storage_closes_session_and_clears_old_token(self):
         started = {
             "streams": [(7, {"size": (1280, 720), "logical_size": (1280, 720)})],
