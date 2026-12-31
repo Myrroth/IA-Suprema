@@ -1,6 +1,6 @@
 import subprocess
 import unittest
-from unittest.mock import call, patch
+from unittest.mock import patch
 
 from ia_suprema import desktop_secrets
 
@@ -68,7 +68,7 @@ class DesktopSecretStoreTests(unittest.TestCase):
             store_args[0][store_args[0].index("session") + 1],
             clear_args[0][clear_args[0].index("session") + 1],
         )
-        self.assertEqual(store_kwargs["input"], clear_kwargs.get("input"))
+        self.assertNotIn("input", clear_kwargs)
 
     def test_probe_fails_before_portal_consent_when_wallet_cannot_store(self):
         with patch.object(
