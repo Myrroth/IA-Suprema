@@ -778,11 +778,22 @@ class BrainService:
         models = self.manager.ollama_models()
         if not models:
             return None
-        choices = ",".join(sorted(found))
+        try:
+            capabilities = [
+                {
+                    "id": item.get("id"), "name": item.get("name"),
+                    "category": item.get("category"), "description": item.get("description"),
+                }
+                for item in self.manager.catalog()
+                if item.get("id") in found and item.get("installed")
+            ]
+        except Exception:
+            capabilities = [{"id": name} for name in sorted(found)]
         instruction = (
             'Escolha o agente mais adequado e retorne apenas JSON {"agent":"id"}. '
-            "Considere capacidades declaradas e a tarefa; não escolha um agente indisponível. "
-            "Opções: " + choices + ". Tarefa: " + prompt[:2500]
+            "Use somente IDs disponíveis; avalie a tarefa com base nas capacidades descritas. "
+            "Agentes: " + json.dumps(capabilities, ensure_ascii=False)[:1800]
+            + ". Tarefa: " + prompt[:2200]
         )
         try:
             body = json.dumps({
@@ -1115,59 +1126,104 @@ class BrainService:
 
     async def _run_task(self, tid):
         async with self.semaphore:
-            task=self.store.task(tid)
-            self.store.update_task(tid,state="running")
-            self.store.event(tid,"started",{"agent":task["agent_id"]})
+            started = time.monotonic()
+            task = self.store.task(tid)
+            category = self._task_category(task.get("prompt", "") if task else "")
+            self.store.update_task(tid, state="running")
+            self.store.event(tid, "started", {"agent": task["agent_id"]})
             try:
-                args=self._commands()[task["agent_id"]]
-                client=AgentProtocol(args,Path(task["worktree"]),task["agent_id"],
-                    lambda kind,payload:self.store.event(tid,kind,payload),
-                    lambda provider,method,params:self._permission(tid,provider,method,params))
-                result=await client.run(self._task_prompt(task))
-                worktree=Path(task["worktree"])
+                args = self._commands()[task["agent_id"]]
+                client = AgentProtocol(
+                    args, Path(task["worktree"]), task["agent_id"],
+                    lambda kind, payload: self.store.event(tid, kind, payload),
+                    lambda provider, method, params: self._permission(tid, provider, method, params),
+                )
+                result = await client.run(self._task_prompt(task))
+                worktree = Path(task["worktree"])
                 prompt_marker = str(task.get("prompt", "")).lstrip()
                 is_research = prompt_marker.startswith("[EQUIPE DE PESQUISA — SOMENTE LEITURA]")
                 is_review = prompt_marker.startswith("[REVISÃO DE CÓDIGO — SOMENTE LEITURA]")
                 project_checks = None if (is_research or is_review) else self._run_ia_suprema_checks(worktree)
-                # Capture the original worktree after verification. Tests
-                # run only in a disposable copy and cannot mutate this branch.
-                subprocess.run(["git","-C",str(worktree),"add","-N","--","."],capture_output=True,timeout=20)
-                # Compare with the task's original base, not HEAD: agents may
-                # commit inside the worktree despite the no-commit instruction.
-                # Those committed edits must still be reviewed and verified.
+
+                # Test in a disposable copy, never in the agent's original worktree.
+                subprocess.run(
+                    ["git", "-C", str(worktree), "add", "-N", "--", "."],
+                    capture_output=True, timeout=20,
+                )
                 base_sha = str(task.get("base_sha") or "HEAD")
-                diff=_git(worktree,"diff","--no-ext-diff","--no-color",base_sha,timeout=40)[:80000]
-                check=subprocess.run(["git","-C",str(worktree),"diff","--check",base_sha],capture_output=True,text=True,timeout=20)
-                verification_parts=[]
-                if check.returncode==0:
-                    verification_parts.append("git diff --check: PASSOU")
-                else:
-                    verification_parts.append("git diff --check: FALHOU\\n"+(check.stderr or check.stdout)[-3000:])
+                diff = _git(
+                    worktree, "diff", "--no-ext-diff", "--no-color", base_sha, timeout=40
+                )[:80000]
+                check = subprocess.run(
+                    ["git", "-C", str(worktree), "diff", "--check", base_sha],
+                    capture_output=True, text=True, timeout=20,
+                )
+                verification_parts = [
+                    "git diff --check: PASSOU" if check.returncode == 0
+                    else "git diff --check: FALHOU\n" + (check.stderr or check.stdout)[-3000:]
+                ]
                 if project_checks is not None:
                     verification_parts.append(project_checks[1])
-                    result += "\\n\\nVERIFICAÇÃO INDEPENDENTE DA IA-SUPREMA:\\n"+project_checks[1]
-                if is_review:
-                    head_sha = _git(worktree,"rev-parse","HEAD")
-                    committed_changes = bool(task.get("base_sha")) and head_sha != str(task.get("base_sha"))
+                    result += "\n\nVERIFICAÇÃO INDEPENDENTE DA IA-SUPREMA:\n" + project_checks[1]
+
+                head_sha = _git(worktree, "rev-parse", "HEAD")
+                committed_changes = bool(task.get("base_sha")) and head_sha != str(task.get("base_sha"))
+                if is_review or is_research:
                     if diff.strip() or committed_changes:
                         verification_ok = False
-                        verification = "failed: revisor modificou arquivos ou criou commits; revisão não é somente leitura"
-                        result += "\\n\\nALERTA: o revisor alterou ou commitou arquivos no worktree; este relatório não pode validar a integração."
+                        role = "revisor" if is_review else "pesquisador"
+                        verification = (
+                            f"failed: {role} modificou arquivos ou criou commits; "
+                            "a tarefa deveria ser somente leitura"
+                        )
+                        result += (
+                            f"\n\nALERTA: o {role} alterou ou commitou arquivos no worktree; "
+                            "o resultado não pode ser validado como somente leitura."
+                        )
                     else:
                         verification_ok = check.returncode == 0
-                        verification = "review-only" if verification_ok else "failed: git diff --check"
+                        verification = (
+                            ("review-only" if is_review else "research-only")
+                            if verification_ok else "failed: git diff --check"
+                        )
                 else:
-                    verification_ok=check.returncode==0 and (project_checks is None or project_checks[0])
-                    verification="passed" if verification_ok else ("\\n\\n".join(verification_parts))[-12000:]
-                self.store.update_task(tid,state="completed",result=result[:30000],diff=diff,
-                    diff_check=verification)
-                self.store.event(tid,"completed",{
-                    "verification_passed":verification_ok,"project_tests_run":project_checks is not None,
-                    "diff_chars":len(diff),
+                    verification_ok = (
+                        check.returncode == 0
+                        and (project_checks is None or project_checks[0])
+                    )
+                    verification = (
+                        "passed" if verification_ok
+                        else ("\n\n".join(verification_parts))[-12000:]
+                    )
+
+                self.store.update_task(
+                    tid, state="completed", result=result[:30000],
+                    diff=diff, diff_check=verification,
+                )
+                duration_ms = (time.monotonic() - started) * 1000.0
+                self.store.record_agent_outcome(
+                    task["agent_id"], category, duration_ms,
+                    completed=True, verified=verification_ok,
+                )
+                self.store.event(tid, "completed", {
+                    "verification_passed": verification_ok,
+                    "project_tests_run": project_checks is not None,
+                    "diff_chars": len(diff),
+                    "duration_ms": round(duration_ms, 1),
+                    "category": category,
                 })
             except Exception as exc:
-                self.store.update_task(tid,state="failed",error=str(exc)[:3000])
-                self.store.event(tid,"failed",{"error":str(exc)[:3000]})
+                duration_ms = (time.monotonic() - started) * 1000.0
+                self.store.record_agent_outcome(
+                    task["agent_id"], category, duration_ms,
+                    completed=False, verified=False,
+                )
+                self.store.update_task(tid, state="failed", error=str(exc)[:3000])
+                self.store.event(tid, "failed", {
+                    "error": str(exc)[:3000],
+                    "duration_ms": round(duration_ms, 1),
+                    "category": category,
+                })
 
     def public_task(self, tid):
         task=self.store.task(tid)
