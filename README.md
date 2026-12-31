@@ -44,6 +44,8 @@ A conversa visível é persistida no SQLite e compartilhada entre a TUI e o comp
 - `/voz on|off`: ativa ou desativa microfone, palavra de ativação e fala local dentro da TUI.
 - `/desktop on|off`: habilita ou revoga a leitura/controle acessível AT-SPI.
 - `/desktop-text-auto on|off`: concede ou revoga autorização persistente para preencher campos não sensíveis; ativar botões/links continua exigindo aprovação.
+- `/tela on|off|status`: abre/fecha a captura pontual do desktop pelo portal KDE; o consentimento é solicitado pelo sistema e não persiste entre reinicializações.
+- `/controle-visual on|off|status`: solicita teclado e ponteiro pelo RemoteDesktop Portal; cada ação visual exige aprovação Y.
 - `/agentes-auto on|off`: concede ou revoga autorização persistente para iniciar delegações e revisões independentes.
 - `/ajuda`: mostra os comandos disponíveis.
 
@@ -53,7 +55,13 @@ Os comandos são locais à TUI e não são enviados ao modelo. O histórico é p
 
 Quando `desktop_access_enabled` estiver habilitado, a Luma pode mapear a árvore AT-SPI e, após aprovação explícita de cada ação, ativar um botão/menu/link identificado por nome exato ou preencher um campo de texto não sensível. Ela não lê o valor do campo, recusa controles de senha e cancela nomes ambíguos. Isso funciona somente em aplicativos que exportam controles AT-SPI.
 
-Para habilitar no CachyOS/Arch, instale `sudo pacman -S --needed at-spi2-core python-atspi` e use `/desktop on`. A autorização persistente de texto começa desativada. Isso **não** é controle completo do desktop: captura de tela, coordenadas, teclado global, mouse livre e automação de aplicativos que não exportam acessibilidade ainda dependem da futura integração XDG RemoteDesktop/ScreenCast/EIS. Wayland continua respeitando os portais e as permissões da sessão.
+Para habilitar os controles acessíveis por nome, instale `sudo pacman -S --needed at-spi2-core python-atspi` e use `/desktop on`. A autorização persistente de texto começa desativada.
+
+A visão por pixels usa XDG ScreenCast + PipeWire. Use `/tela on` e aceite o diálogo do KDE; a Luma captura um quadro até 960×540 somente quando precisa observar ou verificar uma ação. O processamento é multimodal local, sem gravar a imagem no SQLite nem enviá-la aos agentes. `/tela off` fecha a sessão.
+
+O controle visual usa RemoteDesktop Portal. Ative `/controle-visual on` e aceite teclado e ponteiro no diálogo do KDE. A versão inicial limita a entrada visual a cliques, rolagem e uma lista fechada de teclas/atalhos; cada operação exige confirmação Y e é seguida por nova captura. Para campos acessíveis, o preenchimento por nome continua sujeito às permissões AT-SPI. Captura e controle voltam desligados quando a Luma reinicia. Wayland continua respeitando as permissões dos portais.
+
+Detalhes técnicos, dependências e solução de problemas: [docs/VISION.md](docs/VISION.md).
 
 ## Instalação no CachyOS / Arch
 
