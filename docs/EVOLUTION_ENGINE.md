@@ -154,3 +154,4 @@ O histórico do EvolutionStore preserva hipóteses, mecanismos, evidências e co
 - Permissão negada, agente não autenticado, timeout, diff inesperado ou falha de teste deixam o ciclo inconclusivo/recusado. Nenhum desses estados é interpretado como sucesso.
 - Um candidato aceito não está ativo até que sua integração seja autorizada e concluída. Esta separação permite revisar e reverter sem alterar automaticamente o workspace principal.
 
+O painel `/evolution` contém **Diagnóstico de prontidão**. O botão consulta o status real de cada conector, o cgroup atual e os pré-requisitos do benchmark local de voz. Antes de iniciar um ciclo multiagente, a interface repete a verificação; o executor repete o gate de segurança no próprio processo para evitar confiar em um resultado antigo do navegador. A inicialização de diagnóstico não envia prompts aos agentes, não cria branches e não solicita alterações de arquivos.
