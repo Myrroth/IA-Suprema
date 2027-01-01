@@ -1787,7 +1787,6 @@ def run(
     base_url: str = "http://127.0.0.1:12345",
     max_cycles: int = 1,
     thinking_budget: int = 0,
-,
     use_agents: bool = False,
 ) -> dict[str, Any]:
     if use_agents:
@@ -2101,16 +2100,24 @@ def main() -> int:
     parser.add_argument("--base-url", default="http://127.0.0.1:12345")
     parser.add_argument("--max-cycles", type=int, default=1)
     parser.add_argument("--thinking-budget", type=int, default=0)
+    parser.add_argument(
+        "--use-agents", action="store_true",
+        help="Executa um ciclo técnico com pesquisa, implementação, revisão e benchmark pareado.",
+    )
     args = parser.parse_args()
     _set_status(
         state="starting", stage="startup", pid=os.getpid(),
         cycles_requested=args.max_cycles, cycles_completed=0,
         started_at=_now(), last_decision=None,
-        message="Preparando o executor autônomo de otimização de prompts.",
+        message=(
+            "Preparando ciclo multiagente de pesquisa, implementação e revisão."
+            if args.use_agents else
+            "Preparando executor autônomo de otimização de instruções."
+        ),
         log_path=str(EVOLUTION_DIR / "runner.log"),
     )
     try:
-        run(args.base_url, args.max_cycles, args.thinking_budget)
+        run(args.base_url, args.max_cycles, args.thinking_budget, use_agents=args.use_agents)
     except KeyboardInterrupt:
         _set_status(state="stopped", stage="idle", message="Execução interrompida pelo usuário.")
         return 130
