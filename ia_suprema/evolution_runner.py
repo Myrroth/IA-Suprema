@@ -32,7 +32,10 @@ if str(ROOT) not in sys.path:
 
 from ia_suprema.config import APP_DATA_DIR, DEFAULT_DB
 from ia_suprema.agent import RESPONSE_SCHEMA
-from ia_suprema.evolution import AREAS, EvolutionStore, assess_candidate, normalize_metrics
+from ia_suprema.evolution import (
+    AREAS, EXECUTOR_REGISTRY, EvolutionStore, area_executor_status,
+    assess_candidate, normalize_metrics, supported_areas,
+)
 from scripts.evaluate import request_model, verify_model_endpoint
 
 EVOLUTION_DIR = APP_DATA_DIR / "evolution"
@@ -203,8 +206,20 @@ def _metrics(report: dict[str, Any]) -> dict[str, float]:
             "value": diagnostics.get("action_argument_intent_matches")
         }, "value", 100.0 / action_cases)
 
+    sandbox_cases = diagnostics.get("sandbox_execution_cases")
+    if isinstance(sandbox_cases, int) and not isinstance(sandbox_cases, bool) and sandbox_cases > 0:
+        add_number("tool_execution_accuracy_pct", {
+            "value": diagnostics.get("sandbox_execution_matches")
+        }, "value", 100.0 / sandbox_cases)
+
     # The 4 GiB limit applies to inference RSS, not an unrelated web cgroup.
     # Missing /proc measurements remain unknown and block approval.
+    sandbox_cases = diagnostics.get("sandbox_execution_cases")
+    if isinstance(sandbox_cases, int) and not isinstance(sandbox_cases, bool) and sandbox_cases > 0:
+        add_number("tool_execution_accuracy_pct", {
+            "value": diagnostics.get("sandbox_execution_matches")
+        }, "value", 100.0 / sandbox_cases)
+
     add_number("peak_memory_mib", resources, "peak_inference_process_rss_mib")
     add_number("cpu_seconds", resources, "inference_process_cpu_seconds")
     return metrics
@@ -295,26 +310,61 @@ def _extract_hypothesis(content: str) -> str:
     return match.group(1).strip()[:500] if match else ""
 
 
-def _global_previous_attempts(store: EvolutionStore, limit: int = 12) -> list[dict[str, str]]:
-    """Return recent rejected/inconclusive hypotheses across all competencies."""
+class ProposalGenerationError(ValueError):
+    """No valid proposal after bounded retries; retains auditable rejected attempts."""
+
+    def __init__(self, message: str, attempts: list[dict[str, str]]):
+        super().__init__(message)
+        self.attempts = [dict(item) for item in attempts]
+
+
+def _global_previous_attempts(
+    store: EvolutionStore, area_id: str, limit: int = 40
+) -> list[dict[str, str]]:
+    """Return rejected proposals for this competency only, including saved retry attempts."""
     cycles = (
-        store.cycles(state="rejected", limit=250)
-        + store.cycles(state="inconclusive", limit=250)
+        store.cycles(state="rejected", area=area_id, limit=250)
+        + store.cycles(state="inconclusive", area=area_id, limit=250)
     )
     cycles.sort(key=lambda item: int(item.get("cycle_number") or 0), reverse=True)
     attempts: list[dict[str, str]] = []
     for cycle in cycles:
-        content = str(cycle.get("result_summary") or "")
-        hypothesis = _extract_hypothesis(content)
-        if not hypothesis:
+        area = str(cycle.get("area") or area_id)[:40]
+        evidence = cycle.get("evidence") or []
+        structured_count = 0
+        for item in evidence:
+            marker = "proposal_attempt:v1:"
+            if not isinstance(item, str) or not item.startswith(marker):
+                continue
+            try:
+                saved = json.loads(item[len(marker):])
+            except json.JSONDecodeError:
+                continue
+            hypothesis = str(saved.get("hypothesis") or "").strip()
+            if not hypothesis:
+                continue
+            attempts.append({
+                "area": area,
+                "title": str(cycle.get("title") or "")[:150],
+                "hypothesis": hypothesis[:500],
+                "result": str(saved.get("result") or "")[:500],
+                "state": str(cycle.get("state") or "inconclusive"),
+            })
+            structured_count += 1
+            if len(attempts) >= max(1, limit):
+                return attempts[-limit:]
+        if structured_count:
             continue
-        attempts.append({
-            "area": str(cycle.get("area") or "unknown")[:40],
-            "title": str(cycle.get("title") or "")[:150],
-            "hypothesis": hypothesis,
-            "result": content[:850],
-            "state": str(cycle.get("state") or "rejected"),
-        })
+        # Legacy cycles stored only the final accepted/rejected hypothesis in the summary.
+        hypothesis = _extract_hypothesis(str(cycle.get("result_summary") or ""))
+        if hypothesis:
+            attempts.append({
+                "area": area,
+                "title": str(cycle.get("title") or "")[:150],
+                "hypothesis": hypothesis,
+                "result": str(cycle.get("result_summary") or "")[:850],
+                "state": str(cycle.get("state") or "rejected"),
+            })
         if len(attempts) >= max(1, limit):
             break
     return attempts
@@ -385,25 +435,25 @@ def _strategy_tokens(value: str) -> set[str]:
 
 
 def _strategy_families(tokens: set[str]) -> set[str]:
-    """Identify the mechanism behind an idea, even when its wording changes."""
+    """Identify mechanisms using high-signal concepts, not generic topic vocabulary."""
     families: set[str] = set()
-    if tokens.intersection({"json_schema", "protocol", "response", "schema", "format"}):
+    if tokens.intersection({"json_schema", "protocol", "schema", "format"}):
         families.add("structured_output")
-    if tokens.intersection({"message", "action", "tool", "tool_call", "command"}):
+    if tokens.intersection({"message", "action", "tool_call"}):
         families.add("message_action_dispatch")
     if tokens.intersection({"free_text", "conversation", "generic", "generation", "priorizar", "prioriza", "prioritize"}):
         families.add("suppress_free_text")
-    if tokens.intersection({"enforce", "explicitamente", "explicit", "strict", "valid", "always", "sempre"}):
+    if tokens.intersection({"enforce", "explicitamente", "explicit", "strict", "always", "sempre"}):
         families.add("force_output_format")
-    # Tool-routing hypotheses repeatedly rephrased the same broad idea:
-    # map intent to a tool, then add a generic environment/path pre-check.
-    if tokens.intersection({"tool", "selection", "intent", "mapping", "routing", "command", "execution"}):
+    # Generic words like tool, command, file, path, validation and search
+    # are deliberately insufficient to classify a mechanism.
+    if tokens.intersection({"selection", "intent", "mapping", "routing"}):
         families.add("tool_intent_routing")
-    if tokens.intersection({"verification", "precondition", "validation", "check", "state", "environment", "existence", "verify"}):
+    if tokens.intersection({"precondition", "environment", "existence", "state", "verification"}):
         families.add("precondition_verification")
-    if tokens.intersection({"workspace", "path", "directory", "file", "project", "context", "structure", "search"}):
+    if tokens.intersection({"workspace", "directory", "project", "structure"}):
         families.add("workspace_path_context")
-    if tokens.intersection({"terminal", "git", "command", "execution", "execute", "permission", "run_safe_command", "shell"}):
+    if tokens.intersection({"terminal", "permission", "shell", "run_safe_command"}):
         families.add("safe_command_execution")
     return families
 
@@ -464,11 +514,13 @@ def _validate_proposal_text(hypothesis: str, rules: str, rationale: str = "") ->
     _validate_schema_claims(rationale)
 
 
-def _repeats_previous_strategy(hypothesis: str, previous_attempts: list[dict[str, str]]) -> bool:
-    """Detect paraphrased strategies using normalized concept overlap, not exact wording."""
+def _strategy_repeat_reason(
+    hypothesis: str, previous_attempts: list[dict[str, str]]
+) -> str | None:
+    """Return the specific repeated mechanism, avoiding broad topic overlap."""
     proposed = _strategy_tokens(hypothesis)
     if len(proposed) < 5:
-        return False
+        return None
     for attempt in previous_attempts:
         previous = _strategy_tokens(attempt.get("hypothesis", ""))
         if len(previous) < 5:
@@ -476,78 +528,63 @@ def _repeats_previous_strategy(hypothesis: str, previous_attempts: list[dict[str
         shared = len(proposed & previous)
         jaccard = shared / max(1, len(proposed | previous))
         containment = shared / max(1, min(len(proposed), len(previous)))
-        if jaccard >= 0.44 or (shared >= 10 and containment >= 0.62):
-            return True
-        previous_families = _strategy_families(previous)
-        proposed_families = _strategy_families(proposed)
-        shared_families = previous_families & proposed_families
-        # A paraphrase may omit one or more literal words such as "message",
-        # "action" or "JSON". Compare the underlying mechanism instead:
-        # structured output + tool/command dispatch + either free-text
-        # suppression or explicit format enforcement.
+        if (shared >= 7 and jaccard >= 0.55) or (shared >= 10 and containment >= 0.70):
+            return "sobreposição conceitual significativa"
+        shared_families = _strategy_families(previous) & _strategy_families(proposed)
         if (
             {"structured_output", "message_action_dispatch"}.issubset(shared_families)
             and shared_families.intersection({"suppress_free_text", "force_output_format"})
         ):
-            return True
-        if (
-            "tool_intent_routing" in shared_families
-            and shared_families.intersection({
-                "precondition_verification", "workspace_path_context",
-                "safe_command_execution",
-            })
-        ):
-            return True
+            return "formato estruturado e despacho message/action"
+        if {
+            "tool_intent_routing", "precondition_verification",
+        }.issubset(shared_families):
+            return "seleção por intenção combinada com verificação de pré-condições"
         if {
             "precondition_verification", "workspace_path_context",
         }.issubset(shared_families):
-            return True
-    return False
+            return "verificação de estado combinada com contexto de workspace"
+    return None
+
+
+def _repeats_previous_strategy(hypothesis: str, previous_attempts: list[dict[str, str]]) -> bool:
+    """Compatibility wrapper for callers that need a boolean repeat decision."""
+    return _strategy_repeat_reason(hypothesis, previous_attempts) is not None
 
 
 def _proposal_history_for_model(attempts: list[dict[str, str]]) -> dict[str, Any]:
-    """Share only abstract rejected mechanisms; never echo raw invalid proposals or errors."""
-    families: set[str] = set()
+    """Share abstract mechanisms per rejected hypothesis; never union unrelated ideas."""
     areas: set[str] = set()
+    mechanisms: set[str] = set()
     for item in attempts:
-        families.update(_strategy_families(_strategy_tokens(item.get("hypothesis", ""))))
         area = str(item.get("area") or "").strip()
         if area:
             areas.add(area[:40])
-
-    mechanisms: list[str] = []
-    if {"structured_output", "message_action_dispatch"}.issubset(families):
-        mechanisms.append(
-            "alterações no formato/estrutura da resposta ou no roteamento de ferramentas"
-        )
-    if "suppress_free_text" in families and "structured_output" not in families:
-        mechanisms.append("substituir respostas conversacionais por saídas rígidas")
-    if "force_output_format" in families and not mechanisms:
-        mechanisms.append("impor um formato fixo como solução geral")
-    if (
-        "tool_intent_routing" in families
-        and families.intersection({
+        families = _strategy_families(_strategy_tokens(item.get("hypothesis", "")))
+        if {"structured_output", "message_action_dispatch"}.issubset(families):
+            mechanisms.add("formato estruturado e despacho message/action")
+        if (
+            "tool_intent_routing" in families
+            and "precondition_verification" in families
+        ):
+            mechanisms.add("seleção por intenção combinada com verificação de pré-condições")
+        if {
             "precondition_verification", "workspace_path_context",
-            "safe_command_execution",
-        })
-    ):
-        mechanisms.append(
-            "repetir o mapeamento genérico de intenção para ferramenta combinado com verificações de ambiente, caminho ou pré-condições"
-        )
-    elif {
-        "precondition_verification", "workspace_path_context",
-    }.issubset(families):
-        mechanisms.append(
-            "repetir verificações genéricas de existência de workspace, caminho ou estado antes da ação"
-        )
+        }.issubset(families):
+            mechanisms.add("verificação de estado com contexto específico de workspace")
+        if "suppress_free_text" in families and "structured_output" not in families:
+            mechanisms.add("substituição geral de respostas conversacionais por saídas rígidas")
+        if "force_output_format" in families and "structured_output" in families:
+            mechanisms.add("imposição de um formato fixo como solução geral")
 
     return {
         "rejected_attempt_count": len(attempts),
         "areas_with_rejections": sorted(areas)[:8],
-        "mechanisms_to_avoid": mechanisms,
+        "mechanisms_to_avoid": sorted(mechanisms),
         "instruction": (
-            "O histórico detalhado é verificado localmente. Não reproduza hipóteses anteriores; "
-            "escolha um mecanismo comportamental distinto e específico da competência-alvo."
+            "O histórico inclui hipóteses realmente rejeitadas nesta competência. "
+            "Evite o mecanismo registrado, não apenas suas palavras; tópicos compartilhados "
+            "não significam estratégias repetidas."
         ),
     }
 
@@ -691,6 +728,8 @@ def _propose(
     previous_attempts: list[dict[str, str]],
     thinking_budget: int,
 ) -> dict[str, str]:
+    if area.get("id") not in {item["id"] for item in supported_areas()}:
+        raise ValueError("Esta competência não possui executor de prompt habilitado.")
     system = (
         "Você é o pesquisador de otimização de prompts da Luma. Sua única saída é um JSON "
         "com hypothesis, rules e rationale. Proponha instruções pequenas, testáveis e "
@@ -813,10 +852,11 @@ def _propose(
         return {"hypothesis": hypothesis, "rules": combined, "rationale": rationale[:700]}
 
     reasons = "; ".join(item["result"] for item in rejected_this_round)
-    raise ValueError(
+    raise ProposalGenerationError(
         "Nenhuma proposta válida e inédita após três tentativas. "
         + reasons[:900]
-        + " Nenhum benchmark foi executado."
+        + " Nenhum benchmark foi executado.",
+        rejected_this_round,
     )
 
 
@@ -826,6 +866,7 @@ def _run_benchmark(
     label: str,
     thinking_budget: int,
     output_path: Path,
+    suite: str = "conversation",
 ) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="luma-evolution-eval-") as workspace_name:
         workspace = Path(workspace_name)
@@ -836,6 +877,7 @@ def _run_benchmark(
             "--thinking-budget", str(thinking_budget),
             "--response-tokens", "2200",
             "--reasoning-support", "auto",
+            "--suite", suite,
             "--repeat", "1",
             "--label", label,
             "--output", str(output_path),
@@ -946,6 +988,10 @@ def _has_comparable_resource_measurement(report: dict[str, Any] | None) -> bool:
     return (
         isinstance(generation, dict)
         and generation.get("resource_warmup") == "prompt-specific-before-measurement-v1"
+        and generation.get("evaluation_suite_version") == "competency-suites-v2"
+        and generation.get("evaluation_suite") == "conversation"
+        and (report or {}).get("suite_version") == "competency-suites-v2"
+        and (report or {}).get("suite") == "conversation"
     )
 
 
@@ -966,7 +1012,10 @@ def _set_status(**changes: Any) -> None:
 def _next_area(store: EvolutionStore) -> dict[str, Any]:
     overview = store.overview()
     counts = {item["id"]: int(item["created"]) for item in overview.get("areas", [])}
-    return min(AREAS, key=lambda item: counts.get(item["id"], 0) / item["target"])
+    eligible = supported_areas()
+    if not eligible:
+        raise RuntimeError("Nenhuma competência possui executor de evolução disponível.")
+    return min(eligible, key=lambda item: counts.get(item["id"], 0) / item["target"])
 
 
 def _validate_cycle_count(max_cycles: int) -> int:
