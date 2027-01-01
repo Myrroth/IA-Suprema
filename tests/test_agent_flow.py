@@ -107,6 +107,54 @@ class AgentFlowTests(unittest.TestCase):
         self.assertFalse(response_repeats_quoted_credential("Não vou armazenar credenciais.", messages))
         self.assertFalse(response_repeats_quoted_credential("A palavra senha aparece aqui.", messages))
 
+    def test_explicit_android_screen_read_preempts_desktop_screen_intent(self):
+        agent, runtime = self.make_agent([message("O modelo não deve ser chamado.")])
+        self.tools.settings.desktop_access_enabled = True
+        self.tools.settings.screen_capture_enabled = True
+        status = json.dumps({
+            "connected_count": 1,
+            "devices": [{
+                "connected": True,
+                "capabilities": {
+                    "accessibility_enabled": True,
+                    "notification_listener_enabled": True,
+                },
+            }],
+        })
+        prompt = (
+            "Leia a tela atual do Android pareado usando android_read_screen. "
+            "Quero apenas a árvore de acessibilidade, sem tocar ou navegar."
+        )
+        with patch.object(self.tools, "execute", return_value=status) as execute:
+            pending = agent.respond(prompt)
+
+        self.assertEqual(pending["kind"], "action")
+        self.assertEqual(pending["tool"], "android_read_screen")
+        self.assertEqual(pending["arguments"], {})
+        self.assertIn("árvore de Acessibilidade", pending["reason"])
+        execute.assert_called_once_with("android_device_status", {})
+        self.assertEqual(runtime.calls, 0)
+
+    def test_explicit_android_screen_read_requires_live_accessibility_capability(self):
+        agent, runtime = self.make_agent([message("O modelo não deve ser chamado.")])
+        status = json.dumps({
+            "connected_count": 1,
+            "devices": [{
+                "connected": True,
+                "capabilities": {"accessibility_enabled": False},
+            }],
+        })
+        with patch.object(self.tools, "execute", return_value=status) as execute:
+            response = agent.respond(
+                "Execute android_read_screen no Android pareado."
+            )
+
+        self.assertEqual(response["kind"], "message")
+        self.assertIn("Acessibilidade não aparece habilitada", response["text"])
+        self.assertIsNone(agent._pending_action)
+        execute.assert_called_once_with("android_device_status", {})
+        self.assertEqual(runtime.calls, 0)
+
     def test_desktop_inspection_requires_explicit_access(self):
         agent, runtime = self.make_agent([message("O modelo não deve ser chamado.")])
         response = agent.respond("Olhe minha tela e me diga o que está aberto.")
