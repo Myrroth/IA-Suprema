@@ -639,7 +639,26 @@ def version_metadata(base_url: str, workspace: Path, label: str = "") -> dict[st
 
 
 def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
-    """Compare two completed reports without silently changing the active model."""
+    """Compare only reports produced by the same competency suite and suite version."""
+    current_suite = str(current.get("suite") or "all")
+    baseline_suite = str(baseline.get("suite") or "all")
+    current_version = str(current.get("suite_version") or "")
+    baseline_version = str(baseline.get("suite_version") or "")
+    if current_suite != baseline_suite or current_version != baseline_version:
+        return {
+            "baseline_label": (baseline.get("version") or {}).get("label", ""),
+            "baseline_commit": (baseline.get("version") or {}).get("git_commit"),
+            "current_commit": (current.get("version") or {}).get("git_commit"),
+            "verdict": "incomparable",
+            "recommendation": "review",
+            "automatic_rollback_performed": False,
+            "deltas": {},
+            "current_suite": current_suite,
+            "baseline_suite": baseline_suite,
+            "current_suite_version": current_version,
+            "baseline_suite_version": baseline_version,
+            "policy": "Relatórios de suítes ou versões diferentes não podem ser comparados como melhoria/regressão.",
+        }
     metrics = (
         "accuracy", "latency_mean_seconds", "latency_p50_seconds",
         "latency_p95_seconds",
