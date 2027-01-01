@@ -162,3 +162,64 @@ td b{color:#e0e4e6;font-weight:600}td small{display:block;margin-top:4px;color:#
 @media(max-width:820px){.diagnostics-grid{grid-template-columns:1fr 1fr}}
 @media(max-width:560px){.diagnostics-grid{grid-template-columns:1fr}.diagnostic-group{padding:10px}.diagnostic-row{font-size:9px}}
 
+
+
+/* The generic form control rule above must not stretch the multi-agent checkbox. */
+.runner-controls .runner-agent-toggle {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid #3b444a;
+  border-radius: 7px;
+  background: #1c2125;
+  color: #c2c9cd;
+  font-size: 9px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.runner-agent-toggle input[type="checkbox"] {
+  -webkit-appearance: none;
+  appearance: none;
+  display: inline-grid;
+  flex: 0 0 15px;
+  width: 15px;
+  min-width: 15px;
+  height: 15px;
+  min-height: 15px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #66737b;
+  border-radius: 4px;
+  background: #101518;
+  box-shadow: none;
+  cursor: pointer;
+}
+.runner-agent-toggle input[type="checkbox"]:checked {
+  border-color: #dce3e5;
+  background: #dce3e5;
+}
+.runner-agent-toggle input[type="checkbox"]:checked::after {
+  content: "";
+  width: 7px;
+  height: 4px;
+  margin-top: -2px;
+  border-bottom: 1.5px solid #15191b;
+  border-left: 1.5px solid #15191b;
+  transform: rotate(-45deg);
+}
+.runner-agent-toggle:focus-within {
+  outline: 2px solid #cbd2d7;
+  outline-offset: 3px;
+}
+.runner-agent-toggle input[type="checkbox"]:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+@media(max-width:560px) {
+  .runner-controls .runner-agent-toggle {
+    min-height: 34px;
+  }
+}
