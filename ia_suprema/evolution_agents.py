@@ -89,7 +89,7 @@ def _is_context_overflow(result: dict[str, Any]) -> bool:
     patterns = (
         r"exceeds? the available context size",
         r"context (?:size|window|length).{0,80}(?:exceed|limit|maximum|4096)",
-        r"request\\s*\\(\\d+\\s*tokens?\\)",
+        r"request\s*\(\d+\s*tokens?\)"
         r"too many tokens",
         r"maximum context length",
         r"prompt is too long",
