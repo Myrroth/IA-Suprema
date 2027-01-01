@@ -387,9 +387,31 @@ class EvolutionAgentTeam:
         )
         research = self._run_role("pesquisador", researcher_id, research_prompt, "research")
         if research["state"] != "completed" or research["diff_check"] != "research-only" or research["diff"].strip():
+            pending = research.get("pending_permissions")
+            if isinstance(pending, (list, tuple)):
+                pending_count = len(pending)
+            elif isinstance(pending, (int, float)) and not isinstance(pending, bool):
+                pending_count = max(0, int(pending))
+            else:
+                pending_count = 0
+            reasons = []
+            if pending_count:
+                reasons.append(f"{pending_count} autorização(ões) pendente(s)")
+            if research["state"] != "completed":
+                reasons.append(f"estado={research['state']}")
+            if research["diff_check"] != "research-only":
+                reasons.append(f"diff_check={research['diff_check'] or 'ausente'} (esperado: research-only)")
+            if research["diff"].strip():
+                reasons.append(f"diff inesperado com {len(research['diff'].encode('utf-8'))} bytes")
+            if research.get("error"):
+                reasons.append("erro informado pelo agente")
+            detail = "; ".join(reasons) or "contrato de leitura não confirmado"
             return {
                 "decision": "blocked",
-                "message": "A pesquisa não terminou como tarefa somente leitura; implementação bloqueada.",
+                "message": (
+                    "A pesquisa foi bloqueada pelo contrato somente leitura: "
+                    + detail + ". Implementação e revisão não foram iniciadas."
+                ),
                 "available_agents": available,
                 "research": research,
                 "implementation": None,
