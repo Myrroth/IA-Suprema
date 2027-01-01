@@ -13,6 +13,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import weakref
 import time
 from datetime import datetime, timezone
 import urllib.error
@@ -84,6 +85,7 @@ def build_evaluation_context(workspace: Path) -> tuple[ToolExecutor, str, dict[s
     system_prompt = agent._system_message()
     response_format = agent._response_format()
     executor._evaluation_memory_dir = memory_dir
+    executor._evaluation_memory_cleanup = weakref.finalize(executor, memory_dir.cleanup)
     return executor, system_prompt, response_format
 
 
