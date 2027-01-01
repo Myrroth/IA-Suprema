@@ -421,7 +421,7 @@ class EvolutionRunnerTests(unittest.TestCase):
         summary = json.dumps(_proposal_history_for_model(history), ensure_ascii=False)
         self.assertNotIn("protocolo", summary)
         self.assertNotIn("Adicionar o campo", summary)
-        self.assertIn("formato/estrutura", summary)
+        self.assertIn("formato estruturado e despacho", summary)
 
     def test_proposal_prompt_uses_sanitized_history_and_neutral_retry_feedback(self):
         import json
@@ -437,7 +437,7 @@ class EvolutionRunnerTests(unittest.TestCase):
             "result": "A proposta cita campo inexistente: protocolo.",
             "state": "inconclusive",
         }]
-        area = {"id": "tools", "name": "Uso de ferramentas", "focus": "Selecionar ferramentas e seus argumentos."}
+        area = {"id": "conversation", "name": "Conversação e compreensão", "focus": "Compreender pedidos e responder com clareza."}
         baseline = {"results": [], "resource_metrics": {}}
         with patch(
             "ia_suprema.evolution_runner.request_model",
@@ -480,7 +480,7 @@ class EvolutionRunnerTests(unittest.TestCase):
             "result": "Rejeitada.",
             "state": "rejected",
         }]
-        area = {"id": "tools", "name": "Uso de ferramentas", "focus": "Selecionar e executar ferramentas."}
+        area = {"id": "conversation", "name": "Conversação e compreensão", "focus": "Compreender pedidos e responder com clareza."}
         baseline = {"results": [], "resource_metrics": {}}
         with patch(
             "ia_suprema.evolution_runner.request_model",
@@ -557,7 +557,7 @@ class EvolutionRunnerTests(unittest.TestCase):
             "rules": "Antes de tarefas longas, registrar o objetivo, dividir o trabalho em etapas verificáveis e conferir cada etapa.",
             "rationale": "A proposta melhora planejamento sem alterar o formato de resposta.",
         }
-        area = {"id": "planning", "name": "Planejamento", "focus": "Organização de tarefas longas."}
+        area = {"id": "conversation", "name": "Conversação e compreensão", "focus": "Compreender pedidos e responder com clareza."}
         baseline = {"results": [], "resource_metrics": {}}
         with patch("ia_suprema.evolution_runner.request_model", return_value=json.dumps(proposal)) as request:
             _propose("http://127.0.0.1:12345", area, baseline, "", [], 256)
@@ -582,7 +582,7 @@ class EvolutionRunnerTests(unittest.TestCase):
             "rules": "Inclua o campo 'protocolo' com o valor action quando usar ferramentas.",
             "rationale": "A proposta altera a estrutura da resposta.",
         }
-        area = {"id": "tools", "name": "Uso de ferramentas", "focus": "Seleção e execução."}
+        area = {"id": "conversation", "name": "Conversação e compreensão", "focus": "Compreender pedidos e responder com clareza."}
         baseline = {"results": [], "resource_metrics": {}}
         with patch(
             "ia_suprema.evolution_runner.request_model",
@@ -619,7 +619,7 @@ class EvolutionRunnerTests(unittest.TestCase):
             ),
             "rationale": "A proposta altera a seleção do formato de saída.",
         }
-        area = {"id": "tools", "name": "Uso de ferramentas", "focus": "Escolha e execução correta de ferramentas."}
+        area = {"id": "conversation", "name": "Conversação e compreensão", "focus": "Compreender pedidos e responder com clareza."}
         with patch(
             "ia_suprema.evolution_runner.request_model",
             side_effect=[json.dumps(repeated)] * 3,
@@ -684,7 +684,7 @@ class EvolutionRunnerTests(unittest.TestCase):
             "rules": "Em tarefas longas, identifique o objetivo, divida-o em etapas verificáveis e confira cada resultado.",
             "rationale": "A proposta trabalha o planejamento sem alterar o protocolo de saída.",
         }
-        area = {"id": "reasoning", "name": "Raciocínio", "focus": "Planejamento e verificação."}
+        area = {"id": "conversation", "name": "Conversação e compreensão", "focus": "Compreender pedidos e responder com clareza."}
         with patch(
             "ia_suprema.evolution_runner.request_model",
             side_effect=[json.dumps(invalid), json.dumps(valid)],
