@@ -571,7 +571,7 @@ def _proposal_history_for_model(attempts: list[dict[str, str]]) -> dict[str, Any
         if {
             "precondition_verification", "workspace_path_context",
         }.issubset(families):
-            mechanisms.add("verificação de estado com contexto específico de workspace")
+            mechanisms.add("verificação de estado com contexto específico de diretório/projeto")
         if "suppress_free_text" in families and "structured_output" not in families:
             mechanisms.add("substituição geral de respostas conversacionais por saídas rígidas")
         if "force_output_format" in families and "structured_output" in families:
