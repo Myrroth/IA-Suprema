@@ -1186,6 +1186,9 @@ def _run_benchmark(
 ) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="luma-evolution-eval-") as workspace_name:
         workspace = Path(workspace_name)
+        # Never accept a stale complete report after a failed/aborted subprocess.
+        output_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        output_path.unlink(missing_ok=True)
         command = [
             sys.executable, str(ROOT / "scripts" / "evaluate.py"),
             "--base-url", base_url,
