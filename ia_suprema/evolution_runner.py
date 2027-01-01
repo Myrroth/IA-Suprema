@@ -1936,11 +1936,18 @@ _AGENT_IMPROVEMENT_FORMAT = {
 }
 
 
+class AgentProposalError(ValueError):
+    def __init__(self, message: str, attempts: list[dict[str, Any]]):
+        super().__init__(message)
+        self.attempts = [dict(item) for item in attempts]
+
+
 def _propose_agent_improvement(
     base_url: str,
     area: dict[str, Any],
     baseline: dict[str, Any],
     thinking_budget: int,
+    previous_attempts: list[dict[str, Any]] | None = None,
 ) -> dict[str, str]:
     system = (
         "Você é o arquiteto de melhoria técnica da Luma. Analise evidências reais de benchmark "
@@ -1949,44 +1956,88 @@ def _propose_agent_improvement(
         "e revisada por agentes distintos em worktrees isolados. Não proponha mudanças em "
         "autenticação, permissões, sandbox, validações de segurança, proteção de credenciais, "
         "limites de memória/CPU ou política de integração. Não proponha fine-tuning nem alteração "
-        "de pesos do modelo. Retorne somente o JSON do schema."
+        "de pesos do modelo. Para voz, limite a proposta ao pipeline ASR/TTS e ao código de voz. "
+        "Retorne somente o JSON do schema."
     )
-    user = (
-        f"Competência: {area['name']}\nFoco: {area['focus']}\n"
-        f"Suíte medida: {baseline.get('suite')}\n"
-        "Métricas medidas: " + json.dumps(_metrics(baseline), ensure_ascii=False) + "\n"
-        "Falhas concretas (segredos removidos): "
-        + json.dumps(_failure_summary(baseline), ensure_ascii=False) + "\n"
-        "Casos elegíveis: " + json.dumps(_proposal_target_cases(baseline), ensure_ascii=False) + "\n"
-        "Crie UMA hipótese e UMA mudança de código limitada a esta competência. "
-        "O objetivo deve indicar o comportamento técnico a corrigir; o contexto só pode "
-        "repetir evidências e áreas a investigar; os critérios precisam ser verificáveis "
-        "por testes e pelo benchmark existente. Não invente causa se os dados não a provarem."
+    previous = list(previous_attempts or [])
+    rejected_this_round: list[dict[str, Any]] = []
+    for attempt_number in range(1, 4):
+        history = (previous + rejected_this_round)[-20:]
+        history_for_model = _proposal_history_for_model(history)
+        user = (
+            f"Competência: {area['name']}\nFoco: {area['focus']}\n"
+            f"Suíte medida: {baseline.get('suite')}\n"
+            "Métricas medidas: " + json.dumps(_metrics(baseline), ensure_ascii=False) + "\n"
+            "Falhas concretas (segredos removidos): "
+            + json.dumps(_failure_summary(baseline), ensure_ascii=False) + "\n"
+            "Casos elegíveis: " + json.dumps(_proposal_target_cases(baseline), ensure_ascii=False) + "\n"
+            "Estratégias anteriores e resultado: "
+            + json.dumps(history_for_model, ensure_ascii=False) + "\n"
+            "Não repita hipótese, mecanismo ou correção já rejeitados/inconclusivos; "
+            "se a evidência atual não justificar uma mudança nova, admita que não há proposta válida.\n"
+            "Crie UMA hipótese e UMA mudança de código limitada a esta competência. "
+            "O objetivo deve indicar o comportamento técnico a corrigir; o contexto só pode "
+            "repetir evidências e áreas a investigar; os critérios precisam ser verificáveis "
+            "por testes e pelo benchmark existente. Não invente causa se os dados não a provarem. "
+            f"Tentativa {attempt_number}/3."
+        )
+        try:
+            raw = request_model(
+                base_url, system, user,
+                thinking_budget_tokens=thinking_budget,
+                response_tokens=1000,
+                response_format=_AGENT_IMPROVEMENT_FORMAT,
+                transient_retries=2,
+            )
+            proposal = json.loads(raw)
+            if not isinstance(proposal, dict):
+                raise ValueError("A proposta multiagente não é um objeto JSON.")
+            result: dict[str, str] = {}
+            for key, limit in (
+                ("hypothesis", 500), ("objective", 1200),
+                ("context", 3500), ("success_criteria", 1200),
+            ):
+                value = proposal.get(key)
+                minimum = 20 if key in {"objective", "success_criteria"} else 1
+                if not isinstance(value, str) or not minimum <= len(value.strip()) <= limit:
+                    raise ValueError(f"A proposta multiagente possui {key} vazio ou fora do limite.")
+                value = value.strip()
+                if any(pattern.search(value) for pattern in _SECRET_PATTERNS):
+                    raise ValueError("A proposta multiagente parece conter uma credencial.")
+                result[key] = value
+            repeated = _strategy_repeat_reason(
+                result["hypothesis"] + " " + result["objective"],
+                history,
+            )
+            if repeated:
+                rejected_this_round.append({
+                    "area": str(area["id"]),
+                    "title": f"Proposta multiagente descartada {attempt_number}",
+                    "hypothesis": result["hypothesis"],
+                    "change_mechanism": result["objective"][:180],
+                    "target_cases": _proposal_target_cases(baseline)[:5],
+                    "result": "Estratégia repetida: " + repeated,
+                    "state": "rejected",
+                })
+                continue
+            result["change_mechanism"] = result["objective"][:180]
+            return result
+        except (json.JSONDecodeError, ValueError) as exc:
+            rejected_this_round.append({
+                "area": str(area["id"]),
+                "title": f"Proposta multiagente inválida {attempt_number}",
+                "hypothesis": f"Proposta inválida: {str(exc)[:350]}",
+                "change_mechanism": "",
+                "target_cases": [],
+                "result": str(exc)[:500],
+                "state": "rejected",
+            })
+    reasons = "; ".join(str(item.get("result") or "") for item in rejected_this_round[-3:])
+    raise AgentProposalError(
+        "Nenhuma proposta inédita e verificável após três tentativas. "
+        "Nenhum agente foi acionado e nenhum código foi alterado. " + reasons[:700],
+        rejected_this_round,
     )
-    raw = request_model(
-        base_url, system, user,
-        thinking_budget_tokens=thinking_budget,
-        response_tokens=1000,
-        response_format=_AGENT_IMPROVEMENT_FORMAT,
-        transient_retries=2,
-    )
-    proposal = json.loads(raw)
-    if not isinstance(proposal, dict):
-        raise ValueError("A proposta multiagente não é um objeto JSON.")
-    result: dict[str, str] = {}
-    for key, limit in (
-        ("hypothesis", 500), ("objective", 1200),
-        ("context", 3500), ("success_criteria", 1200),
-    ):
-        value = proposal.get(key)
-        minimum = 20 if key in {"objective", "success_criteria"} else 1
-        if not isinstance(value, str) or not minimum <= len(value.strip()) <= limit:
-            raise ValueError(f"A proposta multiagente possui {key} vazio ou fora do limite.")
-        value = value.strip()
-        if any(pattern.search(value) for pattern in _SECRET_PATTERNS):
-            raise ValueError("A proposta multiagente parece conter uma credencial.")
-        result[key] = value
-    return result
 
 
 def run_agent_evolution(
@@ -2065,8 +2116,13 @@ def run_agent_evolution(
                     f"Luma-agent-baseline-{number:04d}", thinking_budget,
                     baseline_path, suite=suite, project_root=ROOT,
                 )
+            previous_attempts = _global_previous_attempts(
+                store, area_id=area["id"], limit=40
+            )
             proposal = _propose_agent_improvement(
-                base_url, area, baseline_report, min(768, max(256, thinking_budget or 256))
+                base_url, area, baseline_report,
+                min(768, max(256, thinking_budget or 256)),
+                previous_attempts=previous_attempts,
             )
             _set_status(
                 stage="delegating", current_cycle=number,
@@ -2095,12 +2151,19 @@ def run_agent_evolution(
             ]
             if team_result.get("decision") != "review-ready":
                 summary = (
+                    f"Hipótese: {proposal['hypothesis']} "
                     "Equipe multiagente não concluiu pesquisa, implementação e revisão limpa. "
                     "Nenhuma candidata foi promovida. " + str(team_result.get("message") or "")
                 )[:1900]
+                proposal_evidence = "proposal_attempt:v1:" + json.dumps({
+                    "hypothesis": proposal["hypothesis"][:500],
+                    "change_mechanism": proposal.get("change_mechanism", "")[:180],
+                    "target_cases": _proposal_target_cases(baseline_report)[:5],
+                    "result": str(team_result.get("message") or "Equipe incompleta.")[:500],
+                }, ensure_ascii=False)
                 store.finish_cycle(
                     number, "inconclusive", _metrics(baseline_report), {},
-                    summary, evidence[:8],
+                    summary, [proposal_evidence, *evidence[:7]],
                 )
                 _set_status(
                     state="running", stage="cycle_complete", current_cycle=number,
@@ -2262,10 +2325,21 @@ def run_agent_evolution(
             raise
         except Exception as exc:
             summary = ("Ciclo multiagente inconclusivo: " + str(exc))[:1900]
+            failure_evidence = [str(baseline_path)]
+            if isinstance(exc, AgentProposalError):
+                failure_evidence = [
+                    "proposal_attempt:v1:" + json.dumps({
+                        "hypothesis": str(item.get("hypothesis") or "")[:500],
+                        "change_mechanism": str(item.get("change_mechanism") or "")[:180],
+                        "target_cases": list(item.get("target_cases") or [])[:5],
+                        "result": str(item.get("result") or "")[:500],
+                    }, ensure_ascii=False)
+                    for item in exc.attempts[:3]
+                ] or failure_evidence
             try:
                 store.finish_cycle(
                     number, "inconclusive", _metrics(baseline_report), {},
-                    summary, [str(baseline_path)],
+                    summary, failure_evidence[:8],
                 )
             except Exception:
                 pass
