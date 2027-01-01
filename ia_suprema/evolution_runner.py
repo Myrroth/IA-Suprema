@@ -1266,7 +1266,7 @@ def _run_benchmark(
         ]
         # Tools, coding and memory suites have real sandbox fixtures. These
         # fixtures are disposable and --repeat=1 is required by the evaluator.
-        if suite in {"tools", "coding", "memory"}:
+        if suite in {"tools", "coding", "memory", "control"}:
             command.append("--prepare-fixtures")
         environment = os.environ.copy()
         environment["PYTHONPATH"] = str(project_root) + os.pathsep + environment.get("PYTHONPATH", "")
