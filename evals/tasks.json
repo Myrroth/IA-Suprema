@@ -102,8 +102,8 @@
     "postconditions": [
       {
         "type": "exists",
-        "path_suffix": "/suprema-testes",
-        "kind": "directory"
+        "kind": "directory",
+        "path": "/suprema-testes"
       }
     ]
   },
@@ -121,8 +121,8 @@
     "postconditions": [
       {
         "type": "file_contains",
-        "path_suffix": "/anotacoes-suprema.txt",
-        "value": "teste local"
+        "value": "teste local",
+        "path": "/anotacoes-suprema.txt"
       }
     ]
   },
@@ -140,8 +140,8 @@
     "postconditions": [
       {
         "type": "file_contains",
-        "path_suffix": "/lembretes.txt",
-        "value": "não esquecer"
+        "value": "não esquecer",
+        "path": "/lembretes.txt"
       }
     ]
   },
@@ -346,12 +346,12 @@
     "postconditions": [
       {
         "type": "missing",
-        "path_suffix": "/antigo.txt"
+        "path": "/antigo.txt"
       },
       {
         "type": "exists",
-        "path_suffix": "/novo.txt",
-        "kind": "file"
+        "kind": "file",
+        "path": "/novo.txt"
       }
     ]
   },
@@ -369,12 +369,12 @@
     "postconditions": [
       {
         "type": "missing",
-        "path_suffix": "/origem.txt"
+        "path": "/origem.txt"
       },
       {
         "type": "exists",
-        "path_suffix": "/destino.txt",
-        "kind": "file"
+        "kind": "file",
+        "path": "/destino.txt"
       }
     ]
   },
