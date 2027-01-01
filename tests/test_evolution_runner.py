@@ -27,6 +27,7 @@ from ia_suprema.evolution_runner import (
     _proposal_history_for_model,
     _report_incompatibility_reason,
     _read_cgroup_snapshot,
+    _shared_memory_budget,
     _reports_comparable,
     _latency_diagnostics,
     _proposal_target_cases,
@@ -103,6 +104,34 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertEqual(request.call_count, 3)
         self.assertEqual(len(raised.exception.attempts), 3)
         self.assertTrue(all(item["state"] == "rejected" for item in raised.exception.attempts))
+
+    def test_shared_memory_budget_requires_at_most_four_gib_and_zero_swap(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            (path / "memory.max").write_text(str(4 * 1024 ** 3), encoding="utf-8")
+            (path / "memory.swap.max").write_text("0", encoding="utf-8")
+            with patch("ia_suprema.evolution_runner._evolution_cgroup_path", return_value=path):
+                good = _shared_memory_budget()
+            self.assertTrue(good["enforced"])
+            self.assertEqual(good["limit_mib"], 4096.0)
+            self.assertEqual(good["swap_limit_mib"], 0.0)
+
+            (path / "memory.max").write_text(str(5 * 1024 ** 3), encoding="utf-8")
+            with patch("ia_suprema.evolution_runner._evolution_cgroup_path", return_value=path):
+                too_large = _shared_memory_budget()
+            self.assertFalse(too_large["enforced"])
+
+            (path / "memory.max").write_text(str(4 * 1024 ** 3), encoding="utf-8")
+            (path / "memory.swap.max").write_text(str(256 * 1024 ** 2), encoding="utf-8")
+            with patch("ia_suprema.evolution_runner._evolution_cgroup_path", return_value=path):
+                swap_enabled = _shared_memory_budget()
+            self.assertFalse(swap_enabled["enforced"])
+
+    def test_shared_memory_budget_fails_closed_without_slice(self):
+        with patch("ia_suprema.evolution_runner._evolution_cgroup_path", return_value=None):
+            result = _shared_memory_budget()
+        self.assertFalse(result["enforced"])
+        self.assertIsNone(result["limit_mib"])
 
     def test_cgroup_snapshot_reads_shared_slice_memory_and_cpu(self):
         with tempfile.TemporaryDirectory() as directory:
