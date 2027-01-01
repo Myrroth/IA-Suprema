@@ -1042,16 +1042,18 @@ class EvolutionRunnerTests(unittest.TestCase):
         )
         self.assertTrue(_repeats_previous_strategy(cycle_86, previous))
 
-    def test_runner_area_selector_exhausts_only_enabled_competencies(self):
-        from ia_suprema.evolution import EvolutionStore
+    def test_runner_area_selector_exhausts_only_enabled_prompt_competencies(self):
+        from ia_suprema.evolution import EvolutionStore, supported_areas
         with tempfile.TemporaryDirectory() as directory:
             store = EvolutionStore(Path(directory) / "memory.sqlite3")
-            for number in range(120):
-                store.create_cycle(
-                    "conversation", f"Conversation {number}", "Diagnostic cycle", "prompt"
-                )
+            for area in supported_areas():
+                for number in range(area["target"]):
+                    store.create_cycle(
+                        area["id"], f"{area['id']} {number}",
+                        "Diagnostic cycle", area["change_type"],
+                    )
             with self.assertRaisesRegex(RuntimeError, "ciclos restantes"):
-                _next_area(store)
+                _next_area(store, executor_filter="prompt")
 
     def test_conversation_cycles_100_to_106_are_detected_as_repeated_mechanisms(self):
         previous = [
@@ -1245,11 +1247,19 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertEqual(coding[0]["hypothesis"], saved["hypothesis"])
         self.assertEqual(tools, [])
 
-    def test_only_implemented_prompt_competencies_are_eligible_for_autonomous_prompt_cycles(self):
-        from ia_suprema.evolution import supported_areas, EXECUTOR_REGISTRY
-        self.assertEqual([item["id"] for item in supported_areas()], ["conversation"])
+    def test_prompt_executor_uses_distinct_competency_suites_and_code_areas_are_conditional(self):
+        from ia_suprema.evolution import supported_areas, EXECUTOR_REGISTRY, area_executor_status
+        self.assertEqual(
+            [item["id"] for item in supported_areas()],
+            ["conversation", "reasoning", "research", "control"],
+        )
         self.assertEqual(EXECUTOR_REGISTRY["prompt"]["status"], "available")
-        self.assertEqual(EXECUTOR_REGISTRY["tool"]["status"], "blocked")
+        self.assertEqual(EXECUTOR_REGISTRY["tool"]["status"], "conditional")
+        self.assertTrue(area_executor_status({"id": "coding", "change_type": "tool"})["executor_conditional"])
+        self.assertEqual(
+            area_executor_status({"id": "research", "change_type": "research"})["benchmark_suites"],
+            ["research"],
+        )
 
     def test_model_history_warns_against_repeated_tool_routing_prechecks(self):
         import json
