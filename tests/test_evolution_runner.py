@@ -106,7 +106,7 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertIn("hardening defensivo aditivo", system_prompt)
         self.assertIn("sem remover, afrouxar ou contornar proteções", system_prompt)
         self.assertIn("safety-hardening", user_prompt)
-        self.assertIn("Não remover controles de privacidade ou isolamento.", user_prompt)
+        self.assertIn("Nunca reduzir validações, autorização, isolamento ou limites.", user_prompt)
 
     def test_agent_proposal_retries_and_records_repeated_mechanisms(self):
         proposal = {
