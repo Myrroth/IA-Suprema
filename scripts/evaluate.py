@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import math
 import os
@@ -27,6 +28,44 @@ from ia_suprema.agent import RESPONSE_FORMAT, SupremaAgent, parse_assistant_payl
 from ia_suprema.config import Settings
 from ia_suprema.memory import ConversationMemory
 from ia_suprema.tools import TOOL_CATALOG, SafetyError, ToolExecutor
+
+
+_TRANSIENT_CONNECTION_ERRORS = (
+    http.client.RemoteDisconnected,
+    http.client.IncompleteRead,
+    ConnectionResetError,
+    ConnectionAbortedError,
+    BrokenPipeError,
+    TimeoutError,
+)
+
+
+def _is_transient_connection_error(exc: BaseException) -> bool:
+    if isinstance(exc, _TRANSIENT_CONNECTION_ERRORS):
+        return True
+    if isinstance(exc, urllib.error.URLError):
+        return isinstance(exc.reason, _TRANSIENT_CONNECTION_ERRORS)
+    return False
+
+
+def _read_url_with_retry(
+    request: urllib.request.Request,
+    timeout: float,
+    transient_retries: int = 0,
+) -> bytes:
+    """Retry only dropped/reset connections; never retry HTTP or payload errors."""
+    retries = max(0, min(int(transient_retries), 3))
+    for attempt in range(retries + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return response.read()
+        except (http.client.RemoteDisconnected, http.client.IncompleteRead,
+                ConnectionResetError, ConnectionAbortedError, BrokenPipeError,
+                TimeoutError, urllib.error.URLError) as exc:
+            if attempt >= retries or not _is_transient_connection_error(exc):
+                raise
+            time.sleep(min(0.25 * (2 ** attempt), 1.0))
+    raise RuntimeError("Falha inesperada ao consultar o servidor local.")
 
 
 def build_evaluation_context(workspace: Path) -> tuple[ToolExecutor, str, dict[str, Any]]:
@@ -66,8 +105,8 @@ def verify_model_endpoint(base_url: str) -> None:
     """Fail once, before a benchmark, when the server/model alias is unavailable."""
     request = urllib.request.Request(base_url.rstrip("/") + "/v1/models", method="GET")
     try:
-        with urllib.request.urlopen(request, timeout=8) as response:
-            data = json.loads(response.read().decode("utf-8"))
+        body = _read_url_with_retry(request, timeout=8, transient_retries=2)
+        data = json.loads(body.decode("utf-8"))
     except (OSError, ValueError, urllib.error.URLError) as exc:
         raise RuntimeError(f"API local indisponível em {base_url}: {exc}") from exc
 
@@ -94,6 +133,7 @@ def request_model(
     response_tokens: int = 2200,
     reasoning_supported: bool | None = None,
     response_format: dict[str, Any] | None = None,
+    transient_retries: int = 0,
 ) -> str:
     """Use the same generation budget, sampling and reasoning controls as production."""
     if not 0 <= thinking_budget_tokens <= 2048:
@@ -130,8 +170,8 @@ def request_model(
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(request, timeout=180) as response:
-        data = json.loads(response.read().decode("utf-8"))
+    body = _read_url_with_retry(request, timeout=180, transient_retries=transient_retries)
+    data = json.loads(body.decode("utf-8"))
     try:
         content = data["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError) as exc:
@@ -617,6 +657,7 @@ def warm_up_model(
         response_tokens=min(512, response_tokens),
         reasoning_supported=reasoning_supported,
         response_format=response_format,
+        transient_retries=2,
     )
 
 
