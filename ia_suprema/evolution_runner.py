@@ -1012,9 +1012,14 @@ def _set_status(**changes: Any) -> None:
 def _next_area(store: EvolutionStore) -> dict[str, Any]:
     overview = store.overview()
     counts = {item["id"]: int(item["created"]) for item in overview.get("areas", [])}
-    eligible = supported_areas()
+    eligible = [
+        item for item in supported_areas()
+        if counts.get(item["id"], 0) < item["target"]
+    ]
     if not eligible:
-        raise RuntimeError("Nenhuma competência possui executor de evolução disponível.")
+        raise RuntimeError(
+            "Nenhuma competência com executor disponível possui ciclos restantes."
+        )
     return min(eligible, key=lambda item: counts.get(item["id"], 0) / item["target"])
 
 
@@ -1049,6 +1054,17 @@ def run(
 
         verify_model_endpoint(base_url)
         store = EvolutionStore(DEFAULT_DB)
+        overview = store.overview()
+        area_counts = {item["id"]: int(item["created"]) for item in overview.get("areas", [])}
+        remaining_prompt_cycles = sum(
+            max(0, int(area["target"]) - area_counts.get(area["id"], 0))
+            for area in supported_areas()
+        )
+        if max_cycles > remaining_prompt_cycles:
+            raise ValueError(
+                f"Foram solicitados {max_cycles} ciclos, mas restam apenas "
+                f"{remaining_prompt_cycles} ciclos nas competências com executor habilitado."
+            )
         active_prompt = _read_active_prompt()
         best_report = _load_best(active_prompt)
         if best_report is None or not _has_comparable_resource_measurement(best_report):
