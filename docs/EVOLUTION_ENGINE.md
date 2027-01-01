@@ -155,3 +155,30 @@ O histórico do EvolutionStore preserva hipóteses, mecanismos, evidências e co
 - Um candidato aceito não está ativo até que sua integração seja autorizada e concluída. Esta separação permite revisar e reverter sem alterar automaticamente o workspace principal.
 
 O painel `/evolution` contém **Diagnóstico de prontidão**. O botão consulta o status real de cada conector, o cgroup atual e os pré-requisitos do benchmark local de voz. Antes de iniciar um ciclo multiagente, a interface repete a verificação; o executor repete o gate de segurança no próprio processo para evitar confiar em um resultado antigo do navegador. A inicialização de diagnóstico não envia prompts aos agentes, não cria branches e não solicita alterações de arquivos.
+
+## Perfis especializados de execução
+
+Cada competência possui um perfil próprio, compartilhado entre o agendador, o painel e o executor. O perfil declara o modo real de execução, o escopo, o foco de pesquisa/implementação/revisão, os caminhos permitidos, as evidências esperadas e as invariantes que não podem ser violadas.
+
+| Competência | Perfil | Modo efetivo |
+|---|---|---|
+| Conversação | `conversation-prompt` | Somente instruções ativas e suíte de conversação |
+| Raciocínio | `reasoning-prompt` | Somente instruções ativas e suíte de raciocínio; não altera políticas internas de runtime |
+| Pesquisa | `research-prompt` | Somente instruções e suíte de seleção/uso de pesquisa; não certifica factualidade |
+| Controle | `desktop-control-prompt` | Somente intenção em texto; não executa nem certifica ações físicas |
+| Ferramentas | `tool-routing` | Equipe multiagente, escopo de roteamento/argumentos/execução |
+| Memória | `memory-management` | Equipe multiagente, escopo de persistência/recuperação/deduplicação |
+| Programação | `software-engineering` | Equipe multiagente, alterações de engenharia em código, testes, scripts e documentação |
+| Agentes | `agent-orchestration` | Equipe multiagente, escopo de conectores, delegação e ciclo de tarefas |
+| Segurança | `safety-hardening` | Equipe multiagente, somente fortalecimento defensivo aditivo |
+| Voz/multimodal | `voice-pipeline` | Equipe multiagente e benchmark local de voz; depende do corpus e dos modelos locais |
+
+Os perfis de conversação, raciocínio, pesquisa e controle não autorizam alterações de arquivos: o executor padrão continua restrito ao complemento ativo de prompt. As áreas condicionais só podem ser selecionadas pelo modo multiagente e continuam exigindo agentes com handshake confirmado.
+
+### Escopo de arquivos antes da revisão
+
+Na implementação multiagente, o executor recebe a allowlist do perfil. Depois que o Brain confirma a implementação e os testes comuns, o Evolution Engine extrai os caminhos alterados do diff e valida os dois lados de renomeações/exclusões. Um arquivo fora da allowlist, um diff sem caminhos identificáveis ou uma allowlist inválida bloqueia a candidata **antes** da revisão independente e do benchmark. Não há fallback para aceitar o diff.
+
+O perfil de segurança é a única exceção à regra geral que impede mudanças de validação de segurança: ele pode propor somente adições ou fortalecimento de defesas. Autenticação, permissões, segredos, sandbox, limites de recursos e política de integração permanecem fora do escopo; o revisor recebe instruções específicas para procurar bypasses e regressões. A allowlist não substitui revisão nem os testes.
+
+Os campos de evidência esperada são metadados do perfil. A promoção continua dependendo das verificações executadas pelo Brain, do benchmark real e pareado, das métricas obrigatórias, da revisão independente e da política de integração autorizada. Não se deve interpretar a descrição do perfil como prova de que um teste externo ou dispositivo foi executado.
