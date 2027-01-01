@@ -124,6 +124,7 @@ class EvolutionBaselinePayload(BaseModel):
 
 class EvolutionRunnerPayload(BaseModel):
     max_cycles: Literal[1, 2, 3, 4, 5, 10, 50, 100] = 1
+    use_agents: bool = False
 
 
 class LoginPayload(BaseModel):
@@ -518,9 +519,15 @@ def create_app(
                     raise HTTPException(status_code=503, detail="Executor autônomo não encontrado nesta instalação. Atualize o repositório.")
                 log_path = evolution_dir / "runner.log"
                 log_handle = log_path.open("ab")
+                command = [
+                    sys.executable, str(runner_script),
+                    "--max-cycles", str(payload.max_cycles),
+                ]
+                if payload.use_agents:
+                    command.append("--use-agents")
                 try:
                     process = subprocess.Popen(
-                        [sys.executable, str(runner_script), "--max-cycles", str(payload.max_cycles)],
+                        command,
                         cwd=repository_root, stdin=subprocess.DEVNULL,
                         stdout=log_handle, stderr=subprocess.STDOUT,
                         close_fds=True, start_new_session=True,
