@@ -938,8 +938,9 @@ def _propose(
     if area.get("id") not in {item["id"] for item in supported_areas()}:
         raise ValueError("Esta competência não possui executor de prompt habilitado.")
     system = (
-        "Você é o pesquisador de otimização de prompts da Luma. Sua única saída é um JSON "
-        "com hypothesis, rules e rationale. Proponha instruções pequenas, testáveis e "
+        "Você é o pesquisador de otimização de prompts da Luma. Sua saída JSON contém hypothesis, rules e rationale, "
+        "e deve também incluir target_cases, change_mechanism e success_criterion quando houver falhas medidas. "
+        "Proponha instruções pequenas, testáveis e "
         "específicas para reduzir as falhas listadas. O escopo é somente instruções de prompt. "
         "Não alegue alterar código, runtime, memória, ferramentas, agentes, voz, modelo ou integrações. "
         "Para voz, considere que a entrada já chega como texto transcrito; otimize somente a interpretação desse texto. "
@@ -950,6 +951,9 @@ def _propose(
         "O escopo é melhorar o comportamento da competência-alvo usando as instruções existentes. "
         "Nunca recomende que toda solicitação execute uma ferramenta. "
         "A hipótese deve ter até 500 caracteres, rules até 900 e rationale até 700. "
+        "target_cases deve listar somente IDs de casos com falha ou lentidão observada (1 a 5); "
+        "change_mechanism e success_criterion devem ser específicos e verificáveis (12 a 180 caracteres). "
+        "Nunca invente casos, falhas, medições ou resultados. "
         "Retorne exclusivamente um objeto JSON simples, sem Markdown, cercas de código ou texto externo."
     )
     base_user = (
@@ -958,22 +962,30 @@ def _propose(
         "Métricas da melhor versão atual: " + json.dumps(_metrics(baseline), ensure_ascii=False) + "\n"
         "Falhas observadas (comparação sintética de campos esperados e produzidos; segredos são ocultados): "
         + json.dumps(_failure_summary(baseline), ensure_ascii=False) + "\n"
+        "Diagnóstico por execução e casos mais lentos: "
+        + json.dumps(_latency_diagnostics(baseline), ensure_ascii=False) + "\n"
+        "IDs elegíveis para uma proposta: "
+        + json.dumps(_proposal_target_cases(baseline), ensure_ascii=False) + "\n"
         "Instruções adicionais já aprovadas: " + (active_prompt or "(nenhuma)") + "\n"
         "O contrato de resposta já está definido e não deve ser alterado: não acrescente, renomeie ou remova propriedades, "
         "não mude o envelope de saída e não imponha uma serialização/rota universal para todas as tarefas. "
         "Não tente resolver falhas de competência alterando o formato de resposta ou o roteamento de ferramentas. "
-        "Busque mecanismos comportamentais: interpretar intenção, selecionar a ferramenta adequada, extrair argumentos do pedido, "
-        "verificar pré-condições e resultados, ou decidir corretamente quando responder sem ferramenta. "
-        "Limites obrigatórios: hypothesis até 500 caracteres; rules até 900; rationale até 700. "
+        "Busque mecanismos comportamentais específicos aos casos-alvo, não slogans genéricos ou repetição do histórico. "
+        "target_cases deve conter IDs que aparecem na lista de elegíveis acima. "
+        "change_mechanism descreve uma única mudança comportamental; success_criterion define como medir o sucesso sem regressão. "
+        "Limites: hypothesis até 500; rules até 900; rationale até 700; change_mechanism e success_criterion entre 12 e 180 caracteres. "
         "Responda só com um objeto JSON, sem Markdown, sem cercas de código e sem comentários.\n"
     )
     rejected_this_round: list[dict[str, str]] = []
 
-    def reject_attempt(attempt_number: int, reason: str, hypothesis: str = "") -> None:
+    def reject_attempt(
+        attempt_number: int, reason: str, hypothesis: str = "", change_mechanism: str = ""
+    ) -> None:
         rejected_this_round.append({
             "area": str(area["id"]),
             "title": f"Proposta descartada {attempt_number}",
             "hypothesis": hypothesis or f"Proposta inválida: {reason}",
+            "change_mechanism": change_mechanism[:180],
             "result": str(reason)[:500],
             "state": "rejected",
         })
@@ -1025,6 +1037,30 @@ def _propose(
             hypothesis = raw_hypothesis.strip()
             rules = raw_rules.strip()
             rationale = raw_rationale.strip()
+            raw_targets = proposal.get("target_cases", [])
+            if not isinstance(raw_targets, list) or any(not isinstance(item, str) for item in raw_targets):
+                raise ValueError("target_cases precisa ser uma lista de IDs textuais.")
+            target_cases = list(dict.fromkeys(item.strip() for item in raw_targets if item.strip()))
+            change_mechanism = proposal.get("change_mechanism", "")
+            success_criterion = proposal.get("success_criterion", "")
+            if not isinstance(change_mechanism, str) or not isinstance(success_criterion, str):
+                raise ValueError("change_mechanism e success_criterion precisam ser textos.")
+            eligible_targets = _proposal_target_cases(baseline)
+            if baseline.get("results") and eligible_targets:
+                if not 1 <= len(target_cases) <= 5 or any(item not in eligible_targets for item in target_cases):
+                    raise ValueError("A proposta deve selecionar de 1 a 5 casos-alvo da lista de falhas/lentidão observadas.")
+                if not 12 <= len(change_mechanism.strip()) <= 180:
+                    raise ValueError("change_mechanism deve descrever uma mudança específica em 12 a 180 caracteres.")
+                if not 12 <= len(success_criterion.strip()) <= 180:
+                    raise ValueError("success_criterion deve definir um critério verificável em 12 a 180 caracteres.")
+            else:
+                # Legacy/manual callers without per-case evidence keep backwards-compatible defaults.
+                change_mechanism = change_mechanism.strip() or hypothesis[:180]
+                success_criterion = success_criterion.strip() or (
+                    "Melhorar os casos-alvo sem regredir acurácia, p95, CPU ou memória."
+                )
+            change_mechanism = change_mechanism.strip()
+            success_criterion = success_criterion.strip()
             if len(hypothesis) > 500:
                 raise ValueError("A hipótese excede o limite de 500 caracteres.")
             if len(rules) > 900:
@@ -1033,11 +1069,14 @@ def _propose(
                 raise ValueError("O racional excede o limite de 700 caracteres.")
             # Detect duplicate mechanisms before schema validation. This keeps
             # repeated invalid proposals from being re-fed as schema-error examples.
-            if _repeats_previous_strategy(hypothesis, history):
+            repeat_reason = _strategy_repeat_reason(
+                hypothesis + " " + change_mechanism, history
+            )
+            if repeat_reason:
                 reject_attempt(
                     attempt_number,
-                    "Estratégia semanticamente repetida em ciclos anteriores.",
-                    hypothesis,
+                    "Estratégia semanticamente repetida: " + repeat_reason + ".",
+                    hypothesis, change_mechanism,
                 )
                 continue
             _validate_proposal_scope(hypothesis, rules, rationale)
@@ -1053,10 +1092,17 @@ def _propose(
             )
             continue
         except ValueError as exc:
-            reject_attempt(attempt_number, str(exc), hypothesis)
+            reject_attempt(attempt_number, str(exc), hypothesis, change_mechanism)
             continue
 
-        return {"hypothesis": hypothesis, "rules": combined, "rationale": rationale[:700]}
+        return {
+            "hypothesis": hypothesis,
+            "rules": combined,
+            "rationale": rationale[:700],
+            "target_cases": target_cases,
+            "change_mechanism": change_mechanism,
+            "success_criterion": success_criterion,
+        }
 
     reasons = "; ".join(item["result"] for item in rejected_this_round)
     raise ProposalGenerationError(
