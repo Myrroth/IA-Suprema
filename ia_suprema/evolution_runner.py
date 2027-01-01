@@ -250,15 +250,27 @@ def _report_incompatibility_reason(left: dict[str, Any], right: dict[str, Any]) 
             return f"metadado incompatível: {key}"
     left_version = left.get("version") if isinstance(left.get("version"), dict) else {}
     right_version = right.get("version") if isinstance(right.get("version"), dict) else {}
+    strict_manifest = (
+        left.get("suite_version") == "competency-suites-v3"
+        or right.get("suite_version") == "competency-suites-v3"
+        or bool(left.get("suite_fingerprint") or right.get("suite_fingerprint"))
+        or bool(left.get("case_ids") or right.get("case_ids"))
+    )
     left_endpoint = left_version.get("model_endpoint") or left.get("model_endpoint")
     right_endpoint = right_version.get("model_endpoint") or right.get("model_endpoint")
-    if not left_endpoint or not right_endpoint or left_endpoint != right_endpoint:
+    if (
+        (strict_manifest and (not left_endpoint or not right_endpoint))
+        or (left_endpoint and right_endpoint and left_endpoint != right_endpoint)
+    ):
         return "endpoint/modelo diferente"
     left_model_values = left_version.get("model_ids")
     right_model_values = right_version.get("model_ids")
     left_models = tuple(sorted(str(item) for item in left_model_values)) if isinstance(left_model_values, list) else ()
     right_models = tuple(sorted(str(item) for item in right_model_values)) if isinstance(right_model_values, list) else ()
-    if (left_models or right_models) and left_models != right_models:
+    if (
+        (strict_manifest and (not left_models or not right_models))
+        or ((left_models or right_models) and left_models != right_models)
+    ):
         return "modelo carregado diferente"
     left_generation = left_version.get("generation_config") or {}
     right_generation = right_version.get("generation_config") or {}
@@ -270,7 +282,6 @@ def _report_incompatibility_reason(left: dict[str, Any], right: dict[str, Any]) 
         if left_generation.get(key) != right_generation.get(key):
             return f"configuração de geração incompatível: {key}"
 
-    strict_manifest = left.get("suite_version") == "competency-suites-v3"
     left_ids = tuple(str(item) for item in left.get("case_ids", []) if item)
     right_ids = tuple(str(item) for item in right.get("case_ids", []) if item)
     if strict_manifest or left_ids or right_ids:
@@ -706,7 +717,9 @@ def _strategy_repeat_reason(
     if len(proposed) < 5:
         return None
     for attempt in previous_attempts:
-        previous = _strategy_tokens(attempt.get("hypothesis", ""))
+        previous = _strategy_tokens(
+            str(attempt.get("hypothesis", "")) + " " + str(attempt.get("change_mechanism", ""))
+        )
         if len(previous) < 5:
             continue
         shared = len(proposed & previous)
