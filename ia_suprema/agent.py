@@ -1237,7 +1237,7 @@ Pronto: uma lista simples, sem precisar definir preços."""
                 re.IGNORECASE,
             )
             content_match = re.search(
-                r"""\b(?:texto|conteudo)\s+["'“](.*?)["'”]""",
+                r"""\b(?:texto|conte[uú]do)\s+["'“](.*?)["'”]""",
                 user_text,
                 re.IGNORECASE,
             )
