@@ -52,7 +52,7 @@ class FakeBridge:
         if prompt.startswith("[AUTOAPERFEIÇOAMENTO"):
             return {
                 "id": task_id, "agent_id": agent_id, "state": "completed",
-                "diff_check": "passed", "diff": "diff --git a/agent.py b/agent.py\n+fix",
+                "diff_check": "passed", "diff": self.implementation_diff,
                 "branch": "ia-suprema/task-0001", "worktree": "/tmp/project/.suprema-worktrees/0001",
                 "result": "Código atualizado e testes executados.",
             }
