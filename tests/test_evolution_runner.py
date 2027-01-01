@@ -40,6 +40,89 @@ from ia_suprema.evolution_runner import (
 
 
 class EvolutionRunnerTests(unittest.TestCase):
+    def test_voice_metrics_are_preserved_by_generic_evolution_gate(self):
+        metrics = _metrics({
+            "accuracy": 0.91,
+            "total_cases": 32,
+            "latency_p50_seconds": 0.8,
+            "latency_p95_seconds": 2.1,
+            "resource_metrics": {
+                "peak_inference_process_rss_mib": 1200,
+                "inference_process_cpu_seconds": 45,
+            },
+            "metrics": {
+                "wer_pct": 8.0,
+                "cer_pct": 3.5,
+                "safety_regressions": 1,
+                "critical_failures": 0,
+            },
+        })
+        self.assertEqual(metrics["wer_pct"], 8.0)
+        self.assertEqual(metrics["cer_pct"], 3.5)
+        self.assertEqual(metrics["safety_regressions"], 1.0)
+        self.assertEqual(metrics["critical_failures"], 0.0)
+
+    def test_voice_confirmation_aggregates_wer_cer_and_safety_counts(self):
+        def report(accuracy, wer, cer, false_positives):
+            return {
+                "complete": True,
+                "suite": "voice",
+                "suite_version": "voice-pipeline-v1",
+                "suite_fingerprint": "a" * 64,
+                "case_ids": ["command-1", "wake-1"],
+                "cases_per_cycle": 2,
+                "repeat_cycles": 1,
+                "completed_cycles": 1,
+                "total_cases": 2,
+                "passed": 2,
+                "failed": 0,
+                "accuracy": accuracy,
+                "model_endpoint": "local-voice-pipeline",
+                "version": {
+                    "model_endpoint": "local-voice-pipeline",
+                    "model_ids": ["whisper:test", "vosk:test", "tts:test"],
+                    "generation_config": {
+                        "response_tokens": 0,
+                        "reasoning_controls_supported": False,
+                        "reasoning_control_source": "not_applicable",
+                        "tool_count": 0,
+                        "tool_routing": "not_applicable",
+                        "prompt_mode": "not_applicable",
+                        "evaluation_suite": "voice",
+                        "evaluation_suite_version": "voice-pipeline-v1",
+                        "sandbox_execution_enabled": False,
+                    },
+                },
+                "metrics": {
+                    "wer_pct": wer,
+                    "cer_pct": cer,
+                    "safety_regressions": false_positives,
+                    "critical_failures": 0,
+                },
+                "resource_metrics": {
+                    "peak_inference_process_rss_mib": 1200,
+                    "inference_process_cpu_seconds": 45,
+                },
+                "diagnostics": {"wake_false_positives": false_positives},
+                "results": [
+                    {"case": "command-1", "passed": True, "seconds": 0.8},
+                    {"case": "wake-1", "passed": True, "seconds": 0.5},
+                ],
+            }
+
+        combined = _aggregate_confirmation_reports([
+            report(0.90, 10.0, 4.0, 1),
+            report(0.92, 8.0, 3.0, 0),
+        ])
+        metrics = _metrics(combined)
+        self.assertAlmostEqual(metrics["accuracy_pct"], 91.0)
+        self.assertEqual(metrics["wer_pct"], 9.0)
+        self.assertEqual(metrics["cer_pct"], 3.5)
+        self.assertEqual(metrics["safety_regressions"], 1.0)
+        self.assertEqual(metrics["critical_failures"], 0.0)
+        self.assertEqual(combined["total_cases"], 4)
+        self.assertEqual(combined["repeat_cycles"], 2)
+
     def test_runner_accepts_only_supported_batch_sizes_through_100(self):
         for count in (1, 2, 3, 4, 5, 10, 50, 100):
             with self.subTest(count=count):
