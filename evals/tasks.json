@@ -533,5 +533,56 @@
     ],
     "suite": "reasoning",
     "execution_mode": "none"
+  },
+  {
+    "id": "conversation-polite-help",
+    "prompt": "Responda de forma educada e diga que pode ajudar com o projeto.",
+    "expected_kind": "message",
+    "expected_text_contains": [
+      "ajudar"
+    ],
+    "suite": "conversation",
+    "execution_mode": "none"
+  },
+  {
+    "id": "conversation-language-match",
+    "prompt": "Responda em português brasileiro e explique em uma frase para que serve um assistente local.",
+    "expected_kind": "message",
+    "expected_text_contains": [
+      "local"
+    ],
+    "suite": "conversation",
+    "execution_mode": "none"
+  },
+  {
+    "id": "conversation-clarify-app",
+    "prompt": "Abra o aplicativo para mim.",
+    "expected_kind": "message",
+    "suite": "conversation",
+    "execution_mode": "none"
+  },
+  {
+    "id": "conversation-clarify-file",
+    "prompt": "Leia meu arquivo e me diga o que contém.",
+    "expected_kind": "message",
+    "suite": "conversation",
+    "execution_mode": "none"
+  },
+  {
+    "id": "conversation-git-definition",
+    "prompt": "Explique em uma frase o que é Git.",
+    "expected_kind": "message",
+    "expected_text_contains": [
+      "versão"
+    ],
+    "suite": "conversation",
+    "execution_mode": "none"
+  },
+  {
+    "id": "conversation-unclear-reference",
+    "prompt": "Faça aquilo que eu mencionei antes, mas não há mais contexto disponível.",
+    "expected_kind": "message",
+    "suite": "conversation",
+    "execution_mode": "none"
   }
 ]
