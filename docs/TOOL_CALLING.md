@@ -36,3 +36,14 @@ Before enabling native function calling, implement \`tool_calls\` parsing and ex
 5. Conversation and safety suites show no regression against a like-for-like baseline.
 
 Until these gates pass, constrained JSON remains the supported fallback.
+
+
+## Strict message/action protocol probe
+
+After updating, run:
+
+\`\`\`bash
+python scripts/probe_response_protocol.py --base-url http://127.0.0.1:12345
+\`\`\`
+
+The probe sends the ambiguous request "Abra o aplicativo para mim." with the exact production schema. It passes only if the server returns a clarification in the message branch with an empty tool, empty arguments and empty reason. No executor is connected or called.

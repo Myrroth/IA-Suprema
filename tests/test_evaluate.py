@@ -79,7 +79,7 @@ class EvaluationQualityTests(unittest.TestCase):
         self.assertIn("acesso à home: não", prompt)
         self.assertIn("- list_directory(path):", prompt)
         self.assertNotIn('"description":', prompt)
-        tool_enum = response_format["schema"]["properties"]["tool"]["enum"]
+        tool_enum = next(branch["properties"]["tool"]["enum"] for branch in response_format["schema"]["oneOf"] if branch["properties"]["kind"].get("const") == "action")
         self.assertIn("list_directory", tool_enum)
         self.assertNotIn("inspect_window", tool_enum)
         self.assertNotIn("delegate_code_team", tool_enum)
