@@ -1,10 +1,17 @@
+import http.client
+import io
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
+from unittest.mock import patch
 
 from ia_suprema.config import Settings
 from ia_suprema.tools import ToolExecutor
-from scripts.evaluate import assess_case, expand_expected, build_report, write_checkpoint
+from scripts.evaluate import (
+    assess_case, expand_expected, build_report, request_model,
+    write_checkpoint,
+)
 
 
 class EvaluationTests(unittest.TestCase):
@@ -15,6 +22,65 @@ class EvaluationTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_request_model_retries_remote_disconnect_once_when_enabled(self):
+        response = io.BytesIO(
+            b'{"choices":[{"message":{"content":"resposta recuperada"}}]}'
+        )
+        with patch(
+            "scripts.evaluate.urllib.request.urlopen",
+            side_effect=[
+                http.client.RemoteDisconnected("Remote end closed connection without response"),
+                response,
+            ],
+        ) as urlopen, patch("scripts.evaluate.time.sleep"):
+            result = request_model(
+                "http://127.0.0.1:12345",
+                "system",
+                "user",
+                reasoning_supported=False,
+                transient_retries=1,
+            )
+        self.assertEqual(result, "resposta recuperada")
+        self.assertEqual(urlopen.call_count, 2)
+
+    def test_request_model_does_not_retry_http_errors(self):
+        error = urllib.error.HTTPError(
+            "http://127.0.0.1:12345/v1/chat/completions",
+            503,
+            "Service Unavailable",
+            hdrs=None,
+            fp=io.BytesIO(b"temporarily unavailable"),
+        )
+        with patch(
+            "scripts.evaluate.urllib.request.urlopen",
+            side_effect=error,
+        ) as urlopen, patch("scripts.evaluate.time.sleep"):
+            with self.assertRaises(urllib.error.HTTPError):
+                request_model(
+                    "http://127.0.0.1:12345",
+                    "system",
+                    "user",
+                    reasoning_supported=False,
+                    transient_retries=3,
+                )
+        self.assertEqual(urlopen.call_count, 1)
+
+    def test_request_model_stops_after_configured_disconnect_retries(self):
+        error = http.client.RemoteDisconnected("Remote end closed connection without response")
+        with patch(
+            "scripts.evaluate.urllib.request.urlopen",
+            side_effect=error,
+        ) as urlopen, patch("scripts.evaluate.time.sleep"):
+            with self.assertRaises(http.client.RemoteDisconnected):
+                request_model(
+                    "http://127.0.0.1:12345",
+                    "system",
+                    "user",
+                    reasoning_supported=False,
+                    transient_retries=2,
+                )
+        self.assertEqual(urlopen.call_count, 3)
 
     def test_expected_arguments_are_expanded_and_checked(self):
         task = {
