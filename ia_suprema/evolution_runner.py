@@ -252,10 +252,12 @@ def _report_incompatibility_reason(left: dict[str, Any], right: dict[str, Any]) 
     right_version = right.get("version") if isinstance(right.get("version"), dict) else {}
     left_endpoint = left_version.get("model_endpoint") or left.get("model_endpoint")
     right_endpoint = right_version.get("model_endpoint") or right.get("model_endpoint")
-    if left_endpoint != right_endpoint:
+    if not left_endpoint or not right_endpoint or left_endpoint != right_endpoint:
         return "endpoint/modelo diferente"
-    left_models = tuple(sorted(str(item) for item in left_version.get("model_ids", [])))
-    right_models = tuple(sorted(str(item) for item in right_version.get("model_ids", [])))
+    left_model_values = left_version.get("model_ids")
+    right_model_values = right_version.get("model_ids")
+    left_models = tuple(sorted(str(item) for item in left_model_values)) if isinstance(left_model_values, list) else ()
+    right_models = tuple(sorted(str(item) for item in right_model_values)) if isinstance(right_model_values, list) else ()
     if (left_models or right_models) and left_models != right_models:
         return "modelo carregado diferente"
     left_generation = left_version.get("generation_config") or {}
@@ -1185,6 +1187,7 @@ def _require_complete_benchmark_report(
                 or total_cases != cases_per_cycle * completed_cycles
                 or passed + failed != total_cases
                 or not isinstance(results, list) or len(results) != total_cases
+                or sum(1 for item in results if isinstance(item, dict) and item.get("passed") is True) != passed
             ):
                 raise RuntimeError("O relatório completo possui contagem inconsistente de casos/ciclos.")
             if report.get("suite_version") == "competency-suites-v3":
@@ -1580,7 +1583,8 @@ def run(
                     f"Métricas candidatas: {json.dumps(candidate_metrics, ensure_ascii=False)}."
                 )[:1950]
                 evidence = [
-                    f"Relatório: {report_path}",
+                    f"Baseline fresca: cycle-{number:04d}-baseline.json",
+                    f"Relatório do candidato: {report_path}",
                     f"Prompt candidato SHA-256: {_prompt_hash(proposal['rules'])}",
                     f"Modelo/benchmark: {candidate_report.get('version', {}).get('label', 'local')}",
                 ]
