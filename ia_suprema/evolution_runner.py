@@ -471,12 +471,27 @@ def _failure_summary(report: dict[str, Any]) -> list[dict[str, Any]]:
             categories.append("argumentos")
         if item.get("text_contains_match") is False:
             categories.append("conteudo_da_resposta")
+        if isinstance(item.get("wer"), (int, float)) or isinstance(item.get("cer"), (int, float)):
+            categories.append("qualidade_de_transcricao")
+        if "first_detection_seconds" in item or "correct" in item:
+            categories.append("deteccao_de_palavra_de_ativacao")
+        observed_metrics = {
+            key: round(float(item[key]), 4)
+            for key in (
+                "wer", "cer", "seconds", "first_detection_seconds",
+                "tts_generation_seconds",
+            )
+            if isinstance(item.get(key), (int, float)) and not isinstance(item.get(key), bool)
+        }
+        if isinstance(item.get("correct"), bool):
+            observed_metrics["correct"] = item["correct"]
         summary.append({
             "case": str(item.get("case", ""))[:100],
             "latency_seconds": round(float(item["seconds"]), 3)
             if isinstance(item.get("seconds"), (int, float)) else None,
             "routing_source": str(item.get("routing_source") or "")[:80],
             "failure_categories": categories,
+            "observed_metrics": observed_metrics,
             "expected_tool": item.get("expected_tool"),
             "actual_tool": item.get("actual_tool"),
             "tool_intent_match": item.get("tool_intent_match"),
@@ -2043,7 +2058,7 @@ def _run_voice_benchmark(
                 },
             },
             "metrics": {
-                "accuracy_pct": round(100.0 - wer_pct, 4),
+                "accuracy_pct": round(max(0.0, 100.0 - wer_pct), 4),
                 "wer_pct": round(wer_pct, 4),
                 "cer_pct": round(cer_pct, 4),
                 "safety_regressions": int(wake.get("false_positives") or 0),
