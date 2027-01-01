@@ -474,14 +474,14 @@ class ProposalGenerationError(ValueError):
 
 def _global_previous_attempts(
     store: EvolutionStore, area_id: str, limit: int = 40
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     """Return rejected proposals for this competency only, including saved retry attempts."""
     cycles = (
         store.cycles(state="rejected", area=area_id, limit=250)
         + store.cycles(state="inconclusive", area=area_id, limit=250)
     )
     cycles.sort(key=lambda item: int(item.get("cycle_number") or 0), reverse=True)
-    attempts: list[dict[str, str]] = []
+    attempts: list[dict[str, Any]] = []
     for cycle in cycles:
         area = str(cycle.get("area") or area_id)[:40]
         evidence = cycle.get("evidence") or []
@@ -713,7 +713,7 @@ def _validate_proposal_text(hypothesis: str, rules: str, rationale: str = "") ->
 
 
 def _strategy_repeat_reason(
-    hypothesis: str, previous_attempts: list[dict[str, str]]
+    hypothesis: str, previous_attempts: list[dict[str, Any]]
 ) -> str | None:
     """Return the specific repeated mechanism, avoiding broad topic overlap."""
     proposed = _strategy_tokens(hypothesis)
@@ -758,7 +758,7 @@ def _repeats_previous_strategy(hypothesis: str, previous_attempts: list[dict[str
     return _strategy_repeat_reason(hypothesis, previous_attempts) is not None
 
 
-def _proposal_history_for_model(attempts: list[dict[str, str]]) -> dict[str, Any]:
+def _proposal_history_for_model(attempts: list[dict[str, Any]]) -> dict[str, Any]:
     """Share abstract mechanisms per rejected hypothesis; never union unrelated ideas."""
     areas: set[str] = set()
     mechanisms: set[str] = set()
@@ -958,9 +958,9 @@ def _propose(
     area: dict[str, Any],
     baseline: dict[str, Any],
     active_prompt: str,
-    previous_attempts: list[dict[str, str]],
+    previous_attempts: list[dict[str, Any]],
     thinking_budget: int,
-) -> dict[str, str]:
+) -> dict[str, Any]:
     if area.get("id") not in {item["id"] for item in supported_areas()}:
         raise ValueError("Esta competência não possui executor de prompt habilitado.")
     system = (
