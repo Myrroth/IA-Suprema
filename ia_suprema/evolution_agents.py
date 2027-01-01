@@ -1,0 +1,403 @@
+from __future__ import annotations
+
+"""Bounded multi-agent workflow used by the autonomous evolution engine.
+
+The runner talks only to the authenticated loopback Brain API. Research and
+review tasks are read-only; implementation runs in the Brain's isolated
+worktree and must pass the Brain's project checks before it can be reviewed.
+No task is merged by this module.
+"""
+
+import json
+import os
+import ssl
+import stat
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any, Callable
+
+
+CONFIG_DIR = Path.home() / ".config" / "ia-suprema"
+TOKEN_FILE = CONFIG_DIR / "luma-internal-token"
+MKCERT_ROOT = Path.home() / ".local" / "share" / "mkcert" / "rootCA.pem"
+DEFAULT_BRAIN_URL = "https://127.0.0.1:8443"
+AGENT_PRIORITY = ("goose", "codex", "copilot", "kiro", "antigravity")
+TERMINAL_STATES = frozenset({"completed", "failed", "cancelled", "merged"})
+
+
+class EvolutionBridgeError(RuntimeError):
+    """The authenticated Brain bridge or an agent task failed."""
+
+
+class BrainBridgeClient:
+    """Small, TLS-verified client for the private loopback Brain API."""
+
+    def __init__(
+        self,
+        base_url: str | None = None,
+        token_file: Path | None = None,
+        timeout: float = 20.0,
+        poll_interval: float = 2.0,
+    ) -> None:
+        self.base_url = (base_url or os.environ.get("LUMA_BRAIN_URL") or DEFAULT_BRAIN_URL).rstrip("/")
+        parsed = urllib.parse.urlsplit(self.base_url)
+        if parsed.scheme not in {"https", "http"} or not parsed.hostname:
+            raise EvolutionBridgeError("URL do Cérebro inválida.")
+        if parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
+            raise EvolutionBridgeError("A ponte de evolução aceita somente o Cérebro local.")
+        if parsed.scheme != "https" and parsed.hostname not in {"127.0.0.1", "::1", "localhost"}:
+            raise EvolutionBridgeError("A ponte interna exige loopback.")
+        self.token_file = Path(token_file or TOKEN_FILE).expanduser()
+        self.timeout = max(2.0, min(60.0, float(timeout)))
+        self.poll_interval = max(0.25, min(10.0, float(poll_interval)))
+        self._token = self._read_token()
+        self._ssl_context = ssl.create_default_context()
+        if MKCERT_ROOT.is_file():
+            try:
+                self._ssl_context.load_verify_locations(cafile=str(MKCERT_ROOT))
+            except (OSError, ssl.SSLError):
+                # Keep the platform trust store; never disable certificate checks.
+                pass
+
+    def _read_token(self) -> str:
+        try:
+            if self.token_file.is_symlink():
+                raise EvolutionBridgeError("O arquivo do token interno não pode ser link simbólico.")
+            info = self.token_file.stat()
+            if not stat.S_ISREG(info.st_mode):
+                raise EvolutionBridgeError("O token interno não é um arquivo regular.")
+            if hasattr(os, "getuid") and info.st_uid != os.getuid():
+                raise EvolutionBridgeError("O token interno pertence a outro usuário.")
+            if info.st_mode & 0o077:
+                raise EvolutionBridgeError("As permissões do token interno devem ser 0600.")
+            token = self.token_file.read_text(encoding="utf-8").strip()
+        except EvolutionBridgeError:
+            raise
+        except OSError as exc:
+            raise EvolutionBridgeError(
+                "Token interno do Cérebro indisponível; inicie o serviço web da Luma."
+            ) from exc
+        if not 40 <= len(token) <= 256:
+            raise EvolutionBridgeError("O token interno do Cérebro está vazio ou inválido.")
+        return token
+
+    def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        url = self.base_url + path
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+        request = urllib.request.Request(
+            url,
+            data=data,
+            headers={
+                "X-Luma-Internal-Token": self._token,
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
+            method=method.upper(),
+        )
+        try:
+            with urllib.request.urlopen(
+                request, timeout=self.timeout, context=self._ssl_context
+            ) as response:
+                raw = response.read(1_000_001)
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                detail = exc.read(1200).decode("utf-8", errors="replace")
+            except OSError:
+                pass
+            if exc.code in {401, 403}:
+                raise EvolutionBridgeError("O Cérebro recusou a autenticação interna.") from exc
+            raise EvolutionBridgeError(
+                f"Falha na ponte do Cérebro (HTTP {exc.code}): {detail[:900]}"
+            ) from exc
+        except (OSError, TimeoutError, ssl.SSLError) as exc:
+            raise EvolutionBridgeError(
+                "Não foi possível acessar o Cérebro local. Confirme que ia-suprema-web.service está ativo."
+            ) from exc
+        if len(raw) > 1_000_000:
+            raise EvolutionBridgeError("Resposta do Cérebro excedeu o limite de 1 MB.")
+        try:
+            result = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise EvolutionBridgeError("O Cérebro retornou uma resposta inválida.") from exc
+        if not isinstance(result, dict):
+            raise EvolutionBridgeError("Formato inesperado na resposta do Cérebro.")
+        return result
+
+    def agents(self) -> list[str]:
+        response = self._request("GET", "/api/internal/luma/agents")
+        available = response.get("delegatable_agents")
+        if not isinstance(available, list):
+            raise EvolutionBridgeError("O Cérebro não informou os agentes delegáveis.")
+        return [
+            str(item).casefold()
+            for item in available
+            if isinstance(item, str) and str(item).casefold() in AGENT_PRIORITY
+        ]
+
+    def submit(self, prompt: str, agent_id: str) -> dict[str, Any]:
+        response = self._request(
+            "POST", "/api/internal/luma/tasks",
+            {"prompt": prompt[:12000], "agent_id": agent_id},
+        )
+        task = response.get("task")
+        if not isinstance(task, dict) or not task.get("id"):
+            raise EvolutionBridgeError("O Cérebro não retornou o identificador da tarefa.")
+        return task
+
+    def task(self, task_id: str) -> dict[str, Any]:
+        response = self._request("GET", f"/api/internal/luma/tasks/{urllib.parse.quote(task_id, safe='')}")
+        task = response.get("task")
+        if not isinstance(task, dict):
+            raise EvolutionBridgeError("O Cérebro não retornou o estado da tarefa.")
+        return task
+
+    def wait(
+        self,
+        task_id: str,
+        on_update: Callable[[dict[str, Any]], None] | None = None,
+        timeout_seconds: float = 3600.0,
+    ) -> dict[str, Any]:
+        deadline = time.monotonic() + max(30.0, min(7200.0, float(timeout_seconds)))
+        last_signature = None
+        while time.monotonic() < deadline:
+            task = self.task(task_id)
+            state = str(task.get("state") or "unknown")
+            pending = task.get("pending_permissions")
+            pending_count = len(pending) if isinstance(pending, list) else 0
+            signature = (state, pending_count, len(str(task.get("diff") or "")))
+            if signature != last_signature and on_update is not None:
+                on_update({
+                    "task_id": task_id,
+                    "state": state,
+                    "pending_permissions": pending_count,
+                    "agent_id": str(task.get("agent_id") or ""),
+                })
+                last_signature = signature
+            if state in TERMINAL_STATES:
+                return task
+            if pending_count:
+                # Permissions are deliberately surfaced to the existing Brain UI.
+                # The evolution worker never chooses ACP permission options itself.
+                if on_update is not None:
+                    on_update({
+                        "task_id": task_id,
+                        "state": "awaiting_permission",
+                        "pending_permissions": pending_count,
+                        "agent_id": str(task.get("agent_id") or ""),
+                    })
+            time.sleep(self.poll_interval)
+        raise EvolutionBridgeError(
+            f"A tarefa {task_id} continua em andamento após o limite de espera; "
+            "ela não foi tratada como concluída."
+        )
+
+
+def _normalized_text(value: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", str(value or "").casefold())
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
+def _approved_verdict(value: str) -> bool:
+    text = _normalized_text(value)
+    if "aprovado" not in text:
+        return False
+    return not any(
+        phrase in text for phrase in (
+            "reprovado", "aprovado com ressalva", "com ressalva",
+            "nao aprovado", "nao foi aprovado", "nao aprovo",
+        )
+    )
+
+
+class EvolutionAgentTeam:
+    """Runs research -> implementation -> independent review, never over two at once."""
+
+    def __init__(
+        self,
+        bridge: BrainBridgeClient,
+        status_callback: Callable[..., None] | None = None,
+        timeout_seconds: float = 3600.0,
+    ) -> None:
+        self.bridge = bridge
+        self.status_callback = status_callback
+        self.timeout_seconds = timeout_seconds
+
+    def _status(self, stage: str, message: str, **extra: Any) -> None:
+        if self.status_callback is not None:
+            self.status_callback(stage=stage, message=message, **extra)
+
+    @staticmethod
+    def _choose_agents(available: list[str]) -> tuple[str, str, str]:
+        ordered = [item for item in AGENT_PRIORITY if item in set(available)]
+        if len(ordered) < 2:
+            raise EvolutionBridgeError(
+                "A evolução multiagente precisa de pelo menos dois agentes distintos "
+                "com conectores ACP/Codex disponíveis."
+            )
+        researcher = ordered[0]
+        implementer = ordered[1]
+        reviewer = ordered[2] if len(ordered) >= 3 else researcher
+        if reviewer == implementer:
+            raise EvolutionBridgeError("O revisor precisa ser diferente do implementador.")
+        return researcher, implementer, reviewer
+
+    def _run_role(
+        self,
+        role: str,
+        agent_id: str,
+        prompt: str,
+        progress_prefix: str,
+    ) -> dict[str, Any]:
+        self._status("delegating", f"Enviando tarefa para {role} ({agent_id}).")
+        submitted = self.bridge.submit(prompt, agent_id)
+        task_id = str(submitted["id"])
+
+        def update(item: dict[str, Any]) -> None:
+            state = str(item.get("state") or "unknown")
+            waiting = int(item.get("pending_permissions") or 0)
+            message = (
+                f"{role}: aguardando autorização do agente ({waiting} solicitação(ões))."
+                if state == "awaiting_permission"
+                else f"{role}: {state}."
+            )
+            self._status(
+                "agent_permission" if state == "awaiting_permission" else "delegating",
+                message,
+                agent_task_id=task_id,
+                agent_state=state,
+            )
+
+        result = self.bridge.wait(task_id, on_update=update, timeout_seconds=self.timeout_seconds)
+        return {
+            "role": role,
+            "agent_id": str(result.get("agent_id") or agent_id),
+            "task_id": task_id,
+            "state": str(result.get("state") or "unknown"),
+            "diff_check": str(result.get("diff_check") or ""),
+            "result": str(result.get("result") or "")[:12000],
+            "error": str(result.get("error") or "")[:1500],
+            "diff": str(result.get("diff") or "")[:80000],
+            "branch": str(result.get("branch") or ""),
+            "worktree": str(result.get("worktree") or ""),
+            "pending_permissions": result.get("pending_permissions") or [],
+        }
+
+    def run(self, objective: str, context: str, success_criteria: str) -> dict[str, Any]:
+        available = self.bridge.agents()
+        researcher_id, implementer_id, reviewer_id = self._choose_agents(available)
+        self._status(
+            "team_selected",
+            "Equipe confirmada: pesquisa, implementação e revisão independente.",
+            agents={
+                "researcher": researcher_id,
+                "implementer": implementer_id,
+                "reviewer": reviewer_id,
+                "available": available,
+            },
+        )
+
+        research_prompt = (
+            "[EQUIPE DE PESQUISA — SOMENTE LEITURA]\n"
+            "PAPEL: pesquisador técnico da evolução da Luma.\n"
+            "Investigue a deficiência e as opções de solução no repositório. Priorize código, "
+            "testes e documentação do próprio projeto. Identifique arquivos relevantes, causa "
+            "provável, alternativas e riscos. Não altere arquivos, não faça commits e não "
+            "execute comandos de alteração. Retorne fatos observados separados de hipóteses.\n\n"
+            f"OBJETIVO:\n{objective[:2500]}\n\nCONTEXTO:\n{context[:4500]}\n\n"
+            f"CRITÉRIOS DE SUCESSO:\n{success_criteria[:1200]}\n"
+            "ENTREGA: plano técnico conciso, referências de arquivos/linhas, testes recomendados, "
+            "riscos e limitações. Não alegue que executou algo."
+        )
+        research = self._run_role("pesquisador", researcher_id, research_prompt, "research")
+        if research["state"] != "completed" or research["diff_check"] != "research-only" or research["diff"].strip():
+            return {
+                "decision": "blocked",
+                "message": "A pesquisa não terminou como tarefa somente leitura; implementação bloqueada.",
+                "available_agents": available,
+                "research": research,
+                "implementation": None,
+                "review": None,
+            }
+
+        implementation_prompt = (
+            "[AUTOAPERFEIÇOAMENTO — IMPLEMENTAÇÃO]\n"
+            "PAPEL: implementador técnico. Você trabalha em um worktree isolado desta tarefa. "
+            "Implemente somente a melhoria solicitada, acrescente testes e rode a suíte existente. "
+            "Não faça commit, push, merge, publicação ou alterações em permissões, autenticação, "
+            "segredos, sandbox ou limites de recursos. Não remova testes nem enfraqueça gates.\n\n"
+            f"OBJETIVO:\n{objective[:2500]}\n\nCONTEXTO:\n{context[:3000]}\n\n"
+            f"PESQUISA VALIDADA:\n{research['result'][:7000]}\n\n"
+            f"CRITÉRIOS DE ACEITAÇÃO:\n{success_criteria[:1500]}\n"
+            "Antes de concluir, confira o diff, sintaxe e testes. Descreva exatamente o que foi alterado."
+        )
+        implementation = self._run_role(
+            "implementador", implementer_id, implementation_prompt, "implementation"
+        )
+        if (
+            implementation["state"] != "completed"
+            or implementation["diff_check"] != "passed"
+            or not implementation["diff"].strip()
+            or not implementation["worktree"]
+        ):
+            return {
+                "decision": "blocked",
+                "message": "A implementação não passou pela verificação automática; revisão e benchmark bloqueados.",
+                "available_agents": available,
+                "research": research,
+                "implementation": implementation,
+                "review": None,
+            }
+
+        review_prompt = (
+            "[REVISÃO DE CÓDIGO — SOMENTE LEITURA]\n"
+            "PAPEL: revisor independente. Revise o diff e os resultados sem alterar arquivos "
+            "ou executar comandos. Procure bugs, regressões, falhas de segurança, mudanças fora "
+            "do escopo, testes frágeis e descumprimento dos critérios. Não aceite a conclusão "
+            "do implementador sem evidência.\n\n"
+            f"OBJETIVO:\n{objective[:1800]}\n\n"
+            f"CRITÉRIOS:\n{success_criteria[:1000]}\n\n"
+            f"RELATÓRIO DO IMPLEMENTADOR:\n{implementation['result'][:2500]}\n\n"
+            f"VERIFICAÇÃO AUTOMÁTICA:\n{implementation['diff_check'][:2500]}\n\n"
+            f"DIFF:\n{implementation['diff'][:18000]}\n"
+            "\nENTREGA: veredito APROVADO, APROVADO COM RESSALVAS ou REPROVADO; "
+            "liste achados por severidade com arquivo/trecho e testes ausentes. "
+            "Não altere o worktree."
+        )
+        review = self._run_role("revisor", reviewer_id, review_prompt, "review")
+        review_clean = (
+            review["state"] == "completed"
+            and review["diff_check"] == "review-only"
+            and not review["diff"].strip()
+        )
+        approved = review_clean and _approved_verdict(review["result"])
+        return {
+            "decision": "review-ready" if approved else "review-incomplete",
+            "message": (
+                "Implementação verificada e revisão independente aprovada; candidata ainda isolada."
+                if approved else
+                "A revisão independente não aprovou integralmente a candidata; nada deve ser integrado."
+            ),
+            "available_agents": available,
+            "agents": {
+                "researcher": researcher_id,
+                "implementer": implementer_id,
+                "reviewer": reviewer_id,
+            },
+            "research": research,
+            "implementation": implementation,
+            "review": review,
+            "candidate": {
+                "branch": implementation["branch"],
+                "worktree": implementation["worktree"],
+                "task_id": implementation["task_id"],
+            },
+            "merge_policy": (
+                "Nenhum merge é automático. A candidata precisa passar pelo benchmark pareado e "
+                "continuar sujeita à autorização explícita de integração."
+            ),
+        }
