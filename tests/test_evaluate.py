@@ -460,12 +460,14 @@ class EvaluationQualityTests(unittest.TestCase):
             "latency_p50_seconds": 2.0,
             "latency_p95_seconds": 4.0,
             "thinking_budget_tokens": 256,
+            "model_endpoint": "http://127.0.0.1:12345",
             "results": [
                 {"benchmark_run": run, "case": case}
                 for run in (1, 2) for case in ("hello", "context")
             ],
             "version": {
                 "label": "baseline", "model_ids": ["qwen-local"],
+                "model_endpoint": "http://127.0.0.1:12345",
                 "generation_config": {
                     "response_tokens": 2200,
                     "reasoning_controls_supported": True,
@@ -502,6 +504,8 @@ class EvaluationQualityTests(unittest.TestCase):
             "complete": True, "suite": "conversation", "suite_version": "competency-suites-v3",
             "suite_fingerprint": "e" * 64, "case_ids": ["one"], "cases_per_cycle": 1,
             "repeat_cycles": 1, "completed_cycles": 1, "total_cases": 1,
+            "model_endpoint": "http://127.0.0.1:12345",
+            "version": {"model_ids": ["qwen-local"], "model_endpoint": "http://127.0.0.1:12345"},
             "results": [{"cycle": 1, "case": "one"}],
         }
         result = compare_reports({**report, "version": None}, {**report, "version": None})
