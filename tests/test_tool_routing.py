@@ -47,11 +47,20 @@ class VerifiedFilesystemRoutingTests(unittest.TestCase):
         self.temp.cleanup()
 
     def _run_action(self, prompt, expected_tool, expected_arguments):
+        calls_before = self.runtime.calls
+        routed = self.agent._filesystem_action_from_request(prompt)
+        self.assertIsNotNone(
+            routed,
+            f"roteador não produziu ação; kind={self.agent._filesystem_request_kind(prompt)!r}; "
+            f"roots={self.tools._roots()!r}; prompt={prompt!r}",
+        )
+        self.assertEqual(routed["tool"], expected_tool)
+        self.assertEqual(routed["arguments"], expected_arguments)
         pending = self.agent.respond(prompt)
-        self.assertEqual(pending["kind"], "action")
+        self.assertEqual(pending["kind"], "action", f"resposta do respond: {pending!r}")
         self.assertEqual(pending["tool"], expected_tool)
         self.assertEqual(pending["arguments"], expected_arguments)
-        self.assertEqual(self.runtime.calls, 0)
+        self.assertEqual(self.runtime.calls, calls_before)
         outcome = self.agent.execute_approved(pending)
         self.assertNotEqual(outcome.get("success"), False)
         return outcome
