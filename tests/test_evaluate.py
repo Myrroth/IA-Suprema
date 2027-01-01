@@ -241,6 +241,16 @@ class EvaluationQualityTests(unittest.TestCase):
             "preserve",
         )
 
+    def test_sandbox_fixtures_reject_a_workspace_outside_system_temp_directory(self):
+        import tempfile
+        from scripts.evaluate import prepare_sandbox_fixtures
+        with tempfile.TemporaryDirectory(dir=str(Path.home())) as directory:
+            workspace = Path(directory).resolve()
+            executor, _, _ = build_evaluation_context(workspace)
+            with self.assertRaisesRegex(ValueError, "diretório temporário do sistema"):
+                prepare_sandbox_fixtures(workspace, executor)
+            self.assertEqual(list(workspace.iterdir()), [])
+
     def test_disposable_memory_is_kept_alive_for_memory_execution(self):
         import json
         from scripts.evaluate import prepare_sandbox_fixtures
