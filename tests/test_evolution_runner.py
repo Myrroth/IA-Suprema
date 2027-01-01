@@ -357,6 +357,8 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertTrue(_repeats_previous_strategy(paraphrase, previous))
 
     def test_failure_summary_omits_raw_response_parser_terms(self):
+        import json
+
         report = {
             "results": [{
                 "passed": False,
@@ -423,6 +425,7 @@ class EvolutionRunnerTests(unittest.TestCase):
             proposal = _propose("http://127.0.0.1:12345", area, baseline, "", previous, 256)
         self.assertEqual(proposal["hypothesis"], valid["hypothesis"])
         self.assertEqual(request.call_count, 2)
+        self.assertTrue(all(call.kwargs.get("transient_retries") == 2 for call in request.call_args_list))
         for call in request.call_args_list:
             prompt_text = " ".join(str(value) for value in call.args)
             self.assertNotIn("protocolo", prompt_text)
