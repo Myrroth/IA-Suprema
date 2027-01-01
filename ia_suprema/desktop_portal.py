@@ -159,7 +159,8 @@ class DesktopPortal:
         self._logical_size: tuple[int, int] | None = None
         self._image_size: tuple[int, int] | None = None
         self._devices = 0
-        self._pending: dict[str, asyncio.Future] = {}
+        self._persistence_active = False
+        self._pending: dict[str, asyncio.Future] = {};
         self._handler: Any = None
         self._response_match_rule = (
             "type=\'signal\',sender=\'org.freedesktop.portal.Desktop\',"
@@ -307,15 +308,94 @@ class DesktopPortal:
             raise RuntimeError(str(reply.body[0] if reply.body else reply.error_name))
         return reply
 
-    async def _open_session(self, with_input: bool) -> None:
+    @staticmethod
+    def _installed_kde_portal_version() -> tuple[int, int, int] | None:
+        """Read the installed Arch package version; never infer it from Plasma alone."""
+        pacman = shutil.which("pacman")
+        if not pacman:
+            return None
+        try:
+            result = subprocess.run(
+                [pacman, "-Q", "xdg-desktop-portal-kde"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if result.returncode != 0:
+            return None
+        fields = result.stdout.strip().split()
+        if len(fields) < 2 or fields[0] != "xdg-desktop-portal-kde":
+            return None
+        version = fields[1].split("-", 1)[0].split(".")
+        if len(version) < 3:
+            return None
+        try:
+            return tuple(int(part) for part in version[:3])
+        except ValueError:
+            return None
+
+    async def _portal_interface_version(self, interface: str) -> int:
+        await self._connect()
+        reply = await self._bus.call(self._Message(
+            destination=PORTAL_BUS,
+            path=PORTAL_PATH,
+            interface="org.freedesktop.DBus.Properties",
+            member="Get",
+            signature="ss",
+            body=[interface, "version"],
+        ))
+        if reply.message_type == self._MessageType.ERROR or not reply.body:
+            raise RuntimeError("O portal não informa a versão da interface de controle remoto.")
+        try:
+            return int(_unwrap(reply.body[0]))
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError("O portal retornou uma versão de interface inválida.") from exc
+
+    async def _check_persistent_support(self) -> None:
+        remote_version = await self._portal_interface_version(REMOTE_DESKTOP)
+        if remote_version < 2:
+            raise RuntimeError(
+                "Este portal não oferece RemoteDesktop v2/restore_token; "
+                "a Luma só pode autorizar o controle nesta sessão."
+            )
+        kde_version = self._installed_kde_portal_version()
+        if kde_version is None or kde_version < (6, 6, 6):
+            raise RuntimeError(
+                "A persistência exige xdg-desktop-portal-kde 6.6.6 ou mais recente. "
+                "Atualize o portal KDE; o modo por sessão continua disponível."
+            )
+        from .desktop_secrets import probe_secret_service
+        try:
+            await asyncio.to_thread(probe_secret_service)
+        except RuntimeError as exc:
+            raise RuntimeError(
+                "Persistência desativada: o Secret Service/KDE Wallet não está pronto. "
+                + str(exc)
+            ) from exc
+
+    async def _open_session(self, with_input: bool, *, persistent: bool = False) -> None:
         from dbus_next import Variant
 
         if self._session_handle:
             if with_input and self._session_kind == "remote":
+                if not persistent or self._persistence_active:
+                    return
+                # Upgrade a currently authorized session only after a fresh portal
+                # consent flow; do not silently pretend the old session is persistent.
+                await self._close_session()
+            elif not with_input and self._session_kind == "screencast":
                 return
-            if not with_input and self._session_kind == "screencast":
-                return
-            await self._close_session()
+            else:
+                await self._close_session()
+
+        if persistent and not with_input:
+            raise RuntimeError("Persistência só pode ser solicitada junto ao controle de teclado/ponteiro.")
+        if persistent:
+            await self._check_persistent_support()
 
         await self._connect()
         interface = REMOTE_DESKTOP if with_input else SCREENCAST
@@ -330,9 +410,17 @@ class DesktopPortal:
         self._session_kind = "remote" if with_input else "screencast"
         try:
             if with_input:
+                device_options = {"types": Variant("u", 3)}
+                restore_token = None
+                if persistent:
+                    from .desktop_secrets import load_restore_token
+                    restore_token = await asyncio.to_thread(load_restore_token)
+                    device_options["persist_mode"] = Variant("u", 2)
+                    if restore_token:
+                        device_options["restore_token"] = Variant("s", restore_token)
                 await self._portal_request(
                     REMOTE_DESKTOP, "SelectDevices", "oa{sv}", [session],
-                    {"types": Variant("u", 3)},
+                    device_options,
                 )
             await self._portal_request(
                 SCREENCAST, "SelectSources", "oa{sv}", [session],
@@ -346,6 +434,25 @@ class DesktopPortal:
             started = await self._portal_request(
                 starter, "Start", "osa{sv}", [session, ""], {},
             )
+            self._persistence_active = False
+            if with_input and persistent:
+                from .desktop_secrets import clear_restore_token, store_restore_token
+                new_restore_token = started.get("restore_token")
+                if isinstance(new_restore_token, str) and new_restore_token:
+                    try:
+                        await asyncio.to_thread(store_restore_token, new_restore_token)
+                    except Exception:
+                        try:
+                            await asyncio.to_thread(clear_restore_token)
+                        except Exception:
+                            pass
+                        raise
+                    self._persistence_active = True
+                else:
+                    # The KDE dialog may have denied the "restore session" choice.
+                    # Start still granted this session, but the old single-use token
+                    # is no longer valid after a restore attempt.
+                    await asyncio.to_thread(clear_restore_token)
             streams = started.get("streams", [])
             if not isinstance(streams, list) or not streams:
                 raise RuntimeError("O portal autorizou a sessão, mas não retornou um fluxo de tela.")
@@ -373,6 +480,12 @@ class DesktopPortal:
                 raise RuntimeError("Descritor PipeWire inválido.")
             self._pipewire_fd = os.dup(opened.unix_fds[fd_index])
         except Exception:
+            if persistent and with_input:
+                try:
+                    from .desktop_secrets import clear_restore_token
+                    await asyncio.to_thread(clear_restore_token)
+                except Exception:
+                    pass
             await self._close_session()
             raise
 
@@ -391,6 +504,7 @@ class DesktopPortal:
         self._logical_size = None
         self._image_size = None
         self._devices = 0
+        self._persistence_active = False
         if session and self._bus is not None:
             try:
                 await self._bus.call(self._Message(
@@ -454,24 +568,41 @@ class DesktopPortal:
             except Exception as exc:
                 raise RuntimeError("Falha ao capturar a tela via portal: " + str(exc)[:500]) from exc
 
-    async def _enable_input(self) -> dict[str, int]:
-        await self._open_session(with_input=True)
+    async def _enable_input(self, *, persistent: bool = False) -> dict[str, int | bool]:
+        await self._open_session(with_input=True, persistent=persistent)
         if self._devices & 3 != 3:
+            cleanup_error = ""
+            if persistent and self._persistence_active:
+                try:
+                    from .desktop_secrets import clear_restore_token
+                    await asyncio.to_thread(clear_restore_token)
+                except Exception as exc:
+                    cleanup_error = str(exc)[:220]
+                finally:
+                    self._persistence_active = False
+            # Always close the live session even when the keyring is unavailable.
             await self._close_session()
+            detail = (
+                " Não consegui remover o token do cofre: " + cleanup_error
+                if cleanup_error else ""
+            )
             raise RuntimeError(
-                "O portal não concedeu teclado e ponteiro. Sem os dois dispositivos, o controle visual permanece desligado."
+                "O portal não concedeu teclado e ponteiro. Sem os dois dispositivos, "
+                "a sessão é encerrada e a autorização persistente fica desativada."
+                + detail
             )
         return {
             "logical_width": (self._logical_size or (960, 540))[0],
             "logical_height": (self._logical_size or (960, 540))[1],
             "image_width": (self._image_size or (960, 540))[0],
             "image_height": (self._image_size or (960, 540))[1],
+            "persistence_granted": self._persistence_active,
         }
 
-    def enable_input(self) -> dict[str, int]:
+    def enable_input(self, *, persistent: bool = False) -> dict[str, int | bool]:
         with self._lock:
             try:
-                return self._submit(self._enable_input(), timeout=120)
+                return self._submit(self._enable_input(persistent=persistent), timeout=120)
             except RuntimeError:
                 raise
             except Exception as exc:

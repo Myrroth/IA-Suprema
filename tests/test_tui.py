@@ -1468,6 +1468,114 @@ class TerminalInterfaceTests(unittest.TestCase):
         self.assertIn("revogado", app.messages[-1].text.casefold())
 
 
+    def test_persistent_desktop_consent_is_requested_only_by_explicit_local_command(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.settings = Settings()
+        app.tools = Mock()
+        app.messages = []
+        app.status = "PRONTA"
+
+        with patch.object(app.settings, "save"):
+            handled = app._handle_local_command("/controle-visual persist on")
+
+        self.assertTrue(handled)
+        self.assertTrue(app.settings.desktop_visual_persistence_requested)
+        app.tools.clear_desktop_restore_token.assert_called_once()
+        app.tools.disable_desktop_visual_control.assert_not_called()
+        self.assertIn("Persistência solicitada", app.messages[-1].text)
+
+    def test_persistence_toggle_aborts_when_both_portal_shutdown_paths_fail(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.settings = Settings(
+            desktop_visual_control_enabled=True,
+            desktop_visual_persistence_requested=True,
+        )
+        app.tools = Mock()
+        app.tools.disable_desktop_visual_control.side_effect = RuntimeError("input close failed")
+        app.tools.close_desktop_portal.side_effect = RuntimeError("portal disconnect failed")
+        app.messages = []
+        app.status = "PRONTA"
+
+        with patch.object(app.settings, "save"):
+            handled = app._handle_local_command("/controle-visual persist off")
+
+        self.assertTrue(handled)
+        self.assertFalse(app.settings.desktop_visual_control_enabled)
+        self.assertFalse(app.settings.desktop_visual_persistence_requested)
+        app.tools.disable_desktop_visual_control.assert_called_once()
+        app.tools.close_desktop_portal.assert_called_once()
+        app.tools.clear_desktop_restore_token.assert_called_once()
+        self.assertIn("a sessão do portal pode continuar ativa", app.messages[-1].text)
+        self.assertIn("revogue a sessão no KDE", app.messages[-1].text)
+
+    def test_persistent_desktop_opt_out_closes_active_input_and_clears_wallet(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.settings = Settings(
+            desktop_visual_control_enabled=True,
+            desktop_visual_persistence_requested=True,
+        )
+        app.tools = Mock()
+        app.messages = []
+        app.status = "PRONTA"
+
+        with patch.object(app.settings, "save"):
+            handled = app._handle_local_command("/controle-visual persist off")
+
+        self.assertTrue(handled)
+        self.assertFalse(app.settings.desktop_visual_control_enabled)
+        self.assertFalse(app.settings.desktop_visual_persistence_requested)
+        app.tools.disable_desktop_visual_control.assert_called_once()
+        app.tools.clear_desktop_restore_token.assert_called_once()
+        self.assertIn("Persistência desativada", app.messages[-1].text)
+
+    def test_voice_revocation_also_removes_persistent_restore_token(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.settings = Settings(
+            desktop_visual_control_enabled=True,
+            desktop_visual_persistence_requested=True,
+        )
+        app.tools = Mock()
+        app.agent = Mock()
+        app.busy = False
+        app.pending_action = None
+        app.pending_action_source = None
+        app.pending_permission = None
+        app.input_buffer = ""
+        app._queued_voice_command = None
+        app.messages = []
+        app.status = "PRONTA"
+        app.voice_controller = None
+
+        with patch.object(app.settings, "save"), patch.object(app, "_speak"):
+            app._handle_voice_event("command", "Luma, pare")
+
+        self.assertFalse(app.settings.desktop_visual_persistence_requested)
+        app.tools.disable_desktop_visual_control.assert_called_once()
+        app.tools.clear_desktop_restore_token.assert_called_once()
+        self.assertIn("revogado", app.messages[-1].text.casefold())
+
+    def test_failed_persistent_portal_activation_disables_restore_preference(self):
+        app = TerminalLuma.__new__(TerminalLuma)
+        app.settings = Settings(
+            screen_capture_enabled=True,
+            desktop_visual_persistence_requested=True,
+        )
+        app.tools = Mock()
+        app.tools.enable_desktop_visual_control.side_effect = RuntimeError(
+            "RemoteDesktop v2 indisponível"
+        )
+        app.messages = []
+        app.status = "PRONTA"
+
+        with patch.object(app.settings, "save"):
+            handled = app._handle_local_command("/controle-visual on")
+
+        self.assertTrue(handled)
+        self.assertFalse(app.settings.desktop_visual_control_enabled)
+        self.assertFalse(app.settings.desktop_visual_persistence_requested)
+        app.tools.clear_desktop_restore_token.assert_called_once()
+        self.assertIn("Persistência desativada", app.messages[-1].text)
+
     def test_spoken_response_opens_followup_only_without_pending_approval(self):
         app = TerminalLuma.__new__(TerminalLuma)
         app.voice_controller = Mock()

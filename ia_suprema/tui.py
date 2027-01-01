@@ -42,7 +42,7 @@ COMMAND_DEFINITIONS = (
     ("/missao", "[ID]", "Mostra o plano e os resultados de uma missão.", False),
     ("/voz", "on|off", "Ativa ou desativa microfone e fala da Luma.", True),
     ("/tela", "on|off|status", "Ativa, desativa ou consulta a captura visual da tela.", True),
-    ("/controle-visual", "on|off|status", "Autoriza ou revoga mouse e teclado pelo portal.", True),
+    ("/controle-visual", "on|off|status|persist on|persist off", "Autoriza o portal; persistência exige opt-in e KDE Wallet.", True),
     ("/desktop", "on|off", "Ativa ou revoga o acesso de acessibilidade AT-SPI.", True),
     ("/desktop-text-auto", "on|off", "Permite ou desativa preenchimento automático não sensível.", True),
     ("/agentes-auto", "on|off", "Autoriza ou revoga delegação persistente a agentes auxiliares.", True),
@@ -198,7 +198,11 @@ class TerminalLuma:
 
     def _revoke_desktop_visual_control(self, *, via_voice: bool = False) -> str:
         """Fail closed: revoke the setting first, then close the portal input session."""
+        was_persistent = bool(
+            getattr(self.settings, "desktop_visual_persistence_requested", False)
+        )
         self.settings.desktop_visual_control_enabled = False
+        self.settings.desktop_visual_persistence_requested = False
         portal_error = ""
         try:
             self.tools.disable_desktop_visual_control()
@@ -210,6 +214,12 @@ class TerminalLuma:
                 self.tools.close_desktop_portal()
             except Exception as close_exc:
                 portal_error += " | fallback: " + str(close_exc)[:220]
+
+        if was_persistent:
+            try:
+                self.tools.clear_desktop_restore_token()
+            except Exception as exc:
+                portal_error += " | não consegui remover o token do cofre: " + str(exc)[:220]
 
         save_error = ""
         try:
@@ -976,6 +986,67 @@ class TerminalLuma:
                 self.messages.append(ChatLine("system", "Voz local desativada. O chat por texto continua disponível."))
                 self.status = "PRONTA"
             return True
+        if command == "/controle-visual" and argument.casefold() in {"persist on", "persist off"}:
+            enable_persistence = argument.casefold() == "persist on"
+            if getattr(self.settings, "desktop_visual_control_enabled", False):
+                try:
+                    self.tools.disable_desktop_visual_control()
+                except Exception as disable_exc:
+                    try:
+                        self.tools.close_desktop_portal()
+                    except Exception as close_exc:
+                        # Do not change the preference or start another consent flow
+                        # while a live remote-input session may still exist.
+                        self.settings.desktop_visual_control_enabled = False
+                        self.settings.desktop_visual_persistence_requested = False
+                        cleanup_note = ""
+                        try:
+                            self.tools.clear_desktop_restore_token()
+                        except Exception as token_exc:
+                            cleanup_note = (
+                                " Também não consegui remover o token do cofre: "
+                                + str(token_exc)[:180]
+                            )
+                        self.settings.save()
+                        self.messages.append(ChatLine(
+                            "error",
+                            "Não alterei a autorização persistente: a sessão do portal pode "
+                            "continuar ativa. Falharam o fechamento específico ("
+                            + str(disable_exc)[:120]
+                            + ") e o fechamento completo ("
+                            + str(close_exc)[:120]
+                            + "). Confira/revogue a sessão no KDE antes de tentar novamente."
+                            + cleanup_note,
+                        ))
+                        self.status = "PRONTA"
+                        return True
+                self.settings.desktop_visual_control_enabled = False
+            # Every new opt-in starts a fresh consent cycle and cannot reuse a
+            # stale token left behind by a previously unavailable Secret Service.
+            try:
+                self.tools.clear_desktop_restore_token()
+            except Exception as exc:
+                self.settings.desktop_visual_persistence_requested = False
+                self.settings.save()
+                self.messages.append(ChatLine(
+                    "error",
+                    "Não alterei a persistência porque não consegui limpar/verificar o cofre de segredos: "
+                    + str(exc)[:350],
+                ))
+                return True
+            self.settings.desktop_visual_persistence_requested = enable_persistence
+            self.settings.save()
+            message = (
+                "Persistência solicitada. Na próxima ativação, o KDE poderá perguntar se deseja "
+                "restaurar o controle entre sessões. A Luma só salva o token no KDE Wallet/Secret Service "
+                "se o portal confirmar a permissão. Ative /controle-visual on para iniciar."
+                if enable_persistence else
+                "Persistência desativada. O token salvo foi removido do cofre e o controle exigirá "
+                "nova autorização do KDE em cada sessão."
+            )
+            self.messages.append(ChatLine("system", message))
+            self.status = "PRONTA"
+            return True
         if command == "/tela" and argument.casefold() in {"on", "off", "status"}:
             mode = argument.casefold()
             if mode == "status":
@@ -984,16 +1055,29 @@ class TerminalLuma:
                 vision = "carregada" if getattr(self.runtime, "vision_enabled", False) else "não carregada"
                 self.messages.append(ChatLine(
                     "system",
-                    f"Captura de tela: {state}. Visão multimodal: {vision}. Controle visual: {control}."
+                    f"Captura de tela: {state}. Visão multimodal: {vision}. Controle visual: {control}. "
+                    f"Persistência solicitada: {'sim' if getattr(self.settings, 'desktop_visual_persistence_requested', False) else 'não'}."
                 ))
                 return True
             if mode == "off":
+                was_persistent = bool(
+                    getattr(self.settings, "desktop_visual_persistence_requested", False)
+                )
                 self.settings.screen_capture_enabled = False
                 self.settings.desktop_visual_control_enabled = False
+                self.settings.desktop_visual_persistence_requested = False
                 self.settings.save()
                 self.tools.close_desktop_portal()
+                detail = ""
+                if was_persistent:
+                    try:
+                        self.tools.clear_desktop_restore_token()
+                    except Exception as exc:
+                        detail = " Não consegui limpar o token do cofre: " + str(exc)[:220]
                 self.messages.append(ChatLine(
-                    "system", "Captura da tela e permissões de entrada revogadas. A sessão do portal foi encerrada."
+                    "system",
+                    "Captura da tela e permissões de entrada desativadas; a sessão do portal foi encerrada."
+                    + detail,
                 ))
                 self.status = "PRONTA"
                 return True
@@ -1029,7 +1113,14 @@ class TerminalLuma:
             mode = argument.casefold()
             if mode == "status":
                 state = "ativo" if self.settings.desktop_visual_control_enabled else "desativado"
-                self.messages.append(ChatLine("system", f"Controle visual: {state}."))
+                persistence = (
+                    "persistência solicitada" if getattr(
+                        self.settings, "desktop_visual_persistence_requested", False
+                    ) else "autorização por sessão"
+                )
+                self.messages.append(ChatLine(
+                    "system", f"Controle visual: {state}; {persistence}."
+                ))
                 return True
             if mode == "off":
                 self._revoke_desktop_visual_control()
@@ -1044,13 +1135,38 @@ class TerminalLuma:
                 self.settings.save()
                 self.messages.append(ChatLine(
                     "system",
-                    "Controle visual autorizado pelo portal. Cada clique, rolagem ou atalho continuará exigindo Y. "
-                    f"Área lógica: {info.get('logical_width')}x{info.get('logical_height')}."
+                    (
+                        "Controle visual persistente autorizado pelo portal e token guardado no cofre seguro. "
+                        if info.get("persistence_granted") else
+                        "Controle visual autorizado somente para esta sessão; o KDE não concedeu token persistente. "
+                        if self.settings.desktop_visual_persistence_requested else
+                        "Controle visual autorizado pelo portal para esta sessão. "
+                    )
+                    + "Cada clique, rolagem ou atalho continuará exigindo Y. "
+                    + f"Área lógica: {info.get('logical_width')}x{info.get('logical_height')}."
                 ))
             except Exception as exc:
+                persistence_was_requested = bool(
+                    getattr(self.settings, "desktop_visual_persistence_requested", False)
+                )
                 self.settings.desktop_visual_control_enabled = False
+                self.settings.desktop_visual_persistence_requested = False
+                cleanup_note = ""
+                if persistence_was_requested:
+                    try:
+                        self.tools.clear_desktop_restore_token()
+                    except Exception as cleanup_exc:
+                        cleanup_note = (
+                            " A preferência persistente foi desligada para impedir reutilização "
+                            "do token; não consegui removê-lo do cofre: " + str(cleanup_exc)[:180]
+                        )
                 self.settings.save()
-                self.messages.append(ChatLine("error", "Não consegui habilitar o controle visual: " + str(exc)[:500]))
+                self.messages.append(ChatLine(
+                    "error",
+                    "Não consegui habilitar o controle visual: " + str(exc)[:500]
+                    + (" Persistência desativada; execute /controle-visual persist on após corrigir o bloqueio." if persistence_was_requested else "")
+                    + cleanup_note,
+                ))
             self.status = "PRONTA"
             return True
         if command == "/desktop" and argument.casefold() in {"on", "off"}:
