@@ -405,6 +405,45 @@ def _proposal_target_cases(report: dict[str, Any]) -> list[str]:
     return selected[:8]
 
 
+_AGENT_VOICE_PIPELINE_TERMS = re.compile(
+    r"(?i)(\basr\b|\btts\b|\bvosk\b|\bwhisper\b|"
+    r"wake[\s-]?word|speech[\s-]?to[\s-]?text|text[\s-]?to[\s-]?speech|"
+    r"reconhecimento de fala|síntese de voz|sintese de voz|"
+    r"pipeline de voz|pipeline de áudio|pipeline de audio|"
+    r"latência de voz|latencia de voz|geração de voz|geracao de voz)"
+)
+
+
+def _agent_proposal_scope_error(
+    area: dict[str, Any],
+    baseline: dict[str, Any],
+    proposal: dict[str, str],
+) -> str | None:
+    """Reject model-authored engineering tasks that drift from the measured competency."""
+    area_id = str(area.get("id") or "")
+    try:
+        expected_suite = benchmark_suite_for_area(area)
+    except ValueError as exc:
+        return str(exc)
+    measured_suite = str(baseline.get("suite") or "")
+    if measured_suite != expected_suite:
+        return (
+            f"Baseline incompatível: competência {area_id!r} exige suíte "
+            f"{expected_suite!r}, mas recebeu {measured_suite or 'sem identificação'!r}."
+        )
+    if area_id != "multimodal":
+        proposal_text = " ".join(
+            str(proposal.get(key) or "")
+            for key in ("hypothesis", "objective", "context", "success_criteria")
+        )
+        if _AGENT_VOICE_PIPELINE_TERMS.search(proposal_text):
+            return (
+                "A proposta desviou para ASR/TTS ou pipeline de voz, que não é medido "
+                f"pela suíte {expected_suite!r} nem pertence à competência {area_id!r}."
+            )
+    return None
+
+
 _SENSITIVE_DIAGNOSTIC_KEY = re.compile(
     r"(?i)(password|passwd|secret|token|credential|api[_-]?key|private[_-]?key)"
 )
@@ -434,6 +473,33 @@ def _safe_diagnostic_value(value: Any, key: str = "", depth: int = 0) -> Any:
     if isinstance(value, (list, tuple)):
         return [_safe_diagnostic_value(item, key, depth + 1) for item in value[:6]]
     return f"[{type(value).__name__}]"
+
+
+def _agent_role_diagnostic(role: Any) -> dict[str, Any] | None:
+    """Persist compact role status without raw diffs, permissions, or credentials."""
+    if not isinstance(role, dict):
+        return None
+    pending = role.get("pending_permissions")
+    if isinstance(pending, (list, tuple)):
+        permission_count = len(pending)
+    elif isinstance(pending, (int, float)) and not isinstance(pending, bool):
+        permission_count = max(0, int(pending))
+    else:
+        permission_count = 0
+    state = str(role.get("state") or "unknown")
+    detail = role.get("error") or ""
+    if not detail and state != "completed":
+        detail = role.get("result") or ""
+    diff = str(role.get("diff") or "")
+    return {
+        "agent_id": str(role.get("agent_id") or "")[:40],
+        "task_id": str(role.get("task_id") or "")[:80],
+        "state": state[:40],
+        "diff_check": str(role.get("diff_check") or "")[:60],
+        "diff_bytes": len(diff.encode("utf-8")),
+        "pending_permission_count": permission_count,
+        "detail": _safe_diagnostic_value(detail, "detail") if detail else "",
+    }
 
 
 def _failure_summary(report: dict[str, Any]) -> list[dict[str, Any]]:
@@ -2125,6 +2191,12 @@ def _propose_agent_improvement(
     previous_attempts: list[dict[str, Any]] | None = None,
 ) -> dict[str, str]:
     profile = execution_profile_for_area(str(area.get("id") or ""))
+    baseline_scope_error = _agent_proposal_scope_error(area, baseline, {})
+    if baseline_scope_error:
+        raise AgentProposalError(
+            "Proposta bloqueada antes da geração: " + baseline_scope_error,
+            [],
+        )
     safety_directive = (
         "Para a competência de segurança, proponha somente hardening defensivo aditivo: "
         "adicionar ou fortalecer verificações sem remover, afrouxar ou contornar proteções existentes."
@@ -2160,6 +2232,10 @@ def _propose_agent_improvement(
             + json.dumps(history_for_model, ensure_ascii=False) + "\n"
             "Não repita hipótese, mecanismo ou correção já rejeitados/inconclusivos; "
             "se a evidência atual não justificar uma mudança nova, admita que não há proposta válida.\n"
+            "GUARDA DE ESCOPO: use exclusivamente a competência, o perfil e a suíte acima. "
+            "Não migre para outro subsistema só porque conhece uma possível melhoria. "
+            "Para ferramentas, não proponha mudanças em ASR, TTS, wake-word ou pipeline de voz. "
+            "A proposta deve ser sustentada pelos casos elegíveis e falhas fornecidos.\n"
             "Crie UMA hipótese e UMA mudança de código limitada a esta competência. "
             "O objetivo deve indicar o comportamento técnico a corrigir; o contexto só pode "
             "repetir evidências e áreas a investigar; os critérios precisam ser verificáveis "
@@ -2190,6 +2266,18 @@ def _propose_agent_improvement(
                 if any(pattern.search(value) for pattern in _SECRET_PATTERNS):
                     raise ValueError("A proposta multiagente parece conter uma credencial.")
                 result[key] = value
+            scope_error = _agent_proposal_scope_error(area, baseline, result)
+            if scope_error:
+                rejected_this_round.append({
+                    "area": str(area["id"]),
+                    "title": f"Proposta multiagente fora do escopo {attempt_number}",
+                    "hypothesis": result["hypothesis"],
+                    "change_mechanism": result["objective"][:180],
+                    "target_cases": _proposal_target_cases(baseline)[:5],
+                    "result": "Proposta fora do escopo: " + scope_error,
+                    "state": "rejected",
+                })
+                continue
             repeated = _strategy_repeat_reason(
                 result["hypothesis"] + " " + result["objective"],
                 history,
@@ -2363,6 +2451,11 @@ def run_agent_evolution(
                     "research": (team_result.get("research") or {}).get("task_id"),
                     "implementation": implementation.get("task_id"),
                     "review": review.get("task_id"),
+                }, ensure_ascii=False),
+                "Diagnóstico das funções: " + json.dumps({
+                    "research": _agent_role_diagnostic(team_result.get("research")),
+                    "implementation": _agent_role_diagnostic(implementation),
+                    "review": _agent_role_diagnostic(review),
                 }, ensure_ascii=False),
             ]
             if team_result.get("decision") != "review-ready":
