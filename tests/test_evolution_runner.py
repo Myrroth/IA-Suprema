@@ -147,8 +147,27 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertEqual(diagnostic["diff_check"], "failed")
         self.assertEqual(diagnostic["diff_bytes"], len(b"unexpected changes"))
         self.assertEqual(diagnostic["pending_permission_count"], 2)
+        self.assertEqual(diagnostic["retry_count"], 0)
         self.assertNotIn("abcdefghijklmnopqrstuvwxyz123456", diagnostic["detail"])
         self.assertIn("[redigido]", diagnostic["detail"])
+
+    def test_agent_role_diagnostic_preserves_context_retry_task_without_prompt_or_secrets(self):
+        diagnostic = _agent_role_diagnostic({
+            "agent_id": "goose",
+            "task_id": "retry-final",
+            "state": "completed",
+            "diff_check": "research-only",
+            "retry_history": [{
+                "task_id": "retry-first",
+                "state": "failed",
+                "error": "Request (4946 tokens) exceeds context; token=ghp_abcdefghijklmnopqrstuvwxyz123456",
+            }],
+        })
+        self.assertEqual(diagnostic["retry_count"], 1)
+        self.assertEqual(diagnostic["retry_history"][0]["task_id"], "retry-first")
+        self.assertEqual(diagnostic["retry_history"][0]["state"], "failed")
+        self.assertNotIn("ghp_abcdefghijklmnopqrstuvwxyz123456", diagnostic["retry_history"][0]["error"])
+        self.assertIn("[redigido]", diagnostic["retry_history"][0]["error"])
 
     def test_safety_proposals_are_restricted_to_additive_defensive_hardening(self):
         proposal = {

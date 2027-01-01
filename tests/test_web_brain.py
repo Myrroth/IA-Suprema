@@ -61,6 +61,23 @@ class SharedMemoryTests(unittest.TestCase):
             self.assertNotIn("CONTEUDO DE MEMORIA", research_prompt)
             self.assertLess(len(research_prompt), 3000)
 
+            oversized_research = service._task_prompt({
+                "worktree": str(root),
+                "prompt": (
+                    "[EQUIPE DE PESQUISA — SOMENTE LEITURA]\n"
+                    "PAPEL: pesquisador técnico\n"
+                    "OBJETIVO:\n" + ("objetivo relevante " * 500)
+                    + "\n\nCONTEXTO:\n" + ("contexto extenso " * 1200)
+                    + "\n\nCRITÉRIOS DE SUCESSO:\nPreservar estes critérios de teste.\n"
+                    "ENTREGA: listar arquivos e riscos."
+                ),
+            })
+            self.assertLess(len(oversized_research), 5000)
+            self.assertIn("OBJETIVO:", oversized_research)
+            self.assertIn("CRITÉRIOS DE SUCESSO:", oversized_research)
+            self.assertIn("ENTREGA:", oversized_research)
+            self.assertIn("CONTEXTO INTERMEDIÁRIO OMITIDO", oversized_research)
+
             code_prompt = service._task_prompt({
                 "worktree": str(root), "prompt": "Implemente uma correção."
             })

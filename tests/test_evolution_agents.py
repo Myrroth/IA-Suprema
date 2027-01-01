@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 from ia_suprema.evolution_agents import (
     BrainBridgeClient, EvolutionAgentTeam, EvolutionBridgeError,
+    MAX_RESEARCH_PROMPT_CHARS, RETRY_RESEARCH_PROMPT_CHARS,
 )
 from ia_suprema.evolution_profiles import execution_profile_for_area
 
@@ -13,10 +14,13 @@ class FakeBridge:
     def __init__(
         self, agents=None, review="VEREDITO: APROVADO, sem ressalvas.",
         fail_research=False, implementation_diff=None,
+        research_context_error_once=False,
     ):
         self.available = agents or ["goose", "codex", "copilot"]
         self.review = review
         self.fail_research = fail_research
+        self.research_context_error_once = research_context_error_once
+        self.research_attempts = 0
         self.implementation_diff = implementation_diff or (
             "diff --git a/agent.py b/agent.py\n+fix"
         )
@@ -38,6 +42,13 @@ class FakeBridge:
     def wait(self, task_id, on_update=None, timeout_seconds=3600):
         prompt, agent_id = self.submissions[task_id]
         if prompt.startswith("[EQUIPE DE PESQUISA"):
+            self.research_attempts += 1
+            if self.research_context_error_once and self.research_attempts == 1:
+                return {
+                    "id": task_id, "agent_id": agent_id, "state": "failed",
+                    "diff_check": "", "diff": "",
+                    "error": "Request failed: Bad request (400): request (4946 tokens) exceeds the available context size (4096 tokens).",
+                }
             if self.fail_research:
                 return {
                     "id": task_id, "agent_id": agent_id, "state": "completed",
@@ -163,6 +174,50 @@ class EvolutionAgentTeamTests(unittest.TestCase):
         with self.assertRaisesRegex(EvolutionBridgeError, "pelo menos dois"):
             team.run("Corrigir", "Contexto", "Critério verificável")
         self.assertEqual(bridge.submissions, {})
+
+    def test_research_retries_once_with_compact_prompt_after_context_overflow(self):
+        bridge = FakeBridge(
+            research_context_error_once=True,
+            implementation_diff=(
+                "diff --git a/ia_suprema/memory.py b/ia_suprema/memory.py\n"
+                "--- a/ia_suprema/memory.py\n+++ b/ia_suprema/memory.py\n"
+            ),
+        )
+        team = EvolutionAgentTeam(bridge)
+        result = team.run(
+            "Investigar recuperação de intenção de esquecer fatos.",
+            "Contexto detalhado " * 500,
+            "Entregar causa provável e testes.",
+            execution_profile=execution_profile_for_area("memory"),
+        )
+        self.assertEqual(result["decision"], "review-ready")
+        self.assertEqual(bridge.research_attempts, 2)
+        research_prompts = [
+            prompt for prompt, _agent in bridge.submissions.values()
+            if prompt.startswith("[EQUIPE DE PESQUISA")
+        ]
+        self.assertEqual(len(research_prompts), 2)
+        self.assertLess(len(research_prompts[1]), len(research_prompts[0]))
+        self.assertLessEqual(len(research_prompts[1]), RETRY_RESEARCH_PROMPT_CHARS)
+        self.assertIn("OBJETIVO:", research_prompts[1])
+        self.assertIn("CRITÉRIOS DE SUCESSO:", research_prompts[1])
+        self.assertEqual(result["research"]["retry_history"][0]["state"], "failed")
+        self.assertIn("4946 tokens", result["research"]["retry_history"][0]["error"])
+
+    def test_research_prompt_has_a_conservative_initial_character_budget(self):
+        bridge = FakeBridge()
+        team = EvolutionAgentTeam(bridge)
+        team.run(
+            "Analisar a persistência e recuperação da memória.",
+            "Evidências sintéticas " * 500,
+            "Identificar causa e recomendar testes.",
+            execution_profile=execution_profile_for_area("memory"),
+        )
+        research_prompt = next(
+            prompt for prompt, _agent in bridge.submissions.values()
+            if prompt.startswith("[EQUIPE DE PESQUISA")
+        )
+        self.assertLessEqual(len(research_prompt), MAX_RESEARCH_PROMPT_CHARS)
 
     def test_research_failure_blocks_implementation_and_review(self):
         bridge = FakeBridge(fail_research=True)

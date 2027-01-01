@@ -491,6 +491,17 @@ def _agent_role_diagnostic(role: Any) -> dict[str, Any] | None:
     if not detail and state != "completed":
         detail = role.get("result") or ""
     diff = str(role.get("diff") or "")
+    retries = role.get("retry_history")
+    retries = retries if isinstance(retries, list) else []
+    retry_summary = []
+    for item in retries[:2]:
+        if not isinstance(item, dict):
+            continue
+        retry_summary.append({
+            "task_id": str(item.get("task_id") or "")[:80],
+            "state": str(item.get("state") or "unknown")[:40],
+            "error": _safe_diagnostic_value(str(item.get("error") or "")[:500], "detail"),
+        })
     return {
         "agent_id": str(role.get("agent_id") or "")[:40],
         "task_id": str(role.get("task_id") or "")[:80],
@@ -498,6 +509,8 @@ def _agent_role_diagnostic(role: Any) -> dict[str, Any] | None:
         "diff_check": str(role.get("diff_check") or "")[:60],
         "diff_bytes": len(diff.encode("utf-8")),
         "pending_permission_count": permission_count,
+        "retry_count": len(retry_summary),
+        "retry_history": retry_summary,
         "detail": _safe_diagnostic_value(detail, "detail") if detail else "",
     }
 
