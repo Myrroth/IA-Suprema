@@ -2066,6 +2066,89 @@ Pronto: uma lista simples, sem precisar definir preços."""
         )
         return steps
 
+    @staticmethod
+    def _explicit_android_read_tool(text: str) -> str | None:
+        """Recognize explicit Android read requests before generic desktop-screen intents."""
+        normalized = unicodedata.normalize("NFKD", text.casefold())
+        normalized = "".join(char for char in normalized if not unicodedata.combining(char))
+        if re.search(r"\\bandroid_read_screen\\b", normalized):
+            return "android_read_screen"
+        if re.search(r"\\bandroid_read_notifications\\b", normalized):
+            return "android_read_notifications"
+        android_context = any(term in normalized for term in ("android", "celular", "telefone"))
+        if android_context and any(term in normalized for term in (
+            "arvore de acessibilidade", "mapa de acessibilidade", "elementos acessiveis",
+            "texto da tela", "tela atual",
+        )):
+            return "android_read_screen"
+        if android_context and any(term in normalized for term in (
+            "ler notificacoes", "leia notificacoes", "consultar notificacoes",
+            "consulte notificacoes",
+        )):
+            return "android_read_notifications"
+        return None
+
+    def _request_android_read_tool(self, tool_name: str) -> dict[str, Any]:
+        """Check live companion capabilities, then queue one explicitly authorized read."""
+        capability = (
+            "accessibility_enabled" if tool_name == "android_read_screen"
+            else "notification_listener_enabled"
+        )
+        label = (
+            "Acessibilidade" if tool_name == "android_read_screen"
+            else "leitor de notificações"
+        )
+        try:
+            raw_status = self.tools.execute("android_device_status", {})
+            status = json.loads(raw_status)
+        except Exception as exc:
+            answer = (
+                "Não consegui confirmar o estado do companion Android antes da leitura "
+                f"({type(exc).__name__}). Nenhum comando foi enviado."
+            )
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
+
+        devices = status.get("devices", []) if isinstance(status, dict) else []
+        if not isinstance(devices, list):
+            devices = []
+        connected = [
+            item for item in devices
+            if isinstance(item, dict) and item.get("connected") is True
+        ]
+        if not connected:
+            answer = (
+                "Não há companion Android com heartbeat ativo e serviço em primeiro plano. "
+                "Abra o Luma Companion e ative a conexão contínua. Nenhum comando foi enviado."
+            )
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
+        if not any(
+            isinstance(item.get("capabilities"), dict)
+            and item["capabilities"].get(capability) is True
+            for item in connected
+        ):
+            answer = (
+                f"O companion está conectado, mas {label} não aparece habilitada no último "
+                "heartbeat. Atualize a permissão no celular e tente novamente. Nenhum comando foi enviado."
+            )
+            self.memory.add("assistant", answer)
+            return {"kind": "message", "text": answer}
+
+        reason = (
+            "Ler somente os textos e as descrições publicados pela árvore de Acessibilidade "
+            "do Android pareado. Não tocar, digitar ou navegar."
+            if tool_name == "android_read_screen"
+            else "Ler as notificações ativas do Android pareado; o conteúdo pode ser privado."
+        )
+        return self._queue_prepared_action({
+            "kind": "action",
+            "text": "",
+            "tool": tool_name,
+            "arguments": {},
+            "reason": reason,
+        })
+
     def respond(
         self,
         user_text: str,
@@ -2106,7 +2189,12 @@ Pronto: uma lista simples, sem precisar definir preços."""
             self._github_inspection_arguments(text, self.tools.project_context())
             if not image_data_url and "github" in text.casefold() else None
         )
-        if not image_data_url and self._is_self_improvement_request(text):
+        explicit_android_read = (
+            self._explicit_android_read_tool(text) if not image_data_url else None
+        )
+        if explicit_android_read is not None:
+            result = self._request_android_read_tool(explicit_android_read)
+        elif not image_data_url and self._is_self_improvement_request(text):
             result = self._request_self_improvement(text)
         elif not image_data_url and self._is_self_update_request(text):
             result = self._request_self_update()
