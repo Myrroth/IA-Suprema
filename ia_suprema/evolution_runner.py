@@ -1375,7 +1375,8 @@ def run(
             baseline_path = EVOLUTION_DIR / "reports" / "baseline-warmed.json"
             baseline_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             best_report = _run_benchmark(
-                base_url, None, "Luma-evolution-baseline-warmed",
+                base_url, ACTIVE_PROMPT if ACTIVE_PROMPT.exists() else None,
+                "Luma-evolution-baseline-warmed",
                 thinking_budget, baseline_path, suite="conversation",
             )
             _save_best(active_prompt, best_report)
@@ -1424,6 +1425,8 @@ def run(
                     attempt_evidence = [
                         "proposal_attempt:v1:" + json.dumps({
                             "hypothesis": str(item.get("hypothesis") or "")[:500],
+                            "change_mechanism": str(item.get("change_mechanism") or "")[:180],
+                            "target_cases": list(item.get("target_cases") or [])[:5],
                             "result": str(item.get("result") or "")[:500],
                         }, ensure_ascii=False)
                         for item in attempts[:3]
@@ -1471,31 +1474,74 @@ def run(
                     thinking_budget, report_path,
                 )
                 confirmation_used = False
-                if _needs_confirmation(best_report, candidate_report):
-                    confirmation_used = True
-                    confirmation_path = EVOLUTION_DIR / "reports" / f"cycle-{number:04d}-confirmation.json"
-                    _set_status(
-                        stage="confirming",
-                        message="Resultado promissor ou próximo da baseline; repetindo o benchmark antes de decidir.",
-                        current_cycle=number,
-                    )
-                    confirmation_report = _run_benchmark(
-                        base_url, candidate_path,
-                        f"Luma-evolution-confirmation-{number:04d}",
-                        thinking_budget, confirmation_path, suite="conversation",
-                    )
-                    candidate_report = _aggregate_confirmation_reports(
-                        [candidate_report, confirmation_report]
-                    )
-                baseline_metrics = _metrics(best_report)
-                candidate_metrics = _metrics(candidate_report)
-                if "peak_memory_mib" not in candidate_metrics:
+                baseline_for_assessment = best_report
+                incompatibility = _report_incompatibility_reason(best_report, candidate_report)
+                if incompatibility:
                     assessment = {
                         "suggested_state": "inconclusive",
-                        "reasons": ["O consumo de memória do processo de inferência não foi medido; aprovação bloqueada."],
+                        "reasons": ["Benchmarks incomparáveis: " + incompatibility + "."],
                     }
                 else:
-                    assessment = assess_candidate(baseline_metrics, candidate_metrics)
+                    if _needs_confirmation(best_report, candidate_report):
+                        confirmation_used = True
+                        baseline_confirmation_path = (
+                            EVOLUTION_DIR / "reports" / f"cycle-{number:04d}-baseline-confirmation.json"
+                        )
+                        candidate_confirmation_path = (
+                            EVOLUTION_DIR / "reports" / f"cycle-{number:04d}-candidate-confirmation.json"
+                        )
+                        _set_status(
+                            stage="confirming",
+                            message=(
+                                "Resultado promissor ou instável; repetindo baseline e candidato "
+                                "com o mesmo modelo, suíte e manifesto."
+                            ),
+                            current_cycle=number,
+                        )
+                        baseline_confirmation = _run_benchmark(
+                            base_url,
+                            ACTIVE_PROMPT if ACTIVE_PROMPT.exists() else None,
+                            f"Luma-evolution-baseline-confirmation-{number:04d}",
+                            thinking_budget, baseline_confirmation_path, suite="conversation",
+                        )
+                        candidate_confirmation = _run_benchmark(
+                            base_url, candidate_path,
+                            f"Luma-evolution-candidate-confirmation-{number:04d}",
+                            thinking_budget, candidate_confirmation_path, suite="conversation",
+                        )
+                        baseline_for_assessment = _aggregate_confirmation_reports(
+                            [best_report, baseline_confirmation]
+                        )
+                        candidate_report = _aggregate_confirmation_reports(
+                            [candidate_report, candidate_confirmation]
+                        )
+                        # Save the paired baseline even when the candidate loses.
+                        _save_best(active_prompt, baseline_for_assessment)
+                        _sync_dashboard_baseline(store, baseline_for_assessment)
+                        best_report = baseline_for_assessment
+                    incompatibility = _report_incompatibility_reason(
+                        baseline_for_assessment, candidate_report
+                    )
+                    if incompatibility:
+                        assessment = {
+                            "suggested_state": "inconclusive",
+                            "reasons": ["Benchmarks pareados incomparáveis: " + incompatibility + "."],
+                        }
+                    else:
+                        baseline_metrics = _metrics(baseline_for_assessment)
+                        candidate_metrics = _metrics(candidate_report)
+                        if "peak_memory_mib" not in baseline_metrics or "peak_memory_mib" not in candidate_metrics:
+                            assessment = {
+                                "suggested_state": "inconclusive",
+                                "reasons": [
+                                    "O consumo de memória do processo de inferência não foi medido "
+                                    "em baseline e candidato; aprovação bloqueada."
+                                ],
+                            }
+                        else:
+                            assessment = assess_candidate(baseline_metrics, candidate_metrics)
+                baseline_metrics = _metrics(baseline_for_assessment)
+                candidate_metrics = _metrics(candidate_report)
                 decision = assessment["suggested_state"]
                 summary = (
                     f"Hipótese: {proposal['hypothesis']} "
@@ -1510,10 +1556,19 @@ def run(
                     f"Modelo/benchmark: {candidate_report.get('version', {}).get('label', 'local')}",
                 ]
                 if confirmation_used:
-                    evidence.append(
-                        f"Confirmação independente: cycle-{number:04d}-confirmation.json; "
-                        "métricas agregadas de duas execuções completas."
-                    )
+                    evidence.extend([
+                        f"Baseline pareada: cycle-{number:04d}-baseline-confirmation.json",
+                        f"Candidato pareado: cycle-{number:04d}-candidate-confirmation.json",
+                        "Duas execuções completas por versão; latência p95 conservadora por execução; CPU total somada.",
+                    ])
+                evidence.extend([
+                    "Mecanismo: " + str(proposal.get("change_mechanism") or "")[:180],
+                    "Casos-alvo: " + json.dumps(proposal.get("target_cases", []), ensure_ascii=False),
+                    "Critério de sucesso: " + str(proposal.get("success_criterion") or "")[:180],
+                    "Diagnóstico de latência: " + json.dumps(
+                        _latency_diagnostics(candidate_report), ensure_ascii=False
+                    )[:500],
+                ])
                 if decision == "accepted":
                     _set_status(stage="promoting", message="Melhoria comprovada; promovendo prompt validado.", current_cycle=number)
                     _atomic_text(ACTIVE_PROMPT, proposal["rules"])
