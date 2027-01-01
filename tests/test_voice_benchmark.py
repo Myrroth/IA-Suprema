@@ -5,8 +5,8 @@ from pathlib import Path
 
 from scripts.voice_benchmark import (
     COMMAND_CASES, NEGATIVE_WAKE_CASES, RECORDING_CASES, TTS_TEXT,
-    WAKE_CASES, edit_distance, normalize_for_score, recording_inventory,
-    require_complete_recordings, score_transcript,
+    WAKE_CASES, edit_distance, evaluate_asr, normalize_for_score,
+    recording_inventory, require_complete_recordings, score_transcript,
 )
 
 
@@ -59,6 +59,15 @@ class VoiceBenchmarkCompletenessTests(unittest.TestCase):
 
             with self.assertRaisesRegex(RuntimeError, "29/31"):
                 require_complete_recordings(directory)
+
+    def test_asr_evaluation_refuses_an_incomplete_set_before_running_models(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            for case_id, _ in RECORDING_CASES[:-2]:
+                self._write_valid_wav(directory / f"{case_id}.wav")
+
+            with self.assertRaisesRegex(RuntimeError, "29/31"):
+                evaluate_asr(directory, production_only=True)
 
     def test_complete_valid_reference_set_passes_preflight(self):
         with tempfile.TemporaryDirectory() as temporary:
