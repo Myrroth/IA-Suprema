@@ -365,6 +365,40 @@ class EvaluationQualityTests(unittest.TestCase):
         self.assertFalse(comparison["automatic_rollback_performed"])
         self.assertEqual(comparison["deltas"]["accuracy"]["delta"], -0.05)
 
+    def test_reports_from_different_suites_are_incomparable(self):
+        baseline = {
+            "suite": "conversation",
+            "suite_version": "competency-suites-v2",
+            "accuracy": 0.50,
+            "version": {"label": "conversation baseline"},
+        }
+        candidate = {
+            "suite": "coding",
+            "suite_version": "competency-suites-v2",
+            "accuracy": 0.95,
+            "version": {"label": "coding candidate"},
+        }
+        result = compare_reports(candidate, baseline)
+        self.assertEqual(result["verdict"], "incomparable")
+        self.assertEqual(result["recommendation"], "review")
+        self.assertEqual(result["deltas"], {})
+
+    def test_reports_from_different_suite_versions_are_incomparable(self):
+        baseline = {
+            "suite": "conversation",
+            "suite_version": "competency-suites-v1",
+            "accuracy": 0.50,
+        }
+        candidate = {
+            "suite": "conversation",
+            "suite_version": "competency-suites-v2",
+            "accuracy": 0.95,
+        }
+        result = compare_reports(candidate, baseline)
+        self.assertEqual(result["verdict"], "incomparable")
+        self.assertEqual(result["current_suite_version"], "competency-suites-v2")
+        self.assertEqual(result["baseline_suite_version"], "competency-suites-v1")
+
     def test_baseline_comparison_reports_improvement_only_with_accuracy_and_p95(self):
         baseline = {
             "accuracy": 0.90, "latency_p95_seconds": 4.0,
