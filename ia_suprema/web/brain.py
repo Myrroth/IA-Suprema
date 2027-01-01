@@ -1409,6 +1409,38 @@ class BrainService:
         job.add_done_callback(lambda _job,key=tid:self.running.pop(key,None))
         return {"task":self.public_task(tid)}
 
+    async def cancel_task(self, task_id: str):
+        task = self.store.task(task_id)
+        if not task:
+            raise ValueError("Tarefa não encontrada.")
+        if task.get("state") in {"completed", "failed", "cancelled", "merged"}:
+            return self.public_task(task_id)
+        job = self.running.get(task_id)
+        if job is not None and not job.done():
+            job.cancel()
+            try:
+                await job
+            except asyncio.CancelledError:
+                pass
+        # Cancellation can interrupt AgentProtocol while it is awaiting a provider
+        # permission. Resolve only this task's pending requests as cancelled.
+        for permission_id, item in list(self.pending.items()):
+            if item[0] != task_id:
+                continue
+            future = item[1]
+            if not future.done():
+                result = (
+                    {"outcome": "cancelled"}
+                    if item[2].get("method") == "session/request_permission"
+                    else {"decision": "decline"}
+                )
+                future.set_result(result)
+        self.store.update_task(
+            task_id, state="cancelled", error="Tarefa cancelada pelo ciclo de evolução."
+        )
+        self.store.event(task_id, "cancelled", {"reason": "evolution_stop_or_timeout"})
+        return self.public_task(task_id)
+
     def _task_prompt(self, task):
         prompt = str(task["prompt"])
         if prompt.lstrip().startswith("[REVISÃO DE CÓDIGO — SOMENTE LEITURA]"):
