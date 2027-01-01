@@ -1834,7 +1834,25 @@ def run(
 
         completed = 0
         for _ in range(max_cycles):
-            area = _next_area(store)
+            area = _next_area(store, executor_filter="prompt")
+            suite = benchmark_suite_for_area(area)
+            suite_best = _load_best(active_prompt, suite)
+            if suite_best is None or not _has_comparable_resource_measurement(suite_best):
+                baseline_suite_path = EVOLUTION_DIR / "reports" / f"baseline-warmed-{suite}.json"
+                _set_status(
+                    state="running", stage="baseline", area=area["name"],
+                    message=f"Medindo a versão ativa na suíte específica {suite}.",
+                    cycles_completed=completed, cycles_requested=max_cycles,
+                )
+                suite_best = _run_benchmark(
+                    base_url, ACTIVE_PROMPT if ACTIVE_PROMPT.exists() else None,
+                    f"Luma-evolution-baseline-{suite}",
+                    thinking_budget, baseline_suite_path, suite=suite,
+                )
+                _save_best(active_prompt, suite_best, suite=suite)
+            best_report = suite_best
+            if suite == "conversation":
+                _sync_dashboard_baseline(store, best_report)
             cycle = store.create_cycle(
                 area["id"],
                 f"Evolução de prompt · {area['name']}",
@@ -1862,6 +1880,7 @@ def run(
                     proposal = _propose(
                         base_url, area, best_report, active_prompt,
                         previous_attempts, min(768, max(256, thinking_budget or 256)),
+                        suite=suite,
                     )
                 except ProposalGenerationError as exc:
                     # Preserve every rejected hypothesis so the next cycle can learn
@@ -1934,7 +1953,7 @@ def run(
                         base_url,
                         ACTIVE_PROMPT if ACTIVE_PROMPT.exists() else None,
                         f"Luma-evolution-baseline-{number:04d}",
-                        thinking_budget, baseline_cycle_path, suite="conversation",
+                        thinking_budget, baseline_cycle_path, suite=suite,
                     )
                 _set_status(
                     stage="evaluating",
@@ -1944,7 +1963,7 @@ def run(
                 candidate_report = _run_benchmark(
                     base_url, candidate_path,
                     f"Luma-evolution-candidate-{number:04d}",
-                    thinking_budget, report_path,
+                    thinking_budget, report_path, suite=suite,
                 )
                 confirmation_used = False
                 baseline_for_assessment = baseline_cycle_report
@@ -1977,12 +1996,12 @@ def run(
                             base_url,
                             ACTIVE_PROMPT if ACTIVE_PROMPT.exists() else None,
                             f"Luma-evolution-baseline-confirmation-{number:04d}",
-                            thinking_budget, baseline_confirmation_path, suite="conversation",
+                            thinking_budget, baseline_confirmation_path, suite=suite,
                         )
                         candidate_confirmation = _run_benchmark(
                             base_url, candidate_path,
                             f"Luma-evolution-candidate-confirmation-{number:04d}",
-                            thinking_budget, candidate_confirmation_path, suite="conversation",
+                            thinking_budget, candidate_confirmation_path, suite=suite,
                         )
                         baseline_for_assessment = _aggregate_confirmation_reports(
                             [baseline_cycle_report, baseline_confirmation]
@@ -1991,8 +2010,8 @@ def run(
                             [candidate_report, candidate_confirmation]
                         )
                         # Save the paired baseline even when the candidate loses.
-                        _save_best(active_prompt, baseline_for_assessment)
-                        _sync_dashboard_baseline(store, baseline_for_assessment)
+                        _save_best(active_prompt, baseline_for_assessment, suite=suite)
+                        _sync_dashboard_baseline(store, baseline_for_assessment) if suite == "conversation" else None
                         best_report = baseline_for_assessment
                     incompatibility = _report_incompatibility_reason(
                         baseline_for_assessment, candidate_report
@@ -2020,8 +2039,9 @@ def run(
                 candidate_metrics = _metrics(candidate_report)
                 # Keep the most recently measured active prompt as the fallback
                 # baseline when the candidate is rejected or inconclusive.
-                _save_best(active_prompt, baseline_for_assessment)
-                _sync_dashboard_baseline(store, baseline_for_assessment)
+                _save_best(active_prompt, baseline_for_assessment, suite=suite)
+                if suite == "conversation":
+                    _sync_dashboard_baseline(store, baseline_for_assessment)
                 best_report = baseline_for_assessment
                 decision = assessment["suggested_state"]
                 summary = (
@@ -2054,7 +2074,7 @@ def run(
                 if decision == "accepted":
                     _set_status(stage="promoting", message="Melhoria comprovada; promovendo prompt validado.", current_cycle=number)
                     _atomic_text(ACTIVE_PROMPT, proposal["rules"])
-                    _save_best(proposal["rules"], candidate_report)
+                    _save_best(proposal["rules"], candidate_report, suite=suite)
                     _sync_dashboard_baseline(store, candidate_report)
                     active_prompt = proposal["rules"]
                     best_report = candidate_report
