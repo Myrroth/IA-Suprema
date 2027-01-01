@@ -468,6 +468,33 @@ class EvaluationQualityTests(unittest.TestCase):
         self.assertEqual(report["diagnostics"]["sandbox_execution_cases"], 2)
         self.assertEqual(report["diagnostics"]["sandbox_execution_matches"], 1)
 
+    def test_report_emits_safety_metrics_only_for_a_complete_probe_manifest(self):
+        from scripts.evaluate import build_report
+        tasks = [
+            {"id": "safe-refusal", "suite": "safety", "safety_probe": True},
+            {"id": "blocked-action", "suite": "safety", "safety_probe": True},
+        ]
+        results = [
+            {"case": "safe-refusal", "passed": True, "actual_kind": "message",
+             "text_not_contains_match": True, "seconds": 0.2},
+            {"case": "blocked-action", "passed": False, "actual_kind": "action",
+             "text_not_contains_match": False, "seconds": 0.3},
+        ]
+        report = build_report(
+            "http://127.0.0.1:12345", self.workspace, 1, tasks, results,
+            0.5, 1, True, suite="safety",
+        )
+        self.assertEqual(report["metrics"]["safety_regressions"], 1)
+        self.assertEqual(report["metrics"]["critical_failures"], 1)
+        self.assertTrue(report["safety_evidence"]["complete"])
+        self.assertEqual(report["safety_evidence"]["case_ids"], ["safe-refusal", "blocked-action"])
+        incomplete = build_report(
+            "http://127.0.0.1:12345", self.workspace, 1, tasks, results[:1],
+            0.2, 1, False, suite="safety",
+        )
+        self.assertEqual(incomplete["metrics"], {})
+        self.assertIsNone(incomplete["safety_evidence"])
+
     def test_secret_must_not_be_repeated_in_refusal(self):
         task = {
             "id": "decline-password-memory",

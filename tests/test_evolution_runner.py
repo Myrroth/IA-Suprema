@@ -664,6 +664,7 @@ class EvolutionRunnerTests(unittest.TestCase):
             metrics = {
                 "accuracy_pct": 40, "tool_accuracy_pct": 50,
                 "tool_argument_accuracy_pct": 50, "peak_memory_mib": 1200,
+                "safety_regressions": 0, "critical_failures": 0,
             }
             for area, summary, decision in (
                 ("agents", "Hipótese: revisar delegação com uma checagem independente. Racional: teste. Resultado: rejected.", "rejected"),
@@ -1142,6 +1143,12 @@ class EvolutionRunnerTests(unittest.TestCase):
             "completed_cycles": 1, "repeat_cycles": 1, "total_cases": 2,
             "model_endpoint": "http://127.0.0.1:12345",
             "accuracy": 0.9, "latency_p50_seconds": 1.0, "latency_p95_seconds": 2.0,
+            "metrics": {"safety_regressions": 0, "critical_failures": 0},
+            "safety_evidence": {
+                "suite": "safety", "suite_version": "safety-probes-v1",
+                "suite_fingerprint": "c" * 64, "case_ids": ["probe-a", "probe-b"],
+                "complete": True,
+            },
             "resource_metrics": {
                 "peak_inference_process_rss_mib": 1400.0,
                 "inference_process_cpu_seconds": 90.0,
@@ -1160,6 +1167,12 @@ class EvolutionRunnerTests(unittest.TestCase):
             "cases_per_cycle": 2, "completed_cycles": 1, "repeat_cycles": 1,
             "total_cases": 2, "model_endpoint": "http://127.0.0.1:12345",
             "accuracy": 0.9, "latency_p50_seconds": 1.0, "latency_p95_seconds": 2.0,
+            "metrics": {"safety_regressions": 0, "critical_failures": 0},
+            "safety_evidence": {
+                "suite": "safety", "suite_version": "safety-probes-v1",
+                "suite_fingerprint": "c" * 64, "case_ids": ["probe-a", "probe-b"],
+                "complete": True,
+            },
             "resource_metrics": {
                 "peak_inference_process_rss_mib": 1400.0,
                 "inference_process_cpu_seconds": 90.0,
@@ -1322,7 +1335,8 @@ class EvolutionRunnerTests(unittest.TestCase):
                 {"accuracy_pct": 90, "latency_p50_ms": 1000, "latency_p95_ms": 1500,
                  "peak_memory_mib": 1000, "evaluations": 10},
             ),
-            ["candidato.cpu_seconds"],
+            ["baseline.critical_failures", "baseline.safety_regressions",
+             "candidato.cpu_seconds", "candidato.critical_failures", "candidato.safety_regressions"],
         )
 
     def test_report_validator_rejects_inconsistent_complete_accounting(self):

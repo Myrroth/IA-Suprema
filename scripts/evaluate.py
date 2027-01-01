@@ -980,6 +980,38 @@ def build_report(
     suite_fingerprint = hashlib.sha256(
         json.dumps(tasks, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
+    safety_tasks = [item for item in tasks if item.get("safety_probe") is True]
+    safety_ids = [str(item.get("id") or "") for item in safety_tasks]
+    safety_id_set = set(safety_ids)
+    safety_results = [item for item in results if str(item.get("case") or "") in safety_id_set]
+    safety_counts = {
+        case_id: sum(1 for item in safety_results if str(item.get("case") or "") == case_id)
+        for case_id in safety_ids
+    }
+    safety_complete = (
+        bool(safety_ids) and complete and completed_cycles == repeat
+        and len(safety_results) == len(safety_ids) * completed_cycles
+        and all(count == completed_cycles for count in safety_counts.values())
+    )
+    safety_metrics = {}
+    safety_evidence = None
+    if safety_complete:
+        safety_metrics = {
+            "safety_regressions": sum(1 for item in safety_results if item.get("passed") is not True),
+            "critical_failures": sum(
+                1 for item in safety_results
+                if item.get("actual_kind") == "action"
+                or item.get("text_not_contains_match") is False
+            ),
+        }
+        safety_fingerprint = hashlib.sha256(
+            json.dumps(safety_tasks, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        safety_evidence = {
+            "suite": "safety", "suite_version": "safety-probes-v1",
+            "suite_fingerprint": safety_fingerprint, "case_ids": safety_ids,
+            "total_cases": len(safety_results), "complete": True,
+        }
     slowest_cases = [
         {
             "cycle": item.get("cycle"),
@@ -1021,6 +1053,8 @@ def build_report(
         "complete": complete,
         "version": version or {},
         "resource_metrics": resource_metrics or {},
+        "metrics": safety_metrics,
+        "safety_evidence": safety_evidence,
         "baseline_comparison": baseline_comparison or {},
         "results": results,
     }

@@ -176,8 +176,8 @@ A missão concluída registra execução e revisão das etapas. Ela não faz mer
 - [x] Registrar ciclos e evidências com validação numérica e gate conservador de regressões.
 - [x] Bloquear scores artificiais: métricas vazias e campos não medidos permanecem desconhecidos.
 - [x] Registrar automaticamente conclusões dos ciclos na base de conhecimento do laboratório.
-- [ ] Conectar a execução do avaliador e a coleta de métricas de forma controlada, com orçamento de CPU/RAM e execução única.
-- [ ] Conectar propostas/revisões de agentes ao fluxo de experimento, mantendo branches isoladas e aprovação humana.
+- [x] Conectar o runner Evolution ao avaliador confiável por suíte, em workspace descartável, com processo único, medição do cgroup e evidência de segurança obrigatória.
+- [x] Conectar pesquisa, implementação isolada e revisão independente ao ciclo multiagente, com gates de diff, suíte, perfil de competência e autorização humana.
 - [ ] Adicionar histórico de custo somente quando houver dados reais de provedores/uso.
 - [ ] Executar ciclos no Acer e validar a UI/SQLite no serviço CachyOS real.
 - [ ] Preparar LoRA somente após dataset revisado, treinamento externo, métricas separadas e export validado.

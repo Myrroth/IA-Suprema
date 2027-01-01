@@ -95,8 +95,10 @@ public class LumaAccessibilityService extends AccessibilityService {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) throw new IllegalStateException("Não há janela acessível ativa.");
         AccessibilityNodeInfo focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
-        if (focused == null || !focused.isEditable() || !focused.isEnabled()) {
-            throw new IllegalStateException("Nenhum campo de texto editável está focado.");
+        if (focused == null || !AccessibilityContentPolicy.canType(
+                focused.isEditable(), focused.isEnabled(), focused.isPassword())) {
+            throw new IllegalStateException(
+                    "O campo focado não é editável, está desabilitado ou é protegido por senha.");
         }
         Bundle bundle = new Bundle();
         bundle.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
@@ -116,15 +118,15 @@ public class LumaAccessibilityService extends AccessibilityService {
 
     private void collectVisibleText(AccessibilityNodeInfo node, JSONArray items, int depth) throws Exception {
         if (node == null || depth > 20 || items.length() >= 150) return;
-        if (node.isVisibleToUser()) {
+        if (AccessibilityContentPolicy.canExposeText(node.isVisibleToUser(), node.isPassword())) {
             CharSequence text = node.getText();
             CharSequence description = node.getContentDescription();
-            String value = text == null ? "" : text.toString().trim();
-            String desc = description == null ? "" : description.toString().trim();
+            String value = AccessibilityContentPolicy.safeText(text, false, 500);
+            String desc = AccessibilityContentPolicy.safeText(description, false, 500);
             if (!value.isEmpty() || !desc.isEmpty()) {
                 items.put(new JSONObject()
-                        .put("text", value.substring(0, Math.min(value.length(), 500)))
-                        .put("description", desc.substring(0, Math.min(desc.length(), 500)))
+                        .put("text", value)
+                        .put("description", desc)
                         .put("class", String.valueOf(node.getClassName())));
             }
         }

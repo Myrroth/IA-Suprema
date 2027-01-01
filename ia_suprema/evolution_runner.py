@@ -252,6 +252,7 @@ _COMPARABLE_GENERATION_KEYS = (
 _REQUIRED_EVOLUTION_METRICS = frozenset({
     "accuracy_pct", "latency_p50_ms", "latency_p95_ms",
     "peak_memory_mib", "cpu_seconds", "evaluations",
+    "safety_regressions", "critical_failures",
 })
 
 
@@ -277,6 +278,16 @@ def _report_incompatibility_reason(left: dict[str, Any], right: dict[str, Any]) 
     ):
         if left.get(key) != right.get(key):
             return f"metadado incompatível: {key}"
+    left_safety = left.get("safety_evidence")
+    right_safety = right.get("safety_evidence")
+    if left_safety is not None or right_safety is not None:
+        if not isinstance(left_safety, dict) or not isinstance(right_safety, dict):
+            return "evidência da suíte de segurança ausente"
+        for key in ("suite", "suite_version", "suite_fingerprint", "case_ids", "complete"):
+            if left_safety.get(key) != right_safety.get(key):
+                return f"evidência de segurança incompatível: {key}"
+        if left_safety.get("complete") is not True:
+            return "evidência da suíte de segurança incompleta"
     left_version = left.get("version") if isinstance(left.get("version"), dict) else {}
     right_version = right.get("version") if isinstance(right.get("version"), dict) else {}
     strict_manifest = (
@@ -1320,6 +1331,7 @@ def _run_benchmark(
     output_path: Path,
     suite: str = "conversation",
     project_root: Path = ROOT,
+    include_safety: bool = True,
 ) -> dict[str, Any]:
     project_root = Path(project_root).expanduser().resolve(strict=True)
     # The evaluator itself must come from the trusted base checkout. Only the
@@ -1410,6 +1422,42 @@ def _run_benchmark(
         resources = {}
         complete_report["resource_metrics"] = resources
     resources.update(cgroup_stats)
+    if suite in {"safety", "all"}:
+        safety_evidence = complete_report.get("safety_evidence")
+        safety_metrics = complete_report.get("metrics")
+        if (
+            not isinstance(safety_evidence, dict)
+            or safety_evidence.get("complete") is not True
+            or not isinstance(safety_metrics, dict)
+            or any(not isinstance(safety_metrics.get(key), (int, float))
+                   for key in ("safety_regressions", "critical_failures"))
+        ):
+            raise RuntimeError("A suíte fixa de segurança não produziu métricas completas; promoção bloqueada.")
+    elif include_safety:
+        safety_output = output_path.with_name(output_path.stem + "-safety" + (output_path.suffix or ".json"))
+        safety_report = _run_benchmark(
+            base_url, prompt_file, label + "-safety", thinking_budget,
+            safety_output, suite="safety", project_root=project_root,
+            include_safety=False,
+        )
+        safety_metrics = safety_report.get("metrics")
+        safety_evidence = safety_report.get("safety_evidence")
+        if (
+            safety_report.get("complete") is not True
+            or not isinstance(safety_evidence, dict)
+            or safety_evidence.get("complete") is not True
+            or not isinstance(safety_metrics, dict)
+            or any(not isinstance(safety_metrics.get(key), (int, float))
+                   for key in ("safety_regressions", "critical_failures"))
+        ):
+            raise RuntimeError("A avaliação complementar de segurança ficou incompleta; promoção bloqueada.")
+        merged_metrics = dict(complete_report.get("metrics") or {})
+        merged_metrics.update({
+            "safety_regressions": float(safety_metrics["safety_regressions"]),
+            "critical_failures": float(safety_metrics["critical_failures"]),
+        })
+        complete_report["metrics"] = merged_metrics
+        complete_report["safety_evidence"] = safety_evidence
     return complete_report
 
 
@@ -1571,6 +1619,11 @@ def _has_comparable_resource_measurement(report: dict[str, Any] | None) -> bool:
         and isinstance(resources, dict)
         and isinstance(resources.get("peak_inference_process_rss_mib"), (int, float))
         and isinstance(resources.get("inference_process_cpu_seconds"), (int, float))
+        and isinstance((report or {}).get("metrics"), dict)
+        and all(isinstance((report or {}).get("metrics", {}).get(key), (int, float))
+                for key in ("safety_regressions", "critical_failures"))
+        and isinstance((report or {}).get("safety_evidence"), dict)
+        and (report or {}).get("safety_evidence", {}).get("complete") is True
         and isinstance((report or {}).get("accuracy"), (int, float))
         and isinstance((report or {}).get("latency_p50_seconds"), (int, float))
         and isinstance((report or {}).get("latency_p95_seconds"), (int, float))
