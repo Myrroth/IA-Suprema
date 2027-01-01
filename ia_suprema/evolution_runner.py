@@ -860,7 +860,7 @@ def _case_delta(baseline: dict[str, Any], candidate: dict[str, Any], metric: str
 
 
 def _needs_confirmation(baseline: dict[str, Any], candidate: dict[str, Any]) -> bool:
-    """Repeat borderline results and strong overall gains with at most one secondary-case regression."""
+    """Confirm only a plausible quality gain, never a neutral or regressing result."""
     if baseline.get("complete") is not True or candidate.get("complete") is not True:
         return False
     if not int(baseline.get("total_cases") or 0) or not int(candidate.get("total_cases") or 0):
@@ -877,10 +877,16 @@ def _needs_confirmation(baseline: dict[str, Any], candidate: dict[str, Any]) -> 
             _case_delta(baseline, candidate, "tool_argument_accuracy_pct", "action_cases"),
         ) if delta is not None
     ]
-    near_baseline = abs(overall_delta) <= 1.01 and all(abs(delta) <= 1.01 for delta in secondary_deltas)
+    quality_deltas = [overall_delta, *secondary_deltas]
+    # A tie or any quality regression is not a promotion candidate and should
+    # be rejected/inconclusive after the first benchmark pair, without reruns.
+    near_baseline_gain = (
+        any(delta > 0 for delta in quality_deltas)
+        and all(0 <= delta <= 1.01 for delta in quality_deltas)
+    )
     secondary_regression_cases = sum(abs(delta) for delta in secondary_deltas if delta < 0)
     promising_mixed_gain = overall_delta >= 2.0 and secondary_regression_cases <= 1.01
-    if not (near_baseline or promising_mixed_gain):
+    if not (near_baseline_gain or promising_mixed_gain):
         return False
 
     metrics_before, metrics_after = _metrics(baseline), _metrics(candidate)
@@ -893,6 +899,14 @@ def _needs_confirmation(baseline: dict[str, Any], candidate: dict[str, Any]) -> 
     # Large latency/CPU spikes with otherwise promising quality require a paired
     # rerun. Only an already unsafe memory peak blocks confirmation outright.
     return True
+
+
+def _needs_fresh_single_run_baseline(report: dict[str, Any]) -> bool:
+    """Aggregated two-run baselines must be refreshed before comparing a one-run candidate."""
+    return (
+        int(report.get("repeat_cycles") or 0) != 1
+        or int(report.get("completed_cycles") or 0) != 1
+    )
 
 
 def _aggregate_confirmation_reports(reports: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1172,6 +1186,9 @@ def _run_benchmark(
 ) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="luma-evolution-eval-") as workspace_name:
         workspace = Path(workspace_name)
+        # Never accept a stale complete report after a failed/aborted subprocess.
+        output_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        output_path.unlink(missing_ok=True)
         command = [
             sys.executable, str(ROOT / "scripts" / "evaluate.py"),
             "--base-url", base_url,
@@ -1194,8 +1211,29 @@ def _run_benchmark(
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE, text=True,
         )
+        stderr_lines: list[str] = []
+        deadline = time.monotonic() + 3600
         try:
-            _, stderr = child.communicate(timeout=3600)
+            # Stream evaluator progress instead of hiding it in communicate() until
+            # all ten model calls finish. This keeps the web status useful during
+            # long CPU-only inference runs.
+            while True:
+                if time.monotonic() >= deadline:
+                    raise subprocess.TimeoutExpired(command, timeout=3600)
+                line = child.stderr.readline() if child.stderr is not None else ""
+                if line:
+                    stderr_lines.append(line)
+                    if len(stderr_lines) > 200:
+                        del stderr_lines[:-200]
+                    if line.startswith("Progresso:"):
+                        _set_status(
+                            message=f"{label}: {line.strip()}",
+                        )
+                elif child.poll() is not None:
+                    break
+                else:
+                    time.sleep(0.05)
+            child.wait(timeout=max(0.1, deadline - time.monotonic()))
         except (subprocess.TimeoutExpired, KeyboardInterrupt):
             child.terminate()
             try:
@@ -1205,6 +1243,7 @@ def _run_benchmark(
                 child.wait(timeout=4)
             raise
     report = _read_json(output_path)
+    stderr = "".join(stderr_lines)
     return _require_complete_benchmark_report(child.returncode, stderr, report)
 
 
@@ -1530,17 +1569,29 @@ def run(
                     )
                     continue
                 _atomic_text(candidate_path, proposal["rules"])
-                baseline_cycle_path = EVOLUTION_DIR / "reports" / f"cycle-{number:04d}-baseline.json"
+                baseline_cycle_report = best_report
+                if _needs_fresh_single_run_baseline(baseline_cycle_report):
+                    baseline_cycle_path = (
+                        EVOLUTION_DIR / "reports" / f"cycle-{number:04d}-baseline.json"
+                    )
+                    _set_status(
+                        stage="evaluating",
+                        message=(
+                            "Atualizando a baseline: a versão ativa veio de execuções repetidas "
+                            "e precisa de uma referência de uma execução."
+                        ),
+                        current_cycle=number,
+                    )
+                    baseline_cycle_report = _run_benchmark(
+                        base_url,
+                        ACTIVE_PROMPT if ACTIVE_PROMPT.exists() else None,
+                        f"Luma-evolution-baseline-{number:04d}",
+                        thinking_budget, baseline_cycle_path, suite="conversation",
+                    )
                 _set_status(
                     stage="evaluating",
-                    message="Medindo a versão ativa e o candidato com o mesmo modelo e manifesto.",
+                    message="Executando o candidato contra a baseline já medida.",
                     current_cycle=number,
-                )
-                baseline_cycle_report = _run_benchmark(
-                    base_url,
-                    ACTIVE_PROMPT if ACTIVE_PROMPT.exists() else None,
-                    f"Luma-evolution-baseline-{number:04d}",
-                    thinking_budget, baseline_cycle_path, suite="conversation",
                 )
                 candidate_report = _run_benchmark(
                     base_url, candidate_path,
@@ -1549,14 +1600,16 @@ def run(
                 )
                 confirmation_used = False
                 baseline_for_assessment = baseline_cycle_report
-                incompatibility = _report_incompatibility_reason(best_report, candidate_report)
+                incompatibility = _report_incompatibility_reason(
+                    baseline_cycle_report, candidate_report
+                )
                 if incompatibility:
                     assessment = {
                         "suggested_state": "inconclusive",
                         "reasons": ["Benchmarks incomparáveis: " + incompatibility + "."],
                     }
                 else:
-                    if _needs_confirmation(best_report, candidate_report):
+                    if _needs_confirmation(baseline_cycle_report, candidate_report):
                         confirmation_used = True
                         baseline_confirmation_path = (
                             EVOLUTION_DIR / "reports" / f"cycle-{number:04d}-baseline-confirmation.json"
