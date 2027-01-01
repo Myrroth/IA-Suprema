@@ -108,6 +108,7 @@ A ponte da TUI usa rotas separadas com token interno, aceita somente loopback e 
 - `GET /api/internal/luma/agents` (somente IDs com conector ACP/Codex e rankings agregados por pesquisa, programação e testes; não expõe comandos nem credenciais)
 - `POST /api/internal/luma/tasks`
 - `GET /api/internal/luma/tasks/{id}`
+- `POST /api/internal/luma/tasks/{id}/cancel` (cancela somente a tarefa delegada selecionada e resolve permissões pendentes como recusadas)
 - `POST /api/internal/luma/tasks/{id}/merge` (após autorização Y na TUI; o BrainService valida novamente o estado do workspace)
 
 O token fica em `~/.config/ia-suprema/luma-internal-token`, com diretório 0700 e arquivo 0600. Não copie nem compartilhe esse token.
@@ -152,5 +153,5 @@ O timeout HTTP do llama.cpp permanece em 180 segundos; não é aumentado para ma
 
 O launcher de terminal e o serviço web devem compartilhar `ia-suprema.slice`, com `MemoryHigh=3584M`, `MemoryMax=4G` e `MemorySwapMax=0`. Não configure limites independentes de 4 GiB para os dois serviços sem um limite no slice pai, pois isso permitiria que os tetos se somassem.
 
-O Evolution Engine usa a ponte interna para coordenar pesquisa, implementação e revisão. As tarefas são aguardadas uma de cada vez, com máximo de um agente ativo nesse fluxo; o Cérebro mantém seu limite geral de duas execuções simultâneas. Pedidos de permissão do protocolo continuam sujeitos ao mecanismo normal de autorização. O worker não concede permissões, não integra branches e não publica alterações. O histórico de resultados verificados do Cérebro é agregado por categoria para priorizar agentes, sem tratar apenas uma CLI instalada como prova de autenticação.
+O Evolution Engine usa a ponte interna para coordenar pesquisa, implementação e revisão. A ponte exige HTTPS verificado, endereço loopback, token pertencente ao usuário e arquivo com permissões 0600. A rota de cancelamento permite encerrar uma tarefa ACP/Codex ao parar o ciclo ou exceder o prazo; permissões pendentes são recusadas e uma tarefa que concluiu naturalmente mantém seu estado terminal real. As tarefas são aguardadas uma de cada vez, com máximo de um agente ativo nesse fluxo; o Cérebro mantém seu limite geral de duas execuções simultâneas. Pedidos de permissão do protocolo continuam sujeitos ao mecanismo normal de autorização. O worker não concede permissões, não integra branches e não publica alterações. O histórico de resultados verificados do Cérebro é agregado por categoria para priorizar agentes, sem tratar apenas uma CLI instalada como prova de autenticação.
 
