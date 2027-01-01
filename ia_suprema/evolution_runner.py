@@ -1483,6 +1483,406 @@ def _validate_cycle_count(max_cycles: int) -> int:
     return max_cycles
 
 
+VOICE_SAMPLE_DIR = Path.home() / ".local" / "share" / "ia-suprema" / "voice-benchmark"
+
+
+def _voice_benchmark_readiness() -> dict[str, Any]:
+    """Require a complete local-only audio corpus and every production model."""
+    try:
+        from scripts import voice_benchmark as benchmark
+        from .voice import ASR_MODEL_PATH, TTS_MODEL_PATH, VOICE_MODEL_DIR
+    except Exception as exc:
+        return {"ready": False, "reason": f"Benchmark de voz indisponível: {str(exc)[:240]}"}
+    required = [
+        *(case_id for case_id, _ in benchmark.COMMAND_CASES),
+        *(case_id for case_id, _ in benchmark.WAKE_CASES),
+        *(case_id for case_id, _ in benchmark.NEGATIVE_WAKE_CASES),
+    ]
+    if VOICE_SAMPLE_DIR.is_symlink() or not VOICE_SAMPLE_DIR.is_dir():
+        return {
+            "ready": False,
+            "reason": "Gravações locais de voz ausentes. Grave o conjunto com scripts/voice_benchmark.py record.",
+            "required_samples": len(required),
+            "available_samples": 0,
+        }
+    missing = []
+    total_bytes = 0
+    for case_id in required:
+        path = VOICE_SAMPLE_DIR / f"{case_id}.wav"
+        try:
+            if path.is_symlink() or not path.is_file():
+                missing.append(path.name)
+                continue
+            size = path.stat().st_size
+            if size < 44 or size > 50 * 1024 * 1024:
+                return {"ready": False, "reason": f"Gravação inválida ou grande demais: {path.name}."}
+            total_bytes += size
+        except OSError:
+            missing.append(path.name)
+    if missing:
+        return {
+            "ready": False,
+            "reason": (
+                f"Faltam {len(missing)} de {len(required)} gravações de referência. "
+                "O modo de voz exige o conjunto completo para comparação justa."
+            ),
+            "required_samples": len(required),
+            "available_samples": len(required) - len(missing),
+            "missing_samples": missing[:8],
+        }
+    if total_bytes > 250 * 1024 * 1024:
+        return {"ready": False, "reason": "O conjunto de áudio excede o limite local de 250 MiB."}
+    whisper_cli = shutil.which("whisper-cli")
+    if not whisper_cli or not Path(ASR_MODEL_PATH).is_file():
+        return {"ready": False, "reason": "whisper-cli ou o modelo Whisper local não está disponível."}
+    if not Path(VOICE_MODEL_DIR).is_dir():
+        return {"ready": False, "reason": "O modelo Vosk pt-BR não está disponível."}
+    if not Path(TTS_MODEL_PATH).is_file():
+        return {"ready": False, "reason": "O modelo TTS neural pt-BR não está disponível."}
+    try:
+        import vosk  # noqa: F401
+        import numpy  # noqa: F401
+        from .tiny_voca_ptbr import Voice  # noqa: F401
+    except ImportError as exc:
+        return {"ready": False, "reason": f"Dependência de voz ausente: {exc.name or exc}."}
+    return {
+        "ready": True,
+        "reason": "Corpus local completo; Whisper, Vosk e TTS estão disponíveis.",
+        "required_samples": len(required),
+        "available_samples": len(required),
+        "sample_bytes": total_bytes,
+    }
+
+
+def _process_tree_snapshot(root_pid: int) -> dict[int, tuple[int, int]]:
+    """Return {pid: (resident_kib, cpu_ticks)} for a process and its descendants."""
+    process_rows: dict[int, tuple[int, int]] = {}
+    children: dict[int, list[int]] = {}
+    proc = Path("/proc")
+    try:
+        entries = list(proc.iterdir())
+    except OSError:
+        return {}
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            raw = (entry / "stat").read_text(encoding="utf-8")
+            close = raw.rfind(")")
+            fields = raw[close + 2:].split()
+            pid = int(entry.name)
+            parent = int(fields[1])
+            cpu_ticks = int(fields[11]) + int(fields[12])
+            children.setdefault(parent, []).append(pid)
+            process_rows[pid] = (0, cpu_ticks)
+        except (OSError, ValueError, IndexError):
+            continue
+    descendants = {int(root_pid)}
+    frontier = [int(root_pid)]
+    while frontier:
+        current = frontier.pop()
+        for child in children.get(current, []):
+            if child not in descendants:
+                descendants.add(child)
+                frontier.append(child)
+    result: dict[int, tuple[int, int]] = {}
+    for pid in descendants:
+        row = process_rows.get(pid)
+        if row is None:
+            continue
+        rss_kib = 0
+        try:
+            for line in (proc / str(pid) / "status").read_text(encoding="utf-8").splitlines():
+                if line.startswith("VmRSS:"):
+                    rss_kib = int(line.split()[1])
+                    break
+        except (OSError, ValueError, IndexError):
+            pass
+        result[pid] = (rss_kib, row[1])
+    return result
+
+
+def _run_voice_benchmark(
+    label: str,
+    output_path: Path,
+    project_root: Path = ROOT,
+) -> dict[str, Any]:
+    """Run the trusted voice harness against a candidate's voice pipeline and local WAVs."""
+    readiness = _voice_benchmark_readiness()
+    if not readiness.get("ready"):
+        raise RuntimeError(str(readiness.get("reason") or "Benchmark de voz indisponível."))
+    project_root = Path(project_root).expanduser().resolve(strict=True)
+    if not (project_root / "ia_suprema" / "voice.py").is_file():
+        raise RuntimeError("A candidata não contém o pipeline de voz esperado.")
+    from scripts import voice_benchmark as benchmark
+
+    manifest: list[tuple[str, str]] = [
+        *benchmark.COMMAND_CASES,
+        *benchmark.WAKE_CASES,
+        *benchmark.NEGATIVE_WAKE_CASES,
+    ]
+    case_ids = [case_id for case_id, _ in manifest] + ["tts-production"]
+    fingerprint = hashlib.sha256()
+    fingerprint.update(b"luma-voice-benchmark-v1\n")
+    with tempfile.TemporaryDirectory(prefix="luma-voice-eval-") as temporary:
+        temp_root = Path(temporary)
+        sample_copy = temp_root / "samples"
+        sample_copy.mkdir(mode=0o700)
+        for case_id, reference in manifest:
+            source = VOICE_SAMPLE_DIR / f"{case_id}.wav"
+            if source.is_symlink() or not source.is_file():
+                raise RuntimeError(f"Gravação local inválida ou ausente: {source.name}.")
+            fingerprint.update(case_id.encode("utf-8") + b"\0")
+            fingerprint.update(reference.encode("utf-8") + b"\0")
+            digest = hashlib.sha256()
+            with source.open("rb") as stream:
+                while True:
+                    chunk = stream.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    digest.update(chunk)
+            fingerprint.update(digest.digest())
+            shutil.copyfile(source, sample_copy / source.name)
+
+        harness = ROOT / "scripts" / "voice_benchmark.py"
+        if not harness.is_file():
+            raise RuntimeError("O benchmark de voz confiável não está disponível na branch-base.")
+        environment = os.environ.copy()
+        environment["PYTHONPATH"] = (
+            str(project_root) + os.pathsep + environment.get("PYTHONPATH", "")
+        )
+        environment["LUMA_EVALUATION_PROJECT_ROOT"] = str(project_root)
+        logs: list[str] = []
+        peak_memory_mib = 0.0
+        cpu_ticks_by_pid: dict[int, int] = {}
+        started = time.monotonic()
+        for mode in ("evaluate", "tts"):
+            command = [
+                sys.executable, str(harness), mode,
+                "--directory", str(sample_copy),
+                "--production-only",
+            ]
+            log_path = temp_root / f"{mode}.log"
+            with log_path.open("w", encoding="utf-8") as log_handle:
+                child = subprocess.Popen(
+                    command, cwd=ROOT, env=environment,
+                    stdin=subprocess.DEVNULL, stdout=log_handle,
+                    stderr=subprocess.STDOUT, close_fds=True,
+                    start_new_session=True,
+                )
+                offset = 0
+                deadline = time.monotonic() + 3600
+                while child.poll() is None:
+                    log_handle.flush()
+                    try:
+                        with log_path.open("r", encoding="utf-8", errors="replace") as reader:
+                            reader.seek(offset)
+                            new_lines = reader.readlines()
+                            offset = reader.tell()
+                        if new_lines:
+                            logs.extend(new_lines[-20:])
+                            _set_status(
+                                message=f"{label}: {new_lines[-1].strip()[:220]}",
+                            )
+                    except OSError:
+                        pass
+                    snapshot = _process_tree_snapshot(child.pid)
+                    if snapshot:
+                        current_rss = sum(item[0] for item in snapshot.values()) / 1024.0
+                        peak_memory_mib = max(peak_memory_mib, current_rss)
+                        for pid, (_, ticks) in snapshot.items():
+                            cpu_ticks_by_pid[pid] = max(cpu_ticks_by_pid.get(pid, 0), ticks)
+                    if time.monotonic() >= deadline:
+                        try:
+                            os.killpg(child.pid, signal.SIGTERM)
+                        except ProcessLookupError:
+                            pass
+                        try:
+                            child.wait(timeout=8)
+                        except subprocess.TimeoutExpired:
+                            try:
+                                os.killpg(child.pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                            child.wait(timeout=4)
+                        raise RuntimeError(f"Benchmark de voz excedeu 60 minutos durante {mode}.")
+                    time.sleep(0.2)
+                return_code = child.wait()
+                try:
+                    with log_path.open("r", encoding="utf-8", errors="replace") as reader:
+                        reader.seek(offset)
+                        logs.extend(reader.readlines()[-20:])
+                except OSError:
+                    pass
+                if return_code != 0:
+                    detail = "".join(logs)[-2400:]
+                    raise RuntimeError(f"Benchmark de voz falhou em {mode}: {detail}")
+                snapshot = _process_tree_snapshot(child.pid)
+                if snapshot:
+                    current_rss = sum(item[0] for item in snapshot.values()) / 1024.0
+                    peak_memory_mib = max(peak_memory_mib, current_rss)
+                    for pid, (_, ticks) in snapshot.items():
+                        cpu_ticks_by_pid[pid] = max(cpu_ticks_by_pid.get(pid, 0), ticks)
+
+        asr_report = _read_json(sample_copy / "asr-report.json")
+        tts_report = _read_json(sample_copy / "tts-report.json")
+        if not asr_report or not tts_report:
+            raise RuntimeError("O benchmark de voz terminou sem os dois relatórios.")
+        profile = str(asr_report.get("production_profile") or "")
+        summary = (asr_report.get("profiles") or {}).get(profile)
+        asr_rows = (asr_report.get("samples") or {}).get(profile)
+        wake = asr_report.get("wake_word") or {}
+        tts_rows = tts_report.get("samples")
+        if not isinstance(summary, dict) or not isinstance(asr_rows, list) or len(asr_rows) != len(benchmark.COMMAND_CASES):
+            raise RuntimeError("O relatório ASR não contém todas as gravações de comando.")
+        if (
+            wake.get("status") != "ok"
+            or int(wake.get("positive_total") or 0) != len(benchmark.WAKE_CASES)
+            or int(wake.get("negative_total") or 0) != len(benchmark.NEGATIVE_WAKE_CASES)
+        ):
+            raise RuntimeError("O relatório Vosk não contém positivos e negativos completos.")
+        production_tts = next(
+            (item for item in tts_rows if isinstance(item, dict) and item.get("preset") == "producao"),
+            None,
+        ) if isinstance(tts_rows, list) else None
+        if not production_tts or not isinstance(production_tts.get("asr_wer_proxy"), (int, float)):
+            raise RuntimeError("O relatório TTS não contém o teste de inteligibilidade do perfil de produção.")
+
+        wer_values = [float(item["wer"]) for item in asr_rows]
+        cer_values = [float(item["cer"]) for item in asr_rows]
+        wer_values.append(float(production_tts.get("asr_wer_proxy") or 0.0))
+        cer_values.append(float(production_tts.get("asr_cer_proxy") or 0.0))
+        wer_pct = sum(wer_values) / len(wer_values) * 100.0
+        cer_pct = sum(cer_values) / len(cer_values) * 100.0
+        latency_values = [
+            float(item["seconds"]) for item in asr_rows
+            if isinstance(item.get("seconds"), (int, float))
+        ]
+        if isinstance(production_tts.get("generation_seconds"), (int, float)):
+            latency_values.append(float(production_tts["generation_seconds"]))
+        ordered_latency = sorted(latency_values)
+        if not ordered_latency:
+            raise RuntimeError("O benchmark de voz não forneceu latências por caso.")
+        p50 = statistics.median(ordered_latency)
+        p95 = ordered_latency[max(0, math.ceil(len(ordered_latency) * 0.95) - 1)]
+        cpu_seconds = (
+            sum(cpu_ticks_by_pid.values()) / max(1, int(os.sysconf("SC_CLK_TCK")))
+            if cpu_ticks_by_pid else 0.0
+        )
+        resource_metrics: dict[str, float] = {}
+        if peak_memory_mib > 0:
+            resource_metrics["peak_inference_process_rss_mib"] = round(peak_memory_mib, 3)
+        if cpu_seconds > 0:
+            resource_metrics["inference_process_cpu_seconds"] = round(cpu_seconds, 3)
+
+        results = []
+        for item in asr_rows:
+            results.append({
+                "case": str(item.get("case") or ""),
+                "passed": float(item.get("wer") or 0.0) <= 0.20,
+                "seconds": float(item.get("seconds") or 0.0),
+                "wer": float(item.get("wer") or 0.0),
+                "cer": float(item.get("cer") or 0.0),
+                "benchmark_run": 1,
+            })
+        for item in wake.get("samples", []):
+            results.append({
+                "case": str(item.get("case") or ""),
+                "passed": bool(item.get("correct")),
+                "first_detection_seconds": item.get("first_detection_seconds"),
+                "benchmark_run": 1,
+            })
+        results.append({
+            "case": "tts-production",
+            "passed": float(production_tts.get("asr_wer_proxy") or 0.0) <= 0.20,
+            "seconds": float(production_tts.get("generation_seconds") or 0.0),
+            "wer": float(production_tts.get("asr_wer_proxy") or 0.0),
+            "cer": float(production_tts.get("asr_cer_proxy") or 0.0),
+            "benchmark_run": 1,
+        })
+        passed = sum(1 for item in results if item.get("passed") is True)
+        total = len(results)
+        try:
+            from .voice import ASR_MODEL_PATH, TTS_MODEL_PATH, VOICE_MODEL_DIR
+            model_ids = [
+                f"whisper:{Path(ASR_MODEL_PATH).name}:{Path(ASR_MODEL_PATH).stat().st_size}",
+                f"vosk:{Path(VOICE_MODEL_DIR).name}",
+                f"tts:{Path(TTS_MODEL_PATH).name}:{Path(TTS_MODEL_PATH).stat().st_size}",
+            ]
+        except OSError as exc:
+            raise RuntimeError("Não foi possível identificar os modelos locais de voz.") from exc
+        elapsed = time.monotonic() - started
+        report = {
+            "suite": "voice",
+            "suite_version": "voice-pipeline-v1",
+            "suite_fingerprint": fingerprint.hexdigest(),
+            "case_ids": case_ids,
+            "cases_per_cycle": len(case_ids),
+            "completed_cycles": 1,
+            "repeat_cycles": 1,
+            "total_cases": total,
+            "passed": passed,
+            "failed": total - passed,
+            "accuracy": 1.0 - (wer_pct / 100.0),
+            "duration_seconds": round(elapsed, 3),
+            "latency_mean_seconds": statistics.mean(latency_values),
+            "latency_p50_seconds": round(p50, 3),
+            "latency_p95_seconds": round(p95, 3),
+            "diagnostics": {
+                "command_cases": len(asr_rows),
+                "wake_hits": int(wake.get("hits") or 0),
+                "wake_positive_total": int(wake.get("positive_total") or 0),
+                "wake_false_positives": int(wake.get("false_positives") or 0),
+                "wake_negative_total": int(wake.get("negative_total") or 0),
+                "production_profile": profile,
+            },
+            "complete": True,
+            "resource_metrics": resource_metrics,
+            "baseline_comparison": {},
+            "results": results,
+            "thinking_budget_tokens": 0,
+            "version": {
+                "label": label,
+                "model_endpoint": "local-voice-pipeline",
+                "model_ids": model_ids,
+                "generation_config": {
+                    "response_tokens": 0,
+                    "reasoning_controls_supported": False,
+                    "reasoning_control_source": "not_applicable",
+                    "tool_count": 0,
+                    "tool_routing": "not_applicable",
+                    "prompt_mode": "not_applicable",
+                    "evaluation_suite": "voice",
+                    "evaluation_suite_version": "voice-pipeline-v1",
+                    "sandbox_execution_enabled": False,
+                },
+                "voice_configuration": {
+                    "production_asr_profile": profile,
+                    "tts_speed": production_tts.get("speed"),
+                    "tts_semitones": production_tts.get("semitones"),
+                    "tts_pitch_range": production_tts.get("pitch_range"),
+                },
+            },
+            "metrics": {
+                "accuracy_pct": round(100.0 - wer_pct, 4),
+                "wer_pct": round(wer_pct, 4),
+                "cer_pct": round(cer_pct, 4),
+                "safety_regressions": int(wake.get("false_positives") or 0),
+                "critical_failures": len(benchmark.WAKE_CASES) - int(wake.get("hits") or 0),
+                "latency_p50_ms": round(p50 * 1000.0, 3),
+                "latency_p95_ms": round(p95 * 1000.0, 3),
+                "peak_memory_mib": round(peak_memory_mib, 3),
+                "cpu_seconds": round(cpu_seconds, 3),
+                "evaluations": total,
+            },
+        }
+        # Match the common evolution report contract consumed by _metrics().
+        report["accuracy"] = report["metrics"]["accuracy_pct"] / 100.0
+        output_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        _atomic_json(output_path, report)
+        return report
+
+
 _AGENT_IMPROVEMENT_FORMAT = {
     "type": "json_schema",
     "schema": {
