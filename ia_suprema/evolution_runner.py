@@ -467,7 +467,7 @@ def _extract_hypothesis(content: str) -> str:
 class ProposalGenerationError(ValueError):
     """No valid proposal after bounded retries; retains auditable rejected attempts."""
 
-    def __init__(self, message: str, attempts: list[dict[str, str]]):
+    def __init__(self, message: str, attempts: list[dict[str, Any]]):
         super().__init__(message)
         self.attempts = [dict(item) for item in attempts]
 
@@ -552,8 +552,7 @@ _STRATEGY_ALIASES = {
     "conversas": "conversation", "conversational": "conversation",
     "intencao": "intent", "intencoes": "intent", "intencional": "intent",
     "deteccao": "detection", "detectar": "detection", "detect": "detection",
-    "prioridade": "priority", "priorizacao": "priority", "priorizando": "priority",
-    "prioriza": "priority", "priorizar": "priority", "antes": "before",
+    "prioridade": "priority", "antes": "before",
     "referencia": "reference", "referencias": "reference",
     "implicita": "implicit", "implicito": "implicit",
     "implicitas": "implicit", "implicitos": "implicit",
@@ -1002,7 +1001,7 @@ def _propose(
         "Limites: hypothesis até 500; rules até 900; rationale até 700; change_mechanism e success_criterion entre 12 e 180 caracteres. "
         "Responda só com um objeto JSON, sem Markdown, sem cercas de código e sem comentários.\n"
     )
-    rejected_this_round: list[dict[str, str]] = []
+    rejected_this_round: list[dict[str, Any]] = []
 
     def reject_attempt(
         attempt_number: int, reason: str, hypothesis: str = "",
