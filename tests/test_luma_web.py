@@ -261,6 +261,12 @@ class LumaWebServiceTests(unittest.TestCase):
             ("/api/brain/memory", frozenset({"GET"})), routes
         )
         self.assertIn(
+            ("/api/evolution/diagnostics", frozenset({"GET"})), routes
+        )
+        self.assertIn(
+            ("/api/internal/luma/agents/health", frozenset({"GET"})), routes
+        )
+        self.assertIn(
             ("/api/brain/memory", frozenset({"POST"})), routes
         )
         self.assertIn(
