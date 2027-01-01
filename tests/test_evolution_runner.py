@@ -722,6 +722,61 @@ class EvolutionRunnerTests(unittest.TestCase):
             previous,
         ))
 
+    def test_cycles_73_to_86_tool_routing_and_environment_prechecks_are_duplicates(self):
+        previous = [
+            {
+                "area": "tools",
+                "hypothesis": (
+                    "A seleção de ferramentas falha quando a intenção de comando não é mapeada; "
+                    "verificar o estado do ambiente e a existência do caminho antes da execução."
+                ),
+            },
+            {
+                "area": "coding",
+                "hypothesis": (
+                    "Priorizar o contexto do workspace e a estrutura de diretórios antes de buscar "
+                    "arquivos ou executar comandos de sistema."
+                ),
+            },
+        ]
+        cycle_86 = (
+            "A falha em seleção de ferramentas ocorre quando a intenção não é mapeada via "
+            "intenção de comando, pois a competência exige que o sistema verifique o estado "
+            "do ambiente antes de assumir ferramentas."
+        )
+        self.assertTrue(_repeats_previous_strategy(cycle_86, previous))
+
+    def test_tool_routing_detector_does_not_block_a_distinct_argument_extraction_strategy(self):
+        previous = [{
+            "area": "tools",
+            "hypothesis": (
+                "Mapear a intenção do usuário para a ferramenta correta e verificar "
+                "o estado do ambiente antes da execução."
+            ),
+        }]
+        distinct = (
+            "Extrair nomes de arquivos e parâmetros compostos usando exemplos contrastivos "
+            "de argumentos, sem adicionar verificações de ambiente ou pré-condições."
+        )
+        self.assertFalse(_repeats_previous_strategy(distinct, previous))
+
+    def test_model_history_warns_against_repeated_tool_routing_prechecks(self):
+        import json
+        attempts = [{
+            "area": "tools",
+            "hypothesis": (
+                "A seleção de ferramentas deve mapear a intenção de comando e verificar "
+                "o estado do ambiente, permissões e existência do workspace."
+            ),
+        }]
+        summary = _proposal_history_for_model(attempts)
+        self.assertTrue(any(
+            "mapeamento genérico de intenção" in item
+            for item in summary["mechanisms_to_avoid"]
+        ))
+        self.assertIn("mechanisms_to_avoid", summary)
+        self.assertNotIn("workspace", json.dumps(summary, ensure_ascii=False).split("instruction")[0])
+
     def test_near_baseline_and_promising_mixed_candidate_get_confirmation(self):
         baseline = {
             "complete": True, "total_cases": 42, "accuracy": 15 / 42,
