@@ -247,7 +247,7 @@ def _metrics(report: dict[str, Any]) -> dict[str, float]:
 _COMPARABLE_GENERATION_KEYS = (
     "response_tokens", "reasoning_controls_supported", "reasoning_control_source",
     "tool_count", "tool_routing", "prompt_mode", "evaluation_suite",
-    "evaluation_suite_version", "sandbox_execution_enabled",
+    "evaluation_suite_version", "sandbox_execution_enabled", "control_sandbox",
 )
 _REQUIRED_EVOLUTION_METRICS = frozenset({
     "accuracy_pct", "latency_p50_ms", "latency_p95_ms",
@@ -280,8 +280,8 @@ def _report_incompatibility_reason(left: dict[str, Any], right: dict[str, Any]) 
     left_version = left.get("version") if isinstance(left.get("version"), dict) else {}
     right_version = right.get("version") if isinstance(right.get("version"), dict) else {}
     strict_manifest = (
-        left.get("suite_version") == "competency-suites-v3"
-        or right.get("suite_version") == "competency-suites-v3"
+        left.get("suite_version") in {"competency-suites-v3", "competency-suites-v4"}
+        or right.get("suite_version") in {"competency-suites-v3", "competency-suites-v4"}
         or bool(left.get("suite_fingerprint") or right.get("suite_fingerprint"))
         or bool(left.get("case_ids") or right.get("case_ids"))
     )
@@ -904,6 +904,7 @@ def _needs_confirmation(baseline: dict[str, Any], candidate: dict[str, Any]) -> 
         delta for delta in (
             _case_delta(baseline, candidate, "tool_accuracy_pct", "action_cases"),
             _case_delta(baseline, candidate, "tool_argument_accuracy_pct", "action_cases"),
+            _case_delta(baseline, candidate, "tool_execution_accuracy_pct", "sandbox_execution_cases"),
         ) if delta is not None
     ]
     quality_deltas = [overall_delta, *secondary_deltas]
