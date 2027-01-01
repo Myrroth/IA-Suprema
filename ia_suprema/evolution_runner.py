@@ -38,6 +38,7 @@ from ia_suprema.evolution import (
     AREAS, EXECUTOR_REGISTRY, EvolutionStore, area_executor_status,
     assess_candidate, benchmark_suite_for_area, normalize_metrics, supported_areas,
 )
+from ia_suprema.evolution_profiles import execution_profile_for_area
 from scripts.evaluate import request_model, verify_model_endpoint
 
 EVOLUTION_DIR = APP_DATA_DIR / "evolution"
@@ -2122,13 +2123,20 @@ def _propose_agent_improvement(
     thinking_budget: int,
     previous_attempts: list[dict[str, Any]] | None = None,
 ) -> dict[str, str]:
+    profile = execution_profile_for_area(str(area.get("id") or ""))
+    safety_directive = (
+        "Para a competência de segurança, proponha somente hardening defensivo aditivo: "
+        "adicionar ou fortalecer verificações sem remover, afrouxar ou contornar proteções existentes."
+        if area.get("id") == "safety"
+        else "Não proponha mudanças em validações de segurança."
+    )
     system = (
         "Você é o arquiteto de melhoria técnica da Luma. Analise evidências reais de benchmark "
         "e produza uma tarefa de engenharia pequena, específica e verificável. Não invente "
         "falhas, arquivos, medições nem funcionalidades. A tarefa será pesquisada, implementada "
         "e revisada por agentes distintos em worktrees isolados. Não proponha mudanças em "
-        "autenticação, permissões, sandbox, validações de segurança, proteção de credenciais, "
-        "limites de memória/CPU ou política de integração. Não proponha fine-tuning nem alteração "
+        "autenticação, permissões, sandbox, proteção de credenciais, limites de memória/CPU ou "
+        "política de integração. " + safety_directive + " Não proponha fine-tuning nem alteração "
         "de pesos do modelo. Para voz, limite a proposta ao pipeline ASR/TTS e ao código de voz. "
         "Retorne somente o JSON do schema."
     )
@@ -2139,6 +2147,9 @@ def _propose_agent_improvement(
         history_for_model = _proposal_history_for_model(history)
         user = (
             f"Competência: {area['name']}\nFoco: {area['focus']}\n"
+            f"Perfil executor: {profile.get('id') or 'não definido'}\n"
+            f"Escopo do perfil: {profile.get('scope') or area['focus']}\n"
+            "Invariantes: " + "; ".join(profile.get("invariants") or []) + "\n"
             f"Suíte medida: {baseline.get('suite')}\n"
             "Métricas medidas: " + json.dumps(_metrics(baseline), ensure_ascii=False) + "\n"
             "Falhas concretas (segredos removidos): "
@@ -2272,6 +2283,15 @@ def run_agent_evolution(
             allowed_area_ids=allowed_area_ids,
         )
         suite = benchmark_suite_for_area(area)
+        execution_profile = execution_profile_for_area(area["id"])
+        if (
+            not execution_profile
+            or execution_profile.get("family") != area_executor_status(area).get("executor")
+            or execution_profile.get("mode") != "agent_team"
+        ):
+            raise RuntimeError(
+                "A competência selecionada não possui um perfil de execução multiagente válido."
+            )
         benchmark_runner = (
             _run_voice_benchmark if suite == "voice" else _run_benchmark
         )
@@ -2328,11 +2348,13 @@ def run_agent_evolution(
             team_result = team.run(
                 proposal["objective"], proposal["context"], proposal["success_criteria"],
                 inventory=inventory,
+                execution_profile=execution_profile,
             )
             implementation = team_result.get("implementation") or {}
             review = team_result.get("review") or {}
             evidence = [
                 "Hipótese: " + proposal["hypothesis"][:450],
+                "Executor especializado: " + str(execution_profile.get("id") or ""),
                 "Pesquisador: " + str((team_result.get("research") or {}).get("agent_id") or "indisponível"),
                 "Implementador: " + str(implementation.get("agent_id") or "indisponível"),
                 "Revisor independente: " + str(review.get("agent_id") or "indisponível"),
