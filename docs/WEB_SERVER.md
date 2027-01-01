@@ -45,10 +45,9 @@ Ative a resolução mDNS no NSS, caso o instalador do CachyOS ainda não tenha f
 
 ## Instalação e primeira execução
 
-Na raiz do clone do repositório:
+Na raiz do clone do repositório. O `run_web.sh` prepara automaticamente o ambiente Python com os extras de voz/desktop e as bibliotecas do sistema:
 
 ~~~bash
-bash scripts/prepare_web_environment.sh
 bash scripts/setup_web_tls.sh
 bash scripts/run_web.sh
 ~~~
