@@ -148,7 +148,7 @@ O histórico do EvolutionStore preserva hipóteses e conclusões aprovadas/rejei
 
 ## Limites do modo multiagente
 
-- O limite de memória do serviço web continua em `MemoryMax=4G` e `MemorySwapMax=0`; o fluxo multiagente não aumenta esses valores. O Cérebro limita concorrência a dois e o ciclo de evolução usa um agente por vez.
+- `scripts/luma.sh` e `scripts/install_web_service.sh` criam/usam o slice compartilhado `ia-suprema.slice`, com `MemoryHigh=3584M`, `MemoryMax=4G` e `MemorySwapMax=0`. O serviço web e a Luma de terminal ficam no mesmo cgroup pai; assim, inferência e CLIs locais de agentes não recebem tetos independentes que possam somar mais de 4 GiB. Reinstale/reinicie o serviço e atualize o wrapper de terminal para aplicar o slice aos processos novos. O Cérebro limita concorrência a dois e o ciclo de evolução usa um agente por vez.
 - O benchmark de código executa novamente `scripts/evaluate.py` dentro do worktree candidato; o avaliador é carregado a partir da própria candidata, não do código-base.
 - A suíte `agents` mede seleção e argumentos de ferramentas de orquestração. Ela não substitui um teste real de handshake/autenticação, que ocorre somente ao iniciar tarefas de agentes.
 - Permissão negada, agente não autenticado, timeout, diff inesperado ou falha de teste deixam o ciclo inconclusivo/recusado. Nenhum desses estados é interpretado como sucesso.
