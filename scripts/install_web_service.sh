@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
 command -v uv >/dev/null 2>&1 || { echo "Instale uv primeiro."; exit 1; }
-uv sync --extra web
+bash "$ROOT_DIR/scripts/prepare_web_environment.sh"
 PYTHON="$ROOT_DIR/.venv/bin/python"
 SERVICE_DIR="$HOME/.config/systemd/user"
 # Keep the installed terminal launcher in sync with the shared resource slice.
