@@ -12,6 +12,7 @@ from ia_suprema.evolution_runner import (
     _has_comparable_resource_measurement,
     _global_previous_attempts,
     _metrics,
+    _missing_required_metrics,
     _needs_confirmation,
     _next_area,
     _repeats_previous_strategy,
