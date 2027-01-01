@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import http.client
+import hashlib
 import json
 import math
 import os
@@ -106,7 +107,7 @@ def supports_bounded_reasoning() -> bool:
     return "--reasoning" in help_text and "--reasoning-budget" in help_text
 
 
-def verify_model_endpoint(base_url: str) -> None:
+def verify_model_endpoint(base_url: str) -> list[str]:
     """Verify the model alias, tolerating brief dropped connections before a benchmark."""
     request = urllib.request.Request(base_url.rstrip("/") + "/v1/models", method="GET")
     try:
@@ -129,6 +130,7 @@ def verify_model_endpoint(base_url: str) -> None:
     # "local" is the evaluator's logical label. llama.cpp may announce the
     # loaded GGUF path as its API model id; the server still serves its sole
     # loaded model for chat completions, so do not require a synthetic alias.
+    return announced
 
 
 def request_model(
@@ -660,10 +662,55 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
     baseline_generation = ((baseline.get("version") or {}).get("generation_config") or {})
     current_sandbox = bool(current_generation.get("sandbox_execution_enabled", False))
     baseline_sandbox = bool(baseline_generation.get("sandbox_execution_enabled", False))
+    current_fingerprint = str(current.get("suite_fingerprint") or "")
+    baseline_fingerprint = str(baseline.get("suite_fingerprint") or "")
+    current_case_ids = tuple(str(item) for item in current.get("case_ids", []) if item)
+    baseline_case_ids = tuple(str(item) for item in baseline.get("case_ids", []) if item)
+    manifest_required = (
+        current_version == "competency-suites-v3"
+        or baseline_version == "competency-suites-v3"
+    )
+    manifest_missing = manifest_required and (
+        not current_fingerprint or not baseline_fingerprint
+        or not current_case_ids or not baseline_case_ids
+    )
+    current_cases_per_cycle = current.get("cases_per_cycle")
+    baseline_cases_per_cycle = baseline.get("cases_per_cycle")
+    case_count_mismatch = (
+        current_cases_per_cycle is not None and baseline_cases_per_cycle is not None
+        and current_cases_per_cycle != baseline_cases_per_cycle
+    )
+    fingerprint_mismatch = (
+        bool(current_fingerprint or baseline_fingerprint)
+        and current_fingerprint != baseline_fingerprint
+    )
+    case_ids_mismatch = (
+        bool(current_case_ids or baseline_case_ids)
+        and current_case_ids != baseline_case_ids
+    )
+    stable_generation_keys = (
+        "response_tokens", "reasoning_controls_supported", "reasoning_control_source",
+        "tool_count", "tool_routing", "prompt_mode", "evaluation_suite",
+        "evaluation_suite_version", "sandbox_execution_enabled",
+    )
+    generation_mismatches = [
+        key for key in stable_generation_keys
+        if current_generation.get(key) != baseline_generation.get(key)
+        and (key in current_generation or key in baseline_generation)
+    ]
+    current_model_ids = tuple(sorted(str(item) for item in current.get("version", {}).get("model_ids", [])))
+    baseline_model_ids = tuple(sorted(str(item) for item in baseline.get("version", {}).get("model_ids", [])))
+    model_mismatch = bool(current_model_ids or baseline_model_ids) and current_model_ids != baseline_model_ids
     if (
         current_suite != baseline_suite
         or current_version != baseline_version
         or current_sandbox != baseline_sandbox
+        or manifest_missing
+        or fingerprint_mismatch
+        or case_ids_mismatch
+        or case_count_mismatch
+        or model_mismatch
+        or generation_mismatches
     ):
         return {
             "baseline_label": (baseline.get("version") or {}).get("label", ""),
@@ -679,7 +726,11 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
             "baseline_suite_version": baseline_version,
             "current_sandbox_execution_enabled": current_sandbox,
             "baseline_sandbox_execution_enabled": baseline_sandbox,
-            "policy": "Relatórios de suítes, versões ou modos de execução diferentes não podem ser comparados como melhoria/regressão.",
+            "current_suite_fingerprint": current_fingerprint or None,
+            "baseline_suite_fingerprint": baseline_fingerprint or None,
+            "generation_mismatches": generation_mismatches,
+            "model_mismatch": model_mismatch,
+            "policy": "Relatórios com suíte, versão, manifesto de casos, modelo ou configuração de geração diferentes não podem ser comparados como melhoria/regressão.",
         }
     metrics = (
         "accuracy", "latency_mean_seconds", "latency_p50_seconds",
@@ -798,6 +849,23 @@ def build_report(
         "sandbox_execution_cases": sum(1 for item in results if item.get("sandbox_execution", {}).get("requested")),
         "sandbox_execution_matches": sum(1 for item in results if item.get("sandbox_execution", {}).get("requested") and item.get("sandbox_execution", {}).get("succeeded") is True),
     }
+    case_ids = [str(item.get("id") or "") for item in tasks]
+    suite_fingerprint = hashlib.sha256(
+        json.dumps(tasks, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    slowest_cases = [
+        {
+            "cycle": item.get("cycle"),
+            "case": str(item.get("case") or "")[:100],
+            "seconds": round(float(item["seconds"]), 3),
+            "passed": bool(item.get("passed")),
+            "routing_source": str(item.get("routing_source") or "")[:80],
+        }
+        for item in sorted(
+            (item for item in results if isinstance(item.get("seconds"), (int, float))),
+            key=lambda item: float(item["seconds"]), reverse=True,
+        )[:5]
+    ]
     return {
         "model_endpoint": base_url,
         "workspace": str(workspace),
@@ -805,7 +873,9 @@ def build_report(
         "completed_cycles": completed_cycles,
         "thinking_budget_tokens": thinking_budget_tokens,
         "suite": suite,
-        "suite_version": "competency-suites-v2",
+        "suite_version": "competency-suites-v3",
+        "suite_fingerprint": suite_fingerprint,
+        "case_ids": case_ids,
         "cases_per_cycle": len(tasks),
         "total_cases": total,
         "passed": passed,
@@ -816,6 +886,11 @@ def build_report(
         "latency_mean_seconds": round(statistics.mean(latencies), 3) if latencies else 0.0,
         "latency_p50_seconds": round(p50, 3),
         "latency_p95_seconds": round(p95, 3),
+        "latency_diagnostics": {
+            "slowest_cases": slowest_cases,
+            "sample_count": len(latencies),
+            "p95_method": "nearest-rank-per-report",
+        },
         "complete": complete,
         "version": version or {},
         "resource_metrics": resource_metrics or {},
@@ -860,7 +935,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     workspace = Path(args.workspace).expanduser().resolve(strict=True)
     if not workspace.is_dir():
         raise ValueError("--workspace precisa ser uma pasta.")
-    verify_model_endpoint(args.base_url)
+    model_ids = verify_model_endpoint(args.base_url)
     executor, system_prompt, response_format = build_evaluation_context(workspace)
 
     all_tasks = json.loads((ROOT / "evals" / "tasks.json").read_text(encoding="utf-8"))
@@ -882,6 +957,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     results: list[dict[str, Any]] = []
     completed_cycles = 0
     version = version_metadata(args.base_url, workspace, getattr(args, "label", ""))
+    version["model_ids"] = model_ids
     reasoning_mode = getattr(args, "reasoning_support", "auto")
     reasoning_supported = (
         True if reasoning_mode == "yes"
@@ -897,7 +973,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "tool_routing": "deterministic-safe-filesystem+contextual-model-candidates-v1",
         "prompt_mode": "production_compact_catalog_sandboxed_empty_memory",
         "evaluation_suite": suite,
-        "evaluation_suite_version": "competency-suites-v2",
+        "evaluation_suite_version": "competency-suites-v3",
         "sandbox_execution_enabled": bool(getattr(args, "prepare_fixtures", False)),
     }
     warmup_started = time.perf_counter()
