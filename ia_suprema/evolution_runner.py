@@ -236,6 +236,22 @@ _COMPARABLE_GENERATION_KEYS = (
     "tool_count", "tool_routing", "prompt_mode", "evaluation_suite",
     "evaluation_suite_version", "sandbox_execution_enabled",
 )
+_REQUIRED_EVOLUTION_METRICS = frozenset({
+    "accuracy_pct", "latency_p50_ms", "latency_p95_ms",
+    "peak_memory_mib", "cpu_seconds", "evaluations",
+})
+
+
+def _missing_required_metrics(
+    baseline: dict[str, float], candidate: dict[str, float],
+) -> list[str]:
+    missing = []
+    for label, metrics in (("baseline", baseline), ("candidato", candidate)):
+        missing.extend(
+            f"{label}.{key}" for key in sorted(_REQUIRED_EVOLUTION_METRICS)
+            if not isinstance(metrics.get(key), (int, float))
+        )
+    return missing
 
 
 def _report_incompatibility_reason(left: dict[str, Any], right: dict[str, Any]) -> str | None:
@@ -923,13 +939,17 @@ def _aggregate_confirmation_reports(reports: list[dict[str, Any]]) -> dict[str, 
     resources = dict(resource_reports[0])
     for key in ("peak_inference_process_rss_mib", "peak_cgroup_memory_mib", "evaluator_max_rss_mib"):
         values = [item.get(key) for item in resource_reports if isinstance(item.get(key), (int, float))]
-        if values:
+        if len(values) == len(resource_reports):
             resources[key] = max(values)
+        else:
+            resources.pop(key, None)
     for key in ("inference_process_cpu_seconds", "cgroup_cpu_seconds", "evaluator_cpu_seconds"):
         values = [item.get(key) for item in resource_reports if isinstance(item.get(key), (int, float))]
-        if values:
+        if len(values) == len(resource_reports):
             # CPU seconds are additive; matched reports contain the same run count.
             resources[key] = sum(values)
+        else:
+            resources.pop(key, None)
     resources["samples"] = sum(int(item.get("samples") or 0) for item in resource_reports)
     return {
         **reports[0],
@@ -1577,12 +1597,13 @@ def run(
                     else:
                         baseline_metrics = _metrics(baseline_for_assessment)
                         candidate_metrics = _metrics(candidate_report)
-                        if "peak_memory_mib" not in baseline_metrics or "peak_memory_mib" not in candidate_metrics:
+                        missing_metrics = _missing_required_metrics(baseline_metrics, candidate_metrics)
+                        if missing_metrics:
                             assessment = {
                                 "suggested_state": "inconclusive",
                                 "reasons": [
-                                    "O consumo de memória do processo de inferência não foi medido "
-                                    "em baseline e candidato; aprovação bloqueada."
+                                    "Evidências obrigatórias ausentes em baseline/candidato: "
+                                    + ", ".join(missing_metrics) + ". Promoção bloqueada."
                                 ],
                             }
                         else:
