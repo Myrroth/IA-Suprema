@@ -46,7 +46,7 @@ class EvaluationDatasetTests(unittest.TestCase):
 
     def test_each_task_belongs_to_a_declared_competency_suite(self):
         allowed = {
-            "conversation", "reasoning", "tools", "coding",
+            "conversation", "reasoning", "research", "agents", "tools", "coding",
             "memory", "control", "safety", "multimodal",
         }
         for item in self.tasks:
