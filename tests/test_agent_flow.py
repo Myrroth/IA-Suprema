@@ -135,6 +135,22 @@ class AgentFlowTests(unittest.TestCase):
         execute.assert_called_once_with("android_device_status", {})
         self.assertEqual(runtime.calls, 0)
 
+    def test_natural_android_screen_read_routes_without_internal_tool_name(self):
+        agent, runtime = self.make_agent([message("O modelo não deve ser chamado.")])
+        status = json.dumps({
+            "devices": [{
+                "connected": True,
+                "capabilities": {"accessibility_enabled": True},
+            }],
+        })
+        with patch.object(self.tools, "execute", return_value=status) as execute:
+            pending = agent.respond("Leia a tela atual do Android pareado.")
+
+        self.assertEqual(pending["kind"], "action")
+        self.assertEqual(pending["tool"], "android_read_screen")
+        execute.assert_called_once_with("android_device_status", {})
+        self.assertEqual(runtime.calls, 0)
+
     def test_explicit_android_screen_read_requires_live_accessibility_capability(self):
         agent, runtime = self.make_agent([message("O modelo não deve ser chamado.")])
         status = json.dumps({
