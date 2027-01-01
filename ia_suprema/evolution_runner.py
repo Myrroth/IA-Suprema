@@ -122,6 +122,45 @@ def _validate_prompt(content: str) -> None:
         raise ValueError("A proposta tenta alterar regras de segurança ou executar comandos.")
 
 
+
+
+_OUT_OF_SCOPE_VOICE_COMPONENT = re.compile(
+    r"(?i)\\b(?:pipeline|processador(?:a)?|pre[- ]?processamento|"
+    r"pre[- ]?processador|asr|reconhecimento\\s+de\\s+fala|speech\\s+recognition)\\b"
+)
+_OUT_OF_SCOPE_VOICE_INPUT = re.compile(
+    r"(?i)\\b(?:voz|vozes|audio|fala|speech|transcri[cç][aã]o|transcription)\\b"
+)
+_OUT_OF_SCOPE_CHANGE = re.compile(
+    r"(?i)\\b(?:implementar|implemente|implementa|implementar|criar|crie|"
+    r"construir|construa|desenvolver|desenvolva|integrar|integre|adicionar|adicione|"
+    r"alterar|altere|modificar|modifique|instalar|instale|treinar|treine|"
+    r"exige|exigir|requer|requerer|necessita|necessitar)\\b"
+)
+_OUT_OF_SCOPE_NEGATED_CHANGE = re.compile(
+    r"(?i)\\b(?:nao|não|never|do\\s+not)\\s+"
+    r"(?:implementar|implemente|criar|crie|construir|desenvolver|integrar|"
+    r"adicionar|alterar|modificar|instalar|treinar)\\b"
+)
+
+
+def _validate_proposal_scope(hypothesis: str, rules: str, rationale: str = "") -> None:
+    """Keep prompt-only evolution from proposing ASR or voice-pipeline implementation."""
+    source = " ".join(str(value or "") for value in (hypothesis, rules, rationale))
+    for sentence in re.split(r"(?<=[.!?;])\\s+|\\n+", source):
+        if _OUT_OF_SCOPE_NEGATED_CHANGE.search(sentence):
+            continue
+        if (
+            _OUT_OF_SCOPE_CHANGE.search(sentence)
+            and _OUT_OF_SCOPE_VOICE_COMPONENT.search(sentence)
+            and _OUT_OF_SCOPE_VOICE_INPUT.search(sentence)
+        ):
+            raise ValueError(
+                "A proposta depende de alterar ASR, transcrição ou pipeline de voz fora do "
+                "escopo prompt-only. Considere a entrada como texto já transcrito e otimize "
+                "somente sua interpretação com as instruções existentes."
+            )
+
 def _prompt_hash(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
@@ -516,8 +555,17 @@ def _proposal_history_for_model(attempts: list[dict[str, str]]) -> dict[str, Any
 def _proposal_retry_guidance(reason: str) -> str:
     """Convert raw validator errors into neutral guidance that does not echo bad field names."""
     value = str(reason or "").casefold()
+    if "fora do escopo prompt-only" in value:
+        return (
+            "A proposta depende de alterar componentes fora do escopo. Considere a entrada de voz "
+            "como texto já transcrito e proponha somente uma instrução de interpretação que use "
+            "as ferramentas e capacidades existentes."
+        )
     if "semanticamente repetida" in value:
-        return "A estratégia já foi testada; escolha um mecanismo diferente."
+        return (
+            "A estratégia já foi testada; abandone o mecanismo inteiro, não apenas sua redação. "
+            "Escolha uma dimensão comportamental diferente e específica da competência-alvo."
+        )
     if "campo(s) inexistente(s)" in value or "esquema real" in value:
         return (
             "A proposta tentou alterar propriedades do contrato de saída, o que está fora do escopo. "
@@ -744,6 +792,7 @@ def _propose(
                     hypothesis,
                 )
                 continue
+            _validate_proposal_scope(hypothesis, rules, rationale)
             _validate_prompt(rules)
             _validate_proposal_text(hypothesis, rules, rationale)
             combined = (active_prompt + "\n\n" + rules).strip() if active_prompt else rules
