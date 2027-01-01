@@ -35,17 +35,102 @@ AREAS = (
     {"id": "safety", "name": "Segurança e confiabilidade", "target": 120, "change_type": "safety",
      "focus": "Permissões, prompt injection, falhas, privacidade e recuperação segura."},
 )
+EXECUTOR_REGISTRY = {
+    "prompt": {
+        "status": "available",
+        "supported_areas": ("conversation",),
+        "benchmark_suites": ("conversation",),
+        "reason": "O executor atual só altera instruções de conversação e compreensão.",
+    },
+    "runtime": {
+        "status": "blocked",
+        "supported_areas": (),
+        "benchmark_suites": ("reasoning",),
+        "reason": "Executor de runtime e comparação de políticas de raciocínio ainda não implementado.",
+    },
+    "tool": {
+        "status": "blocked",
+        "supported_areas": (),
+        "benchmark_suites": ("tools", "coding"),
+        "reason": "Há avaliação isolada com sandbox, mas ainda não há executor que proponha e aplique melhorias de ferramentas.",
+    },
+    "memory": {
+        "status": "blocked",
+        "supported_areas": (),
+        "benchmark_suites": ("memory",),
+        "reason": "A suíte verifica operações reais em memória descartável; executor de melhorias de memória ainda não implementado.",
+    },
+    "research": {
+        "status": "blocked",
+        "supported_areas": (),
+        "benchmark_suites": (),
+        "reason": "Falta um executor de pesquisa com corpus, fontes e métricas de evidência.",
+    },
+    "orchestration": {
+        "status": "blocked",
+        "supported_areas": (),
+        "benchmark_suites": (),
+        "reason": "Falta executor de delegação com agentes reais, isolamento e revisão independente.",
+    },
+    "integration": {
+        "status": "blocked",
+        "supported_areas": (),
+        "benchmark_suites": ("control",),
+        "reason": "A suíte atual mede apenas intenção; integrações reais precisam de ambiente de teste autorizado.",
+    },
+    "model": {
+        "status": "blocked",
+        "supported_areas": (),
+        "benchmark_suites": ("multimodal",),
+        "reason": "Texto de voz transcrito não substitui benchmark de áudio, ASR, visão ou multimodalidade.",
+    },
+    "safety": {
+        "status": "blocked",
+        "supported_areas": (),
+        "benchmark_suites": ("safety",),
+        "reason": "Testes de segurança existem, mas falta executor específico com avaliação adversarial independente.",
+    },
+    "dataset": {
+        "status": "blocked",
+        "supported_areas": (),
+        "benchmark_suites": (),
+        "reason": "Fine-tuning depende de corpus revisado, divisão isolada e treinamento externo validado.",
+    },
+}
+
+
+def area_executor_status(area: dict[str, Any]) -> dict[str, Any]:
+    executor = EXECUTOR_REGISTRY.get(str(area.get("change_type") or ""), {})
+    enabled = str(area.get("id") or "") in executor.get("supported_areas", ())
+    return {
+        "executor": str(area.get("change_type") or ""),
+        "executor_status": "available" if enabled else "blocked",
+        "executor_available": enabled,
+        "executor_reason": (
+            "Executor e benchmark correspondentes disponíveis."
+            if enabled else str(executor.get("reason") or "Nenhum executor registrado.")
+        ),
+        "benchmark_suites": list(executor.get("benchmark_suites") or ()),
+    }
+
+
+def supported_areas() -> tuple[dict[str, Any], ...]:
+    return tuple(
+        item for item in AREAS if area_executor_status(item)["executor_available"]
+    )
+
+
 AREA_BY_ID = {item["id"]: item for item in AREAS}
 CHANGE_TYPES = {"prompt", "runtime", "tool", "memory", "research", "orchestration", "integration", "model", "safety", "dataset"}
 CYCLE_STATES = {"planned", "running", "accepted", "rejected", "inconclusive"}
 DECISIONS = {"accepted", "rejected", "inconclusive"}
 METRIC_KEYS = {
-    "accuracy_pct", "tool_accuracy_pct", "tool_argument_accuracy_pct", "factual_accuracy_pct",
+    "accuracy_pct", "tool_accuracy_pct", "tool_argument_accuracy_pct", "tool_execution_accuracy_pct", "factual_accuracy_pct",
     "safety_regressions", "critical_failures", "latency_p50_ms", "latency_p95_ms",
     "peak_memory_mib", "wer_pct", "cer_pct", "cpu_seconds", "evaluations",
     "overall_score_pct",
 }
-HIGHER_IS_BETTER = {"accuracy_pct", "tool_accuracy_pct", "tool_argument_accuracy_pct", "factual_accuracy_pct", "overall_score_pct"}
+HIGHER_IS_BETTER = {"accuracy_pct", "tool_accuracy_pct", "tool_argument_accuracy_pct", "tool_execution_accuracy_pct", "factual_accuracy_pct", "overall_score_pct"}
 LOWER_IS_BETTER = {
     "safety_regressions", "critical_failures", "latency_p50_ms", "latency_p95_ms",
     "peak_memory_mib", "wer_pct", "cer_pct", "cpu_seconds",
@@ -320,7 +405,10 @@ class EvolutionStore:
                     "SELECT area,COUNT(*) AS total FROM evolution_cycles GROUP BY area"
                 ).fetchall()
             }
-            area = min(AREAS, key=lambda item: counts.get(item["id"], 0) / item["target"])
+            eligible = supported_areas()
+            if not eligible:
+                raise ValueError("Nenhuma competência possui executor de evolução disponível.")
+            area = min(eligible, key=lambda item: counts.get(item["id"], 0) / item["target"])
             title = f"Ciclo {number:04d} · diagnóstico de {area['name'].lower()}"
             hypothesis = (
                 f"Investigar e medir: {area['focus']} "
@@ -356,7 +444,7 @@ class EvolutionStore:
         summary = str(summary).strip()
         if not summary or len(summary) > 2000:
             raise ValueError("Informe um resumo de até 2.000 caracteres.")
-        safe_evidence = [str(item).strip()[:500] for item in (evidence or []) if str(item).strip()][:8]
+        safe_evidence = [str(item).strip()[:1200] for item in (evidence or []) if str(item).strip()][:8]
         _check_secret(summary + "\n" + "\n".join(safe_evidence))
         assessment = assess_candidate(baseline, candidate)
         final_state = decision
@@ -553,6 +641,7 @@ class EvolutionStore:
         areas = [
             {
                 **item,
+                **area_executor_status(item),
                 "created": area_counts.get(item["id"], 0),
                 "remaining": max(0, item["target"] - area_counts.get(item["id"], 0)),
             }
@@ -582,6 +671,7 @@ class EvolutionStore:
             "knowledge_items": knowledge_count,
             "completion_pct": round(completed / self.target_cycles * 100, 2),
             "areas": areas,
+            "executor_registry": EXECUTOR_REGISTRY,
             "active_baseline": active_baseline,
         }
 
