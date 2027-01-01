@@ -804,8 +804,9 @@ def create_app(
         # This endpoint performs real protocol handshakes, not just executable lookup.
         statuses = await app.state.brain.probe_agents()
         available = [item["id"] for item in statuses if item.get("ready") is True]
+        found = app.state.brain._commands()
         commands = {
-            item["id"]: app.state.brain._commands().get(item["id"])
+            item["id"]: found.get(item["id"])
             for item in statuses if item.get("installed")
         }
         rankings = {
