@@ -73,8 +73,9 @@ class EvolutionRunnerTests(unittest.TestCase):
             )
         self.assertIn("Validar o retorno", result["hypothesis"])
         prompt = request.call_args.args[2]
-        self.assertIn("rejected_proposals", prompt)
-        self.assertIn("Reutilizar o roteador", prompt)
+        self.assertIn("mechanisms_to_avoid", prompt)
+        self.assertIn("seleção por intenção combinada com verificação de pré-condições", prompt)
+        self.assertNotIn("Reutilizar o roteador", prompt)
         self.assertIn("dado de experimentos anteriores", prompt)
 
     def test_agent_proposal_retries_and_records_repeated_mechanisms(self):
