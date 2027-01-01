@@ -98,7 +98,7 @@
   }
   function renderRunner(){
     const runner=state.runner||{};
-    const labels={starting:"INICIANDO",running:"EM EXECUÇÃO",stopping:"PARANDO",completed:"CONCLUÍDO",failed:"FALHA",stopped:"PARADO"};
+    const labels={starting:"INICIANDO",running:"EM EXECUÇÃO",delegating:"AGENTES ATIVOS",agent_permission:"AGUARDANDO AUTORIZAÇÃO",stopping:"PARANDO",completed:"CONCLUÍDO",failed:"FALHA",stopped:"PARADO"};
     const active=runner.active===true;
     const label=labels[runner.state]||"AGUARDANDO";
     const stateNode=$("#runnerStateLabel");
@@ -106,6 +106,10 @@
     const runButton=$("#runAutonomousButton"),stopButton=$("#stopAutonomousButton");
     if(runButton)runButton.disabled=active;
     if(stopButton)stopButton.disabled=!active;
+    const agentToggle=$("#runnerUseAgents");
+    if(agentToggle)agentToggle.disabled=active;
+    const cycleSelect=$("#runnerMaxCycles");
+    if(cycleSelect){cycleSelect.disabled=active||Boolean(agentToggle&&agentToggle.checked);if(agentToggle&&agentToggle.checked)cycleSelect.value="1";}
     const message=$("#runnerMessage"),progress=$("#runnerProgress");
     if(message)message.textContent=runner.message||"A Luma está pronta para executar ciclos autônomos.";
     if(progress){
@@ -134,9 +138,11 @@
   async function startAutonomous(){
     const button=$("#runAutonomousButton");
     if(button)button.disabled=true;
+    const useAgents=$("#runnerUseAgents").checked;
+    const maxCycles=useAgents?1:(Number($("#runnerMaxCycles").value)||1);
     try{
-      state.runner=await api("/api/evolution/runner/start",{method:"POST",body:JSON.stringify({max_cycles:Number($("#runnerMaxCycles").value)||1})});
-      toast("Executor autônomo iniciado.");renderRunner();await refreshRunner();
+      state.runner=await api("/api/evolution/runner/start",{method:"POST",body:JSON.stringify({max_cycles:maxCycles,use_agents:useAgents})});
+      toast(useAgents?"Ciclo multiagente iniciado.":"Executor autônomo iniciado.");renderRunner();await refreshRunner();
     }catch(error){toast(error.message,true);if(button)button.disabled=false;}
   }
   async function stopAutonomous(){
@@ -307,6 +313,7 @@
   });
   $("#refreshButton").addEventListener("click",refresh);$("#nextCycleButton").addEventListener("click",createNext);
   $("#runAutonomousButton").addEventListener("click",startAutonomous);$("#stopAutonomousButton").addEventListener("click",stopAutonomous);
+  $("#runnerUseAgents").addEventListener("change",()=>{renderRunner();});
   $("#newCycleButton").addEventListener("click",()=>$("#cycleFormPanel").classList.remove("hidden"));
   $("#closeCycleForm").addEventListener("click",()=>$("#cycleFormPanel").classList.add("hidden"));
   $("#cancelCycleForm").addEventListener("click",()=>$("#cycleFormPanel").classList.add("hidden"));
