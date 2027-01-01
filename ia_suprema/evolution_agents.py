@@ -127,19 +127,21 @@ class BrainBridgeClient:
         return result
 
     def inventory(self) -> dict[str, Any]:
-        response = self._request("GET", "/api/internal/luma/agents")
+        response = self._request("GET", "/api/internal/luma/agents/health")
         available = response.get("delegatable_agents")
         if not isinstance(available, list):
-            raise EvolutionBridgeError("O Cérebro não informou os agentes delegáveis.")
+            raise EvolutionBridgeError("O Cérebro não informou os agentes com handshake confirmado.")
         normalized = [
             str(item).casefold()
             for item in available
             if isinstance(item, str) and str(item).casefold() in AGENT_PRIORITY
         ]
         rankings = response.get("performance_rankings")
+        statuses = response.get("agents")
         return {
             "delegatable_agents": normalized,
             "performance_rankings": rankings if isinstance(rankings, dict) else {},
+            "agent_statuses": statuses if isinstance(statuses, list) else [],
         }
 
     def agents(self) -> list[str]:
@@ -334,9 +336,17 @@ class EvolutionAgentTeam:
             "pending_permissions": result.get("pending_permissions") or [],
         }
 
-    def run(self, objective: str, context: str, success_criteria: str) -> dict[str, Any]:
-        inventory = self.bridge.inventory()
-        available = inventory["delegatable_agents"]
+    def run(
+        self,
+        objective: str,
+        context: str,
+        success_criteria: str,
+        inventory: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        inventory = inventory if isinstance(inventory, dict) else self.bridge.inventory()
+        available = inventory.get("delegatable_agents")
+        if not isinstance(available, list):
+            raise EvolutionBridgeError("Inventário de agentes inválido.")
         rankings = inventory.get("performance_rankings") or {}
         researcher_id, implementer_id, reviewer_id = self._choose_agents(available, rankings)
         self._status(
@@ -462,6 +472,7 @@ class EvolutionAgentTeam:
                 "reviewer": reviewer_id,
             },
             "performance_rankings_used": rankings,
+            "agent_statuses": inventory.get("agent_statuses") or [],
             "research": research,
             "implementation": implementation,
             "review": review,
