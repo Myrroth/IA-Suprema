@@ -243,7 +243,6 @@ def _failure_summary(report: dict[str, Any]) -> list[dict[str, Any]]:
             "expected_argument_contains": _safe_diagnostic_value(
                 item.get("expected_argument_contains", {})
             ),
-            "error": _safe_diagnostic_value(str(item.get("error") or ""))[:180],
         })
     return summary
 
