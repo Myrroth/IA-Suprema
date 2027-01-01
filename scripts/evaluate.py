@@ -684,6 +684,9 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
     )
     def valid_manifest(report: dict[str, Any], fingerprint: str, case_ids: tuple[str, ...]) -> bool:
         cases_per_cycle = report.get("cases_per_cycle")
+        meta = report.get("version") if isinstance(report.get("version"), dict) else {}
+        model_ids = meta.get("model_ids")
+        model_endpoint = meta.get("model_endpoint") or report.get("model_endpoint")
         return (
             report.get("complete") is True
             and len(fingerprint) == 64
@@ -701,6 +704,8 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
             and isinstance(report.get("results"), list)
             and len(report["results"]) == report.get("total_cases")
             and report.get("total_cases", 0) > 0
+            and isinstance(model_ids, list) and bool(model_ids)
+            and isinstance(model_endpoint, str) and bool(model_endpoint.strip())
         ) and _manifest_results_match(report, case_ids)
     def _manifest_results_match(report: dict[str, Any], case_ids: tuple[str, ...]) -> bool:
         groups: dict[str, list[str]] = {}
@@ -756,6 +761,9 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
     baseline_model_ids = tuple(sorted(str(item) for item in baseline_meta.get("model_ids", [])))
     thinking_budget_mismatch = current.get("thinking_budget_tokens") != baseline.get("thinking_budget_tokens")
     model_mismatch = bool(current_model_ids or baseline_model_ids) and current_model_ids != baseline_model_ids
+    current_endpoint = current_meta.get("model_endpoint") or current.get("model_endpoint")
+    baseline_endpoint = baseline_meta.get("model_endpoint") or baseline.get("model_endpoint")
+    endpoint_mismatch = current_endpoint != baseline_endpoint
     if (
         current_suite != baseline_suite
         or current_version != baseline_version
@@ -768,6 +776,7 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
         or case_ids_mismatch
         or case_count_mismatch
         or model_mismatch
+        or endpoint_mismatch
         or generation_mismatches
     ):
         return {
@@ -788,6 +797,7 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
             "baseline_suite_fingerprint": baseline_fingerprint or None,
             "generation_mismatches": generation_mismatches,
             "model_mismatch": model_mismatch,
+            "endpoint_mismatch": endpoint_mismatch,
             "thinking_budget_mismatch": thinking_budget_mismatch,
             "invalid_manifest": invalid_manifest,
             "repeat_mismatch": repeat_mismatch,
