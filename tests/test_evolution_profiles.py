@@ -106,7 +106,7 @@ class EvolutionExecutionProfileTests(unittest.TestCase):
         for path in protected:
             with self.subTest(path=path):
                 result = validate_diff_scope(
-                    f"diff --git a/{path} b/{path}\\n",
+                    f"diff --git a/{path} b/{path}\n",
                     broad_profile,
                 )
                 self.assertFalse(result["passed"])
