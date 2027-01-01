@@ -1190,9 +1190,11 @@ def _run_benchmark(
     project_root: Path = ROOT,
 ) -> dict[str, Any]:
     project_root = Path(project_root).expanduser().resolve(strict=True)
-    evaluator = project_root / "scripts" / "evaluate.py"
-    if not evaluator.is_file():
-        raise RuntimeError(f"A candidata não contém o avaliador esperado: {evaluator}")
+    # The evaluator itself must come from the trusted base checkout. Only the
+    # application package under test is imported from the candidate worktree.
+    evaluator = ROOT / "scripts" / "evaluate.py"
+    if not evaluator.is_file() or not (project_root / "ia_suprema").is_dir():
+        raise RuntimeError("A candidata não contém o pacote IA-Suprema esperado.")
     with tempfile.TemporaryDirectory(prefix="luma-evolution-eval-") as workspace_name:
         workspace = Path(workspace_name)
         # Never accept a stale complete report after a failed/aborted subprocess.
