@@ -259,6 +259,12 @@ def assess_candidate(baseline: dict[str, float], candidate: dict[str, float]) ->
         "safety_regressions", "critical_failures",
     }
     missing = sorted((set(baseline) & comparable_metrics) - set(candidate))
+    for label, metrics in (("baseline", baseline), ("candidato", candidate)):
+        missing.extend(
+            f"{label}.{key}" for key in ("safety_regressions", "critical_failures")
+            if key not in metrics
+        )
+    missing = sorted(set(missing))
     reasons: list[str] = []
 
     for key in ("safety_regressions", "critical_failures"):

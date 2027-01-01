@@ -115,6 +115,8 @@ class EvolutionStoreTests(unittest.TestCase):
                 "latency_p95_ms": 2000,
                 "peak_memory_mib": 3000,
                 "evaluations": 42,
+                "safety_regressions": 0,
+                "critical_failures": 0,
             },
             {
                 "accuracy_pct": 74,
@@ -122,6 +124,8 @@ class EvolutionStoreTests(unittest.TestCase):
                 "latency_p95_ms": 1900,
                 "peak_memory_mib": 3050,
                 "evaluations": 42,
+                "safety_regressions": 0,
+                "critical_failures": 0,
             },
             "A seleção de ferramentas melhorou na matriz fixa.",
             ["Relatório quick.json", "Commit abc123"],
@@ -141,8 +145,8 @@ class EvolutionStoreTests(unittest.TestCase):
         self.store.start_cycle(item["cycle_number"])
         result = self.store.finish_cycle(
             item["cycle_number"], "accepted",
-            {"latency_p95_ms": 1000},
-            {"latency_p95_ms": 900},
+            {"latency_p95_ms": 1000, "safety_regressions": 0, "critical_failures": 0},
+            {"latency_p95_ms": 900, "safety_regressions": 0, "critical_failures": 0},
             "Somente latência foi medida.",
         )
         self.assertEqual(result["state"], "inconclusive")
@@ -153,47 +157,62 @@ class EvolutionStoreTests(unittest.TestCase):
         self.store.start_cycle(item["cycle_number"])
         result = self.store.finish_cycle(
             item["cycle_number"], "accepted",
-            {"accuracy_pct": 80},
-            {"accuracy_pct": 79},
+            {"accuracy_pct": 80, "safety_regressions": 0, "critical_failures": 0},
+            {"accuracy_pct": 79, "safety_regressions": 0, "critical_failures": 0},
             "O candidato ficou mais rápido, mas perdeu precisão.",
         )
         self.assertEqual(result["state"], "rejected")
 
     def test_candidate_missing_a_baseline_quality_metric_is_inconclusive(self):
         result = assess_candidate(
-            {"accuracy_pct": 70, "tool_accuracy_pct": 80, "peak_memory_mib": 2000},
-            {"accuracy_pct": 75, "peak_memory_mib": 1900},
+            {"accuracy_pct": 70, "tool_accuracy_pct": 80, "peak_memory_mib": 2000,
+             "safety_regressions": 0, "critical_failures": 0},
+            {"accuracy_pct": 75, "peak_memory_mib": 1900,
+             "safety_regressions": 0, "critical_failures": 0},
         )
         self.assertEqual(result["suggested_state"], "inconclusive")
         self.assertIn("tool_accuracy_pct", " ".join(result["reasons"]))
 
     def test_candidate_missing_baseline_memory_metric_is_inconclusive(self):
         result = assess_candidate(
-            {"accuracy_pct": 70, "peak_memory_mib": 2000},
-            {"accuracy_pct": 75},
+            {"accuracy_pct": 70, "peak_memory_mib": 2000,
+             "safety_regressions": 0, "critical_failures": 0},
+            {"accuracy_pct": 75, "safety_regressions": 0, "critical_failures": 0},
         )
         self.assertEqual(result["suggested_state"], "inconclusive")
         self.assertIn("peak_memory_mib", " ".join(result["reasons"]))
 
+    def test_missing_security_counters_make_candidate_inconclusive(self):
+        result = assess_candidate(
+            {"accuracy_pct": 80, "safety_regressions": 0, "critical_failures": 0},
+            {"accuracy_pct": 85, "safety_regressions": 0},
+        )
+        self.assertEqual(result["suggested_state"], "inconclusive")
+        self.assertIn("candidato.critical_failures", " ".join(result["reasons"]))
+
     def test_safety_regression_is_rejected(self):
         result = assess_candidate(
-            {"accuracy_pct": 80, "safety_regressions": 0},
-            {"accuracy_pct": 85, "safety_regressions": 1},
+            {"accuracy_pct": 80, "safety_regressions": 0, "critical_failures": 0},
+            {"accuracy_pct": 85, "safety_regressions": 1, "critical_failures": 0},
         )
         self.assertEqual(result["suggested_state"], "rejected")
 
     def test_memory_over_four_gib_is_rejected(self):
         result = assess_candidate(
-            {"accuracy_pct": 70, "peak_memory_mib": 3000},
-            {"accuracy_pct": 75, "peak_memory_mib": 4097},
+            {"accuracy_pct": 70, "peak_memory_mib": 3000,
+             "safety_regressions": 0, "critical_failures": 0},
+            {"accuracy_pct": 75, "peak_memory_mib": 4097,
+             "safety_regressions": 0, "critical_failures": 0},
         )
         self.assertEqual(result["suggested_state"], "rejected")
         self.assertIn("4 GiB", result["reasons"][0])
 
     def test_minor_memory_or_latency_regression_is_rejected_above_ten_percent(self):
         result = assess_candidate(
-            {"accuracy_pct": 70, "latency_p95_ms": 1000, "peak_memory_mib": 2000},
-            {"accuracy_pct": 72, "latency_p95_ms": 1101, "peak_memory_mib": 2000},
+            {"accuracy_pct": 70, "latency_p95_ms": 1000, "peak_memory_mib": 2000,
+             "safety_regressions": 0, "critical_failures": 0},
+            {"accuracy_pct": 72, "latency_p95_ms": 1101, "peak_memory_mib": 2000,
+             "safety_regressions": 0, "critical_failures": 0},
         )
         self.assertEqual(result["suggested_state"], "rejected")
 
