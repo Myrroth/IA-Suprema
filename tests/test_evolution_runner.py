@@ -26,6 +26,7 @@ from ia_suprema.evolution_runner import (
     _propose_agent_improvement,
     _proposal_history_for_model,
     _report_incompatibility_reason,
+    _read_cgroup_snapshot,
     _reports_comparable,
     _latency_diagnostics,
     _proposal_target_cases,
@@ -101,6 +102,31 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertEqual(request.call_count, 3)
         self.assertEqual(len(raised.exception.attempts), 3)
         self.assertTrue(all(item["state"] == "rejected" for item in raised.exception.attempts))
+
+    def test_cgroup_snapshot_reads_shared_slice_memory_and_cpu(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            (path / "memory.current").write_text(str(1536 * 1024 * 1024), encoding="utf-8")
+            (path / "cpu.stat").write_text("usage_usec 2500000\nuser_usec 1000000\n", encoding="utf-8")
+            snapshot = _read_cgroup_snapshot(path)
+        self.assertAlmostEqual(snapshot["memory_mib"], 1536.0)
+        self.assertEqual(snapshot["cpu_usage_usec"], 2500000.0)
+
+    def test_generic_gate_prefers_shared_cgroup_resources_to_process_only_rss(self):
+        metrics = _metrics({
+            "accuracy": 0.9,
+            "total_cases": 10,
+            "latency_p50_seconds": 0.1,
+            "latency_p95_seconds": 0.2,
+            "resource_metrics": {
+                "peak_inference_process_rss_mib": 600,
+                "inference_process_cpu_seconds": 5,
+                "peak_cgroup_memory_mib": 3200,
+                "cgroup_cpu_seconds": 20,
+            },
+        })
+        self.assertEqual(metrics["peak_memory_mib"], 3200.0)
+        self.assertEqual(metrics["cpu_seconds"], 20.0)
 
     def test_voice_metrics_are_preserved_by_generic_evolution_gate(self):
         metrics = _metrics({
