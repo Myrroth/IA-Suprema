@@ -12,7 +12,7 @@ Atualize a branch `feat/web-control-prototype` e reinicie o serviço web. Depois
 
 A página também pode ser aberta pelo link **Evolution Engine** na central web.
 
-## Ciclo autônomo de prompt (v1)
+## Modo autônomo de instruções
 
 O painel oferece **Iniciar evolução autônoma** e **Parar**. A execução é iniciada explicitamente pelo usuário, roda em processo separado e pode ser interrompida. O seletor aceita lotes de 1, 2, 3, 4, 5, 10, 50 ou 100 ciclos. Os ciclos são sempre executados em sequência, nunca em paralelo; lotes de 50 ou 100 podem levar muitas horas e manter a CPU ocupada por longos períodos. Escolha lotes grandes somente quando puder deixar a máquina ligada e monitorada.
 
@@ -32,7 +32,7 @@ Para cada ciclo, o executor:
 
 O prompt ativo fica em `~/.local/share/ia-suprema/evolution/active_prompt.md`; o melhor relatório fica em `best_report.json`, os relatórios de experimentos em `reports/` e a saída do processo em `runner.log`. A baseline usada pelo Autopiloto também é sincronizada automaticamente com o registro de baselines do dashboard, inclusive quando um candidato é promovido. O complemento ativo é carregado pelo `SupremaAgent` tanto na produção quanto no avaliador. Os arquivos são privados (permissões restritas) e o usuário pode parar a execução pelo painel.
 
-**Escopo desta primeira etapa:** o executor aprende por otimização de instruções. Ele não altera arquivos Python, não executa comandos propostos pelo modelo, não modifica permissões, não integra código no Git e não treina pesos LoRA. As outras famílias do currículo (ferramentas, runtime, integração, voz e pesos) precisam de executores e avaliações específicos antes de serem ativadas automaticamente. Uma execução pode levar vários minutos por ciclo porque cada candidato é comparado em todos os casos do benchmark CPU local.
+**Escopo deste modo:** o executor altera somente o sufixo de instruções. Não altera arquivos Python, não executa comandos propostos pelo modelo, não modifica permissões, não integra código no Git e não treina pesos. As áreas que exigem alterações de código são tratadas pelo modo multiagente; voz tem um avaliador local separado; runtime, integrações físicas e treinamento continuam bloqueados até existirem ambientes e métricas próprios.
 
 Estados possíveis:
 - `planned`: planejado, ainda não iniciado.
@@ -43,14 +43,14 @@ Estados possíveis:
 
 ## Executores e competências habilitadas
 
-O currículo de 1.500 ciclos é um plano de cobertura, não autorização para aplicar qualquer tipo de mudança com um único executor. O registro de capacidades é explícito e consultável no painel:
+O currículo de 1.500 ciclos é um plano de cobertura, não autorização para aplicar qualquer tipo de mudança com um único executor. A disponibilidade exibida no painel distingue executores imediatamente utilizáveis de executores condicionais:
 
-- **Executor de instruções:** conversação, raciocínio, ferramentas, memória, controle, multimodalidade textual e segurança. Cada área é comparada somente com sua própria suíte (`conversation`, `reasoning`, `tools`, `memory`, `control`, `multimodal`, `safety`). Ele altera apenas o sufixo de instruções; não altera código, runtime ou pesos.
-- **Executor multiagente condicional:** programação/Git e agentes/missões. É ativado pela opção **Equipe multiagente** e exige pelo menos dois agentes com conectores ACP/Codex detectados pela ponte interna. O agente de pesquisa, o implementador e o revisor trabalham em sequência; com três agentes disponíveis, os três papéis usam identidades distintas. Com somente dois, o pesquisador também executa a revisão em uma tarefa somente leitura separada do implementador.
-- **Aguardando executor especializado:** pesquisa factual, mudanças internas de runtime, integrações reais de hardware/Android, pipeline de voz/ASR/TTS e treinamento de pesos. Suítes de intenção ou texto transcrito não são tratadas como evidência de que essas capacidades foram realmente melhoradas.
-- As suítes de ferramentas, programação e memória usam fixtures descartáveis e `--prepare-fixtures`; os arquivos reais do usuário nunca são usados como fixtures de avaliação.
+- **Executor de instruções:** conversação e compreensão (conversation), raciocínio (reasoning), pesquisa (research) e intenção de controle (control). Cada competência utiliza somente sua própria suíte. A suíte de pesquisa mede seleção de web_search/web_fetch, não a veracidade das respostas; factualidade exige fontes verificáveis e revisão independente. A suíte de controle mede intenção, não cliques ou efeitos reais no desktop/Android.
+- **Executor multiagente condicional:** programação/Git (coding), agentes/missões (agents), ferramentas (tools), memória (memory) e segurança (safety). É ativado pelo seletor **Equipe multiagente**. Exige pelo menos dois agentes com conectores ACP/Codex realmente disponíveis; uma CLI instalada sem conector não conta. O fluxo pesquisa, implementa em worktree isolado e pede revisão independente do diff completo. Com três agentes disponíveis, os três papéis usam agentes distintos. Com dois, o pesquisador pode assumir também a revisão em uma tarefa separada, mas nunca revisa o próprio código de implementação.
+- **Executor de voz condicional:** a competência multimodal usa a suíte local voice, não o conjunto de comandos de texto transcrito. Ela exige o corpus WAV completo, whisper-cli, modelo Whisper, Vosk e modelo TTS neural. Mede WER/CER, detecção positiva/negativa da palavra de ativação, inteligibilidade TTS, latência, RSS e CPU. As gravações permanecem no computador, são copiadas para uma pasta temporária local e nunca são incluídas nos pedidos dos agentes. Sem o corpus ou qualquer modelo requerido, a área fica fora do agendamento.
+- **Aguardando executor específico:** mudanças internas de runtime, integrações reais de hardware/Android, visão/imagem/vídeo e treinamento de pesos. O atual conjunto multimodal em evals/tasks.json simula transcrições textuais; ele não certifica ASR, áudio, visão ou TTS. A Luma não afirma fine-tuning nem alteração de pesos.
 
-O agendador escolhe apenas competências com executor registrado. Não altera o tipo real de mudança para fazê-lo coincidir com o rótulo da área. Quando um executor especializado for implementado, deverá declarar sua área, suíte, forma de isolamento, métricas e testes antes de ser habilitado.
+As áreas condicionais só entram no agendador multiagente, nunca no modo padrão de instruções. O agendador não troca o tipo real de mudança para fazê-lo coincidir com o rótulo da área. A ausência de agentes, corpus, modelos ou métricas faz o executor parar ou pular a competência, em vez de simular uma capacidade.
 
 ## Suítes de avaliação e prova de execução
 
@@ -134,7 +134,7 @@ O seletor **Equipe multiagente** usa o Cérebro local pela rota interna autentic
 
 Cada execução aceita um ciclo:
 1. Mede a versão-base na suíte da competência (`coding` ou `agents`).
-2. Consulta agentes conectados e o histórico de resultados verificados por categoria. Pesquisa, programação e testes podem usar rankings diferentes; sem histórico suficiente, usa uma ordem de fallback determinística.
+2. Consulta agentes com conectores realmente disponíveis e o histórico de resultados concluídos e verificados por categoria. Pesquisa, programação e revisão podem usar rankings diferentes; sem histórico suficiente, usa uma ordem de fallback determinística. A Luma registra hipóteses e mecanismos rejeitados e tenta até três propostas inéditas antes de encerrar o ciclo como inconclusivo.
 3. Um pesquisador faz inspeção somente leitura. Só após uma tarefa terminar com `research-only` e sem diff é iniciada a implementação.
 4. Um implementador trabalha em worktree isolado. O Cérebro exige `diff_check=passed`, incluindo compilação, validação de scripts e suíte de testes em cópia descartável com Bubblewrap.
 5. Um revisor independente recebe o diff e os resultados em uma tarefa somente leitura; sua saída precisa ser `review-only`, sem alterações, e conter veredito APROVADO sem ressalvas.
@@ -144,7 +144,7 @@ O executor aceita somente um ciclo multiagente por execução. A equipe é seque
 
 Uma candidata aprovada é registrada como **aceita no benchmark**, mas permanece em `.suprema-worktrees` e na branch `ia-suprema/*`. Não há merge, push ou publicação automática. A integração exige a autorização explícita já exigida pelo Cérebro. Depois de integrar ou descartar a candidata, inicie o próximo ciclo para que a nova versão-base seja medida.
 
-O histórico do EvolutionStore preserva hipóteses e conclusões aprovadas/rejeitadas/inconclusivas. O Cérebro registra taxa de conclusão e verificação por agente/categoria; essas métricas alimentam a seleção dos próximos pesquisadores, implementadores e revisores. Isso é aprendizagem de estratégia e roteamento, não treinamento dos pesos do modelo.
+O histórico do EvolutionStore preserva hipóteses, mecanismos, evidências e conclusões aprovadas/rejeitadas/inconclusivas. Propostas multiagente também leem as estratégias rejeitadas para evitar repeti-las. O Cérebro registra taxa de conclusão/verificação por agente e categoria; essas métricas alimentam a seleção dos próximos pesquisadores, implementadores e revisores. Isso é aprendizagem de estratégia e roteamento, não treinamento dos pesos do modelo.
 
 ## Limites do modo multiagente
 
