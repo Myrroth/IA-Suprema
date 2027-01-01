@@ -846,6 +846,7 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertNotIn("workspace_path_context", families)
 
     def test_rejected_attempt_evidence_is_restored_only_for_the_same_competency(self):
+        import json
         from ia_suprema.evolution import EvolutionStore
 
         with tempfile.TemporaryDirectory() as directory:
