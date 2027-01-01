@@ -18,7 +18,7 @@ class FakeBridge:
         self.review = review
         self.fail_research = fail_research
         self.implementation_diff = implementation_diff or (
-            "diff --git a/agent.py b/agent.py\\n+fix"
+            "diff --git a/agent.py b/agent.py\n+fix"
         )
         self.submissions = {}
         self.counter = 0
@@ -181,8 +181,8 @@ class EvolutionAgentTeamTests(unittest.TestCase):
 
     def test_specialized_profile_guides_each_role_and_accepts_only_its_allowlist(self):
         diff = (
-            "diff --git a/ia_suprema/tools.py b/ia_suprema/tools.py\\n"
-            "--- a/ia_suprema/tools.py\\n+++ b/ia_suprema/tools.py\\n"
+            "diff --git a/ia_suprema/tools.py b/ia_suprema/tools.py\n"
+            "--- a/ia_suprema/tools.py\n+++ b/ia_suprema/tools.py\n"
         )
         bridge = FakeBridge(implementation_diff=diff)
         team = EvolutionAgentTeam(bridge)
@@ -202,8 +202,8 @@ class EvolutionAgentTeamTests(unittest.TestCase):
 
     def test_out_of_scope_diff_blocks_review_and_benchmark(self):
         diff = (
-            "diff --git a/README.md b/README.md\\n"
-            "--- a/README.md\\n+++ b/README.md\\n"
+            "diff --git a/README.md b/README.md\n"
+            "--- a/README.md\n+++ b/README.md\n"
         )
         bridge = FakeBridge(implementation_diff=diff)
         team = EvolutionAgentTeam(bridge)
