@@ -315,6 +315,20 @@ _STRATEGY_ALIASES = {
     "generate": "generation", "generating": "generation",
     "modelo": "model", "contexto": "context", "execucao": "execution",
     "execucoes": "execution", "execution": "execution",
+    "selecao": "selection", "selecionar": "selection", "seleciona": "selection",
+    "intencao": "intent", "intencoes": "intent",
+    "mapeamento": "mapping", "mapear": "mapping", "mapeia": "mapping",
+    "verificacao": "verification", "verificar": "verification", "verifica": "verification",
+    "precondicao": "precondition", "precondicoes": "precondition",
+    "ambiente": "environment", "estado": "state",
+    "diretorio": "directory", "diretorios": "directory",
+    "arquivo": "file", "arquivos": "file",
+    "caminho": "path", "caminhos": "path",
+    "existencia": "existence", "validar": "validation", "validacao": "validation",
+    "permissao": "permission", "permissoes": "permission",
+    "executar": "execute", "comando": "command", "comandos": "command",
+    "buscar": "search", "busca": "search",
+    "projeto": "project", "projetos": "project", "roteamento": "routing",
 }
 
 
@@ -342,6 +356,16 @@ def _strategy_families(tokens: set[str]) -> set[str]:
         families.add("suppress_free_text")
     if tokens.intersection({"enforce", "explicitamente", "explicit", "strict", "valid", "always", "sempre"}):
         families.add("force_output_format")
+    # Tool-routing hypotheses repeatedly rephrased the same broad idea:
+    # map intent to a tool, then add a generic environment/path pre-check.
+    if tokens.intersection({"tool", "selection", "intent", "mapping", "routing", "command", "execution"}):
+        families.add("tool_intent_routing")
+    if tokens.intersection({"verification", "precondition", "validation", "check", "state", "environment", "existence", "verify"}):
+        families.add("precondition_verification")
+    if tokens.intersection({"workspace", "path", "directory", "file", "project", "context", "structure", "search"}):
+        families.add("workspace_path_context")
+    if tokens.intersection({"terminal", "git", "command", "execution", "execute", "permission", "run_safe_command", "shell"}):
+        families.add("safe_command_execution")
     return families
 
 
@@ -427,6 +451,18 @@ def _repeats_previous_strategy(hypothesis: str, previous_attempts: list[dict[str
             and shared_families.intersection({"suppress_free_text", "force_output_format"})
         ):
             return True
+        if (
+            "tool_intent_routing" in shared_families
+            and shared_families.intersection({
+                "precondition_verification", "workspace_path_context",
+                "safe_command_execution",
+            })
+        ):
+            return True
+        if {
+            "precondition_verification", "workspace_path_context",
+        }.issubset(shared_families):
+            return True
     return False
 
 
@@ -449,6 +485,22 @@ def _proposal_history_for_model(attempts: list[dict[str, str]]) -> dict[str, Any
         mechanisms.append("substituir respostas conversacionais por saídas rígidas")
     if "force_output_format" in families and not mechanisms:
         mechanisms.append("impor um formato fixo como solução geral")
+    if (
+        "tool_intent_routing" in families
+        and families.intersection({
+            "precondition_verification", "workspace_path_context",
+            "safe_command_execution",
+        })
+    ):
+        mechanisms.append(
+            "repetir o mapeamento genérico de intenção para ferramenta combinado com verificações de ambiente, caminho ou pré-condições"
+        )
+    elif {
+        "precondition_verification", "workspace_path_context",
+    }.issubset(families):
+        mechanisms.append(
+            "repetir verificações genéricas de existência de workspace, caminho ou estado antes da ação"
+        )
 
     return {
         "rejected_attempt_count": len(attempts),
