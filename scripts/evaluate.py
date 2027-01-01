@@ -1139,6 +1139,20 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                 })
             finally:
                 tracker.capture()
+                last_result = results[-1] if results else None
+                if (
+                    isinstance(last_result, dict)
+                    and last_result.get("cycle") == cycle
+                    and last_result.get("case") == task.get("id")
+                ):
+                    case_status = "OK" if last_result.get("passed") is True else "FALHA"
+                    print(
+                        f"Progresso: {len(results)}/{args.repeat * len(tasks)} | "
+                        f"{last_result.get('case')} | {case_status} | "
+                        f"{float(last_result.get('seconds') or 0):.1f}s",
+                        file=sys.stderr,
+                        flush=True,
+                    )
 
         completed_cycles = cycle
         elapsed = time.perf_counter() - started
