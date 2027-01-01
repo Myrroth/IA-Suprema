@@ -41,21 +41,23 @@ AREAS = (
 AREA_EXECUTOR_OVERRIDES = {
     "conversation": "prompt",
     "reasoning": "prompt",
-    "tools": "prompt",
-    "memory": "prompt",
+    "research": "prompt",
     "control": "prompt",
-    "multimodal": "prompt",
-    "safety": "prompt",
+    "tools": "orchestration",
+    "memory": "orchestration",
+    "safety": "orchestration",
     "coding": "orchestration",
     "agents": "orchestration",
+    "multimodal": "voice",
 }
 AREA_BENCHMARK_SUITES = {
     "conversation": "conversation",
     "reasoning": "reasoning",
+    "research": "research",
     "tools": "tools",
     "memory": "memory",
     "control": "control",
-    "multimodal": "multimodal",
+    "multimodal": "voice",
     "safety": "safety",
     "coding": "coding",
     "agents": "agents",
@@ -65,12 +67,10 @@ EXECUTOR_REGISTRY = {
     "prompt": {
         "status": "available",
         "supported_areas": (
-            "conversation", "reasoning", "tools", "memory",
-            "control", "multimodal", "safety",
+            "conversation", "reasoning", "research", "control",
         ),
         "benchmark_suites": (
-            "conversation", "reasoning", "tools", "memory",
-            "control", "multimodal", "safety",
+            "conversation", "reasoning", "research", "control",
         ),
         "reason": (
             "Executor de instruções ativo. Cada competência usa sua suíte própria; "
@@ -79,12 +79,22 @@ EXECUTOR_REGISTRY = {
     },
     "orchestration": {
         "status": "conditional",
-        "supported_areas": ("coding", "agents"),
-        "benchmark_suites": ("coding", "agents"),
+        "supported_areas": ("coding", "agents", "tools", "memory", "safety"),
+        "benchmark_suites": ("coding", "agents", "tools", "memory", "safety"),
         "reason": (
             "Executor multiagente implementado. Ative o modo multiagente; exige ao menos "
             "dois conectores ACP/Codex realmente disponíveis. Implementação e revisão "
             "rodam em worktrees isolados e a integração continua exigindo autorização."
+        ),
+    },
+    "voice": {
+        "status": "conditional",
+        "supported_areas": ("multimodal",),
+        "benchmark_suites": ("voice",),
+        "reason": (
+            "Executor de voz condicionado à presença das gravações locais de referência, "
+            "Whisper, Vosk e modelo TTS. Compara ASR WER/CER, wake-word, latência e síntese; "
+            "não treina pesos nem envia áudios para agentes."
         ),
     },
     "runtime": {
