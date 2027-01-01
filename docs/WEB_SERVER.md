@@ -37,7 +37,7 @@ Claude Code exige uma assinatura ou outro acesso que inclua o produto. Devin, Co
 Instale a base:
 
 ~~~bash
-sudo pacman -S --needed uv mkcert nss avahi nss-mdns
+sudo pacman -S --needed uv mkcert nss avahi nss-mdns at-spi2-core python-atspi
 sudo systemctl enable --now avahi-daemon
 ~~~
 
@@ -48,7 +48,7 @@ Ative a resolução mDNS no NSS, caso o instalador do CachyOS ainda não tenha f
 Na raiz do clone do repositório:
 
 ~~~bash
-uv sync --extra web
+bash scripts/prepare_web_environment.sh
 bash scripts/setup_web_tls.sh
 bash scripts/run_web.sh
 ~~~
@@ -67,7 +67,7 @@ Depois de concluir a primeira execução e validar o painel:
 bash scripts/install_web_service.sh
 ~~~
 
-O instalador cria e ativa um serviço systemd --user. Para consultar:
+O instalador prepara o mesmo ambiente Python usado pelo diagnóstico: cria/recria o `.venv` com acesso aos pacotes do sistema, instala os extras `web`, `desktop` e `voice`, e então cria/ativa um serviço systemd --user. Isso garante que `dbus-next` e Vosk estejam no ambiente do painel e que o pacote de sistema `python-atspi` seja visível. Para consultar:
 
 ~~~bash
 systemctl --user status ia-suprema-web
