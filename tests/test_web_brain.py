@@ -2,7 +2,7 @@ import asyncio
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from pathlib import Path
 
 from ia_suprema.memory import ConversationMemory
