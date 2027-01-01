@@ -8,6 +8,8 @@ from ia_suprema.evolution_runner import (
     MAX_PROMPT_CHARS,
     AgentProposalError,
     _aggregate_confirmation_reports,
+    _agent_proposal_scope_error,
+    _agent_role_diagnostic,
     _failure_summary,
     _extract_hypothesis,
     _has_comparable_resource_measurement,
@@ -78,6 +80,75 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertIn("seleção por intenção combinada com verificação de pré-condições", prompt)
         self.assertNotIn("Reutilizar o roteador", prompt)
         self.assertIn("dado de experimentos anteriores", prompt)
+
+    def test_tool_proposal_rejects_asr_tts_drift_and_retries_with_tool_evidence(self):
+        invalid = {
+            "hypothesis": "A latência elevada no pipeline ASR/TTS impede a geração de voz em tempo real.",
+            "objective": "Corrigir o pipeline ASR/TTS e a geração de voz para reduzir a latência.",
+            "context": "O Vosk e o TTS neural bloqueiam a geração de áudio.",
+            "success_criteria": "Reduzir a latência do pipeline de voz e manter a entrada textual.",
+        }
+        valid = {
+            "hypothesis": "O roteador não valida os campos obrigatórios do caso create-file.",
+            "objective": "Validar os argumentos obrigatórios de create-file antes de chamar o executor.",
+            "context": "O caso create-file falhou na suíte tools por ausência de validação dos argumentos.",
+            "success_criteria": "Adicionar teste para argumentos ausentes e manter os casos válidos aprovados.",
+        }
+        baseline = {
+            "suite": "tools",
+            "accuracy": 0.5,
+            "results": [{"case": "create-file", "passed": False}],
+        }
+        with patch(
+            "ia_suprema.evolution_runner.request_model",
+            side_effect=[
+                __import__("json").dumps(invalid),
+                __import__("json").dumps(valid),
+            ],
+        ) as request, patch(
+            "ia_suprema.evolution_runner._strategy_repeat_reason",
+            return_value=None,
+        ):
+            result = _propose_agent_improvement(
+                "http://127.0.0.1:12345",
+                {"id": "tools", "name": "Uso de ferramentas", "focus": "Seleção de ferramentas e argumentos."},
+                baseline,
+                256,
+                previous_attempts=[],
+            )
+        self.assertEqual(request.call_count, 2)
+        self.assertIn("create-file", result["hypothesis"])
+        self.assertIsNone(_agent_proposal_scope_error(
+            {"id": "tools"}, baseline, invalid
+        ))
+
+    def test_agent_proposal_blocks_a_baseline_from_another_competency(self):
+        reason = _agent_proposal_scope_error(
+            {"id": "tools"},
+            {"suite": "voice"},
+            {"hypothesis": "Ajustar ASR/TTS"},
+        )
+        self.assertIn("exige suíte 'tools'", reason)
+        self.assertIn("recebeu 'voice'", reason)
+
+    def test_agent_role_diagnostic_records_contract_status_without_raw_diff_or_secrets(self):
+        diagnostic = _agent_role_diagnostic({
+            "agent_id": "goose",
+            "task_id": "27baa1804880",
+            "state": "completed",
+            "diff_check": "failed",
+            "diff": "unexpected changes",
+            "pending_permissions": 2,
+            "error": "Request failed with Bearer abcdefghijklmnopqrstuvwxyz123456",
+        })
+        self.assertEqual(diagnostic["agent_id"], "goose")
+        self.assertEqual(diagnostic["task_id"], "27baa1804880")
+        self.assertEqual(diagnostic["state"], "completed")
+        self.assertEqual(diagnostic["diff_check"], "failed")
+        self.assertEqual(diagnostic["diff_bytes"], len(b"unexpected changes"))
+        self.assertEqual(diagnostic["pending_permission_count"], 2)
+        self.assertNotIn("abcdefghijklmnopqrstuvwxyz123456", diagnostic["detail"])
+        self.assertIn("[redigido]", diagnostic["detail"])
 
     def test_safety_proposals_are_restricted_to_additive_defensive_hardening(self):
         proposal = {
