@@ -459,8 +459,14 @@ def _strategy_families(tokens: set[str]) -> set[str]:
 
 
 def _schema_fields() -> set[str]:
-    properties = RESPONSE_SCHEMA.get("properties", {})
-    return set(properties) if isinstance(properties, dict) else set()
+    schema = RESPONSE_SCHEMA
+    properties = schema.get("properties", {})
+    fields = set(properties) if isinstance(properties, dict) else set()
+    for branch in schema.get("oneOf", []):
+        branch_properties = branch.get("properties", {}) if isinstance(branch, dict) else {}
+        if isinstance(branch_properties, dict):
+            fields.update(branch_properties)
+    return fields
 
 
 def _validate_schema_claims(text: str) -> None:
