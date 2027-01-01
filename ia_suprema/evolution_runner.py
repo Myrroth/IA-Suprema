@@ -533,6 +533,7 @@ _STRATEGY_ALIASES = {
     "prioriza": "priority", "priorizar": "priority", "antes": "before",
     "referencia": "reference", "referencias": "reference",
     "implicita": "implicit", "implicito": "implicit",
+    "implicitas": "implicit", "implicitos": "implicit",
     "contexto": "context", "contextual": "context",
     "verificacao": "verification", "verificar": "verification",
     "filtro": "filter", "filtrar": "filter",
@@ -612,7 +613,9 @@ def _strategy_families(tokens: set[str]) -> set[str]:
         families.add("conversation_intent_precedence")
     if (
         tokens.intersection({"implicit", "reference", "pronoun"})
-        and tokens.intersection({"context", "resolution", "inference", "infer"})
+        and tokens.intersection({
+            "context", "resolution", "inference", "infer", "intent", "detection", "conversation",
+        })
     ):
         families.add("implicit_reference_resolution")
     if (
