@@ -14,6 +14,9 @@ from ia_suprema.evolution_runner import (
     _metrics,
     _needs_confirmation,
     _repeats_previous_strategy,
+    _strategy_families,
+    _strategy_repeat_reason,
+    _strategy_tokens,
     _prompt_hash,
     _propose,
     _proposal_history_for_model,
@@ -280,8 +283,8 @@ class EvolutionRunnerTests(unittest.TestCase):
                     cycle["cycle_number"], decision, metrics, candidate_metrics, summary, []
                 )
             store.add_knowledge("research", "Nota manual", "Não é uma tentativa rejeitada.")
-            attempts = _global_previous_attempts(store, limit=12)
-        self.assertEqual({item["area"] for item in attempts}, {"agents", "tools"})
+            attempts = _global_previous_attempts(store, area_id="tools", limit=12)
+        self.assertEqual({item["area"] for item in attempts}, {"tools"})
         self.assertTrue(all(item["hypothesis"] for item in attempts))
         self.assertTrue(all(item["state"] == "rejected" for item in attempts))
 
@@ -727,8 +730,13 @@ class EvolutionRunnerTests(unittest.TestCase):
             "complete": True, "version": {"generation_config": {"response_tokens": 2200}}
         }))
         self.assertTrue(_has_comparable_resource_measurement({
-            "complete": True, "version": {"generation_config": {
-                "resource_warmup": "prompt-specific-before-measurement-v1"
+            "complete": True,
+            "suite": "conversation",
+            "suite_version": "competency-suites-v2",
+            "version": {"generation_config": {
+                "resource_warmup": "prompt-specific-before-measurement-v1",
+                "evaluation_suite": "conversation",
+                "evaluation_suite_version": "competency-suites-v2",
             }}
         }))
 
@@ -784,6 +792,59 @@ class EvolutionRunnerTests(unittest.TestCase):
         )
         self.assertFalse(_repeats_previous_strategy(distinct, previous))
 
+    def test_strategy_detector_does_not_collapse_git_argument_extraction_into_path_precheck(self):
+        previous = [{
+            "area": "coding",
+            "hypothesis": (
+                "Mapear a intenção para selecionar a ferramenta correta e verificar "
+                "o estado do workspace antes de executar a ação."
+            ),
+        }]
+        distinct = (
+            "Extrair argumentos compostos de comandos Git, preservando espaços, aspas "
+            "e valores com hífen sem alterar a seleção da ferramenta."
+        )
+        self.assertFalse(_repeats_previous_strategy(distinct, previous))
+        self.assertIsNone(_strategy_repeat_reason(distinct, previous))
+
+    def test_generic_file_and_path_words_do_not_create_strategy_families(self):
+        tokens = _strategy_tokens(
+            "Extrair caminho completo de arquivo e parâmetros de um comando Git."
+        )
+        families = _strategy_families(tokens)
+        self.assertNotIn("tool_intent_routing", families)
+        self.assertNotIn("precondition_verification", families)
+        self.assertNotIn("workspace_path_context", families)
+
+    def test_rejected_attempt_evidence_is_restored_only_for_the_same_competency(self):
+        from ia_suprema.evolution import EvolutionStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = EvolutionStore(Path(directory) / "memory.sqlite3")
+            metrics = {"accuracy_pct": 40, "peak_memory_mib": 1000}
+            cycle = store.create_cycle("coding", "Ciclo de Git", "Diagnóstico", "tool")
+            store.start_cycle(cycle["cycle_number"])
+            saved = {
+                "hypothesis": "Extrair flags e argumentos Git entre aspas sem perder espaços.",
+                "result": "Proposta repetida.",
+            }
+            store.finish_cycle(
+                cycle["cycle_number"], "inconclusive", metrics, {},
+                "Nenhuma proposta válida após três tentativas.",
+                ["proposal_attempt:v1:" + json.dumps(saved, ensure_ascii=False)],
+            )
+            coding = _global_previous_attempts(store, area_id="coding")
+            tools = _global_previous_attempts(store, area_id="tools")
+        self.assertEqual(len(coding), 1)
+        self.assertEqual(coding[0]["hypothesis"], saved["hypothesis"])
+        self.assertEqual(tools, [])
+
+    def test_only_implemented_prompt_competencies_are_eligible_for_autonomous_prompt_cycles(self):
+        from ia_suprema.evolution import supported_areas, EXECUTOR_REGISTRY
+        self.assertEqual([item["id"] for item in supported_areas()], ["conversation"])
+        self.assertEqual(EXECUTOR_REGISTRY["prompt"]["status"], "available")
+        self.assertEqual(EXECUTOR_REGISTRY["tool"]["status"], "blocked")
+
     def test_model_history_warns_against_repeated_tool_routing_prechecks(self):
         import json
         attempts = [{
@@ -795,7 +856,7 @@ class EvolutionRunnerTests(unittest.TestCase):
         }]
         summary = _proposal_history_for_model(attempts)
         self.assertTrue(any(
-            "mapeamento genérico de intenção" in item
+            "seleção por intenção combinada com verificação de pré-condições" in item
             for item in summary["mechanisms_to_avoid"]
         ))
         self.assertIn("mechanisms_to_avoid", summary)
