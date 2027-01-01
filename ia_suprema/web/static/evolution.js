@@ -1,6 +1,6 @@
 (() => {
   const $ = (selector) => document.querySelector(selector);
-  const state = {overview:null,cycles:[],knowledge:[],baselines:[],mutations:[],graph:[],selectedCycle:null,runner:null};
+  const state = {overview:null,cycles:[],knowledge:[],baselines:[],mutations:[],graph:[],selectedCycle:null,runner:null,diagnostics:null,diagnosticsLoading:false};
   const areaNames = {
     conversation:"Conversação e compreensão",reasoning:"Raciocínio e planejamento",
     tools:"Uso de ferramentas",memory:"Memória e aprendizagem",coding:"Programação, arquivos e Git",
@@ -123,6 +123,68 @@
       progress.textContent=cycle+count+score+decision+error;
     }
   }
+  function renderDiagnostics(){
+    const data=state.diagnostics;
+    const label=$("#diagnosticsStateLabel");
+    const message=$("#diagnosticsMessage");
+    const agentList=$("#diagnosticsAgents");
+    const memoryBox=$("#diagnosticsMemory");
+    const voiceBox=$("#diagnosticsVoice");
+    const button=$("#refreshEvolutionDiagnostics");
+    if(button)button.disabled=state.diagnosticsLoading===true;
+    if(!data){
+      if(label)label.textContent=state.diagnosticsLoading?"VERIFICANDO":"NÃO VERIFICADO";
+      if(message)message.textContent=state.diagnosticsLoading?"Verificando sessões dos conectores sem enviar tarefas.":"O diagnóstico é executado sob demanda e não envia tarefas de trabalho aos agentes.";
+      return;
+    }
+    if(label){
+      label.textContent=data.multiagent_ready?"EQUIPE PRONTA":"BLOQUEADO";
+      label.className="connection-pill "+(data.multiagent_ready?"diagnostic-ready":"diagnostic-blocked");
+    }
+    if(message){
+      const blockers=Array.isArray(data.blockers)?data.blockers:[];
+      message.textContent=(data.message||"Diagnóstico concluído.")+(blockers.length?" "+blockers.join(" "):"");
+    }
+    if(agentList){
+      const agents=Array.isArray(data.agents)?data.agents:[];
+      agentList.innerHTML=agents.map(agent=>{
+        const ready=agent.ready===true;
+        const status=ready?"HANDSHAKE OK":(agent.status==="missing"?"NÃO INSTALADO":(agent.status==="timeout"?"TIMEOUT":"INDISPONÍVEL"));
+        const detail=agent.detail||"Sem detalhes adicionais.";
+        return '<div class="diagnostic-row"><div><strong>'+escapeHtml(agent.id)+'</strong><small>'+escapeHtml(agent.protocol||"")+'</small><small>'+escapeHtml(detail)+'</small></div><span class="diagnostic-status '+(ready?"ready":"blocked")+'">'+status+'</span></div>';
+      }).join("")||'<span class="muted">Nenhum conector foi detectado.</span>';
+    }
+    if(memoryBox){
+      const memory=data.memory||{};
+      const status=memory.enforced===true?"CONFIRMADO":"NÃO CONFIRMADO";
+      const usage=typeof memory.limit_mib==="number"?Math.round(memory.limit_mib)+" MiB":"sem limite detectado";
+      const swap=typeof memory.swap_limit_mib==="number"?memory.swap_limit_mib+" MiB":"não verificado";
+      memoryBox.innerHTML='<div class="diagnostic-row"><div><strong>Limite compartilhado</strong><small>'+escapeHtml(memory.reason||"")+'</small></div><span class="diagnostic-status '+(memory.enforced?"ready":"blocked")+'">'+status+'</span></div><div class="diagnostic-row"><div><strong>MemoryMax</strong></div><span>'+escapeHtml(usage)+'</span></div><div class="diagnostic-row"><div><strong>Swap máximo</strong></div><span>'+escapeHtml(swap)+'</span></div>';
+    }
+    if(voiceBox){
+      const voice=data.voice||{};
+      const count=typeof voice.available_samples==="number"&&typeof voice.required_samples==="number"?voice.available_samples+"/"+voice.required_samples+" gravações":"";
+      voiceBox.innerHTML='<div class="diagnostic-row"><div><strong>Benchmark local</strong><small>'+escapeHtml(voice.reason||"")+'</small><small>'+escapeHtml(count)+'</small></div><span class="diagnostic-status '+(voice.ready?"ready":"blocked")+'">'+(voice.ready?"PRONTO":"AGUARDANDO")+'</span></div>';
+    }
+  }
+  async function refreshDiagnostics(showToast){
+    const button=$("#refreshEvolutionDiagnostics");
+    state.diagnosticsLoading=true;
+    renderDiagnostics();
+    try{
+      state.diagnostics=await api("/api/evolution/diagnostics");
+      renderDiagnostics();
+      if(showToast!==false)toast(state.diagnostics.multiagent_ready?"Agentes e limite de memória confirmados.":"Diagnóstico concluído; veja os bloqueios no painel.",!state.diagnostics.multiagent_ready);
+      return state.diagnostics;
+    }catch(error){
+      if(showToast!==false)toast(error.message,true);
+      throw error;
+    }finally{
+      state.diagnosticsLoading=false;
+      if(button)button.disabled=false;
+      renderDiagnostics();
+    }
+  }
   async function refreshRunner(){
     try{
       const previousState=state.runner&&state.runner.state;
@@ -142,6 +204,13 @@
     const useAgents=$("#runnerUseAgents").checked;
     const maxCycles=useAgents?1:(Number($("#runnerMaxCycles").value)||1);
     try{
+      if(useAgents){
+        const diagnostics=await refreshDiagnostics(false);
+        if(!diagnostics.multiagent_ready){
+          const detail=(diagnostics.blockers||[]).join(" ");
+          throw new Error((diagnostics.message||"Equipe multiagente não pronta.")+" "+detail);
+        }
+      }
       state.runner=await api("/api/evolution/runner/start",{method:"POST",body:JSON.stringify({max_cycles:maxCycles,use_agents:useAgents})});
       toast(useAgents?"Ciclo multiagente iniciado.":"Executor autônomo iniciado.");renderRunner();await refreshRunner();
     }catch(error){toast(error.message,true);if(button)button.disabled=false;}
@@ -315,6 +384,7 @@
   });
   $("#refreshButton").addEventListener("click",refresh);$("#nextCycleButton").addEventListener("click",createNext);
   $("#runAutonomousButton").addEventListener("click",startAutonomous);$("#stopAutonomousButton").addEventListener("click",stopAutonomous);
+  $("#refreshEvolutionDiagnostics").addEventListener("click",()=>refreshDiagnostics(true).catch(()=>{}));
   $("#runnerUseAgents").addEventListener("change",()=>{renderRunner();});
   $("#newCycleButton").addEventListener("click",()=>$("#cycleFormPanel").classList.remove("hidden"));
   $("#closeCycleForm").addEventListener("click",()=>$("#cycleFormPanel").classList.add("hidden"));
