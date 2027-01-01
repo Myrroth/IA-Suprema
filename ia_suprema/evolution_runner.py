@@ -125,14 +125,14 @@ def _validate_prompt(content: str) -> None:
 
 
 _OUT_OF_SCOPE_VOICE_COMPONENT = re.compile(
-    r"(?i)\b(?:pipeline|processador(?:a)?|pre[- ]?processamento|"
-    r"pre[- ]?processador|asr|reconhecimento\s+de\s+fala|speech\s+recognition)\b"
+    r"(?i)\b(?:pipeline|processador(?:a)?|pr[eé][- ]?processamento|"
+    r"pr[eé][- ]?processador|asr|reconhecimento\s+de\s+fala|speech\s+recognition)\b"
 )
 _OUT_OF_SCOPE_VOICE_INPUT = re.compile(
     r"(?i)\b(?:voz|vozes|audio|fala|speech|transcri[cç][aã]o|transcription)\b"
 )
 _OUT_OF_SCOPE_CHANGE = re.compile(
-    r"(?i)\b(?:implementar|implemente|implementa|implementar|criar|crie|"
+    r"(?i)\b(?:implementar|implemente|implementa|criar|crie|"
     r"construir|construa|desenvolver|desenvolva|integrar|integre|adicionar|adicione|"
     r"alterar|altere|modificar|modifique|instalar|instale|treinar|treine|"
     r"exige|exigir|requer|requerer|necessita|necessitar)\b"
@@ -696,6 +696,8 @@ def _propose(
         "com hypothesis, rules e rationale. Proponha instruções pequenas, testáveis e "
         "específicas para reduzir as falhas listadas. O escopo é somente instruções de prompt. "
         "Não alegue alterar código, runtime, memória, ferramentas, agentes, voz, modelo ou integrações. "
+        "Para voz, considere que a entrada já chega como texto transcrito; otimize somente a interpretação desse texto. "
+        "Não proponha criar ou modificar ASR, transcrição, pré-processamento, processadores ou pipelines de voz. "
         "Não sugira shell, código executável, credenciais ou acesso a arquivos. "
         "O contrato de resposta da Luma é fixo e contém somente kind, text, tool, arguments e reason. "
         "Não altere, renomeie, remova ou acrescente propriedades, nem mude o envelope ou o roteamento de saída. "
