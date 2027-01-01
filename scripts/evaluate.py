@@ -491,7 +491,7 @@ def assess_case(
         and sandbox_execution["succeeded"] is not False
     )
     if sandbox_execution["succeeded"] is False:
-        error = "Execução real no sandbox falhou: " + "; ".join(sandbox_execution["errors"])
+        error = "Execução no ambiente descartável falhou: " + "; ".join(sandbox_execution["errors"])
     elif valid and not arguments_match:
         error = "Argumentos diferentes dos valores esperados."
     elif valid and not contains_match:
