@@ -502,6 +502,9 @@ def _global_previous_attempts(
                 "title": str(cycle.get("title") or "")[:150],
                 "hypothesis": hypothesis[:500],
                 "change_mechanism": str(saved.get("change_mechanism") or "")[:180],
+                "target_cases": [
+                    str(item)[:100] for item in saved.get("target_cases", []) if isinstance(item, str)
+                ][:5],
                 "result": str(saved.get("result") or "")[:500],
                 "state": str(cycle.get("state") or "inconclusive"),
             })
@@ -764,8 +767,9 @@ def _proposal_history_for_model(attempts: list[dict[str, str]]) -> dict[str, Any
         if area:
             areas.add(area[:40])
         mechanism = str(item.get("change_mechanism") or "")
+        targets = " ".join(str(value) for value in item.get("target_cases", []) if value)
         families = _strategy_families(_strategy_tokens(
-            str(item.get("hypothesis", "")) + " " + mechanism
+            str(item.get("hypothesis", "")) + " " + mechanism + " " + targets
         ))
         if {"structured_output", "message_action_dispatch"}.issubset(families):
             mechanisms.add("formato estruturado e despacho message/action")
@@ -1001,19 +1005,23 @@ def _propose(
     rejected_this_round: list[dict[str, str]] = []
 
     def reject_attempt(
-        attempt_number: int, reason: str, hypothesis: str = "", change_mechanism: str = ""
+        attempt_number: int, reason: str, hypothesis: str = "",
+        change_mechanism: str = "", target_cases: list[str] | None = None,
     ) -> None:
         rejected_this_round.append({
             "area": str(area["id"]),
             "title": f"Proposta descartada {attempt_number}",
             "hypothesis": hypothesis or f"Proposta inválida: {reason}",
             "change_mechanism": change_mechanism[:180],
+            "target_cases": list(target_cases or [])[:5],
             "result": str(reason)[:500],
             "state": "rejected",
         })
 
     for attempt_number in range(1, 4):
         hypothesis = ""
+        change_mechanism = ""
+        target_cases: list[str] = []
         history = (previous_attempts + rejected_this_round)[-15:]
         retry_note = ""
         model_history = _proposal_history_for_model(history)
@@ -1098,7 +1106,7 @@ def _propose(
                 reject_attempt(
                     attempt_number,
                     "Estratégia semanticamente repetida: " + repeat_reason + ".",
-                    hypothesis, change_mechanism,
+                    hypothesis, change_mechanism, target_cases,
                 )
                 continue
             _validate_proposal_scope(hypothesis, rules, rationale)
@@ -1114,7 +1122,7 @@ def _propose(
             )
             continue
         except ValueError as exc:
-            reject_attempt(attempt_number, str(exc), hypothesis, change_mechanism)
+            reject_attempt(attempt_number, str(exc), hypothesis, change_mechanism, target_cases)
             continue
 
         return {
