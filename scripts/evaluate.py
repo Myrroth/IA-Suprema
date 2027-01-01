@@ -75,13 +75,15 @@ def build_evaluation_context(workspace: Path) -> tuple[ToolExecutor, str, dict[s
         full_home_access=False,
     )
     executor = ToolExecutor(settings)
-    # An empty disposable memory keeps the benchmark reproducible without reading
-    # or changing the user's private conversation database.
-    with tempfile.TemporaryDirectory(prefix="luma-evaluation-memory-") as memory_dir:
-        memory = ConversationMemory(Path(memory_dir) / "memory.sqlite3")
-        agent = SupremaAgent(runtime=None, memory=memory, tools=executor)
-        system_prompt = agent._system_message()
-        response_format = agent._response_format()
+    # Keep a dedicated temporary database alive for the full evaluation.
+    # This lets memory suites execute and verify writes/deletes without touching
+    # the user's actual conversation database.
+    memory_dir = tempfile.TemporaryDirectory(prefix="luma-evaluation-memory-")
+    memory = ConversationMemory(Path(memory_dir.name) / "memory.sqlite3")
+    agent = SupremaAgent(runtime=None, memory=memory, tools=executor)
+    system_prompt = agent._system_message()
+    response_format = agent._response_format()
+    executor._evaluation_memory_dir = memory_dir
     return executor, system_prompt, response_format
 
 
@@ -935,7 +937,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                     elapsed, completed_cycles,
                     complete=completed_cycles == args.repeat,
                     thinking_budget_tokens=args.thinking_budget,
-                    resource_metrics=tracker.report(), version=version,
+                    resource_metrics=tracker.report(), suite=suite, version=version,
                 ),
                 baseline,
             ) if baseline else {},
