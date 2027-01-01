@@ -7,6 +7,7 @@ from ia_suprema.evolution import (
     EvolutionStore,
     assess_candidate,
     normalize_metrics,
+    supported_areas,
 )
 
 
@@ -32,24 +33,38 @@ class EvolutionStoreTests(unittest.TestCase):
         self.assertEqual(first["cycle_number"], 1)
         self.assertEqual(second["cycle_number"], 2)
         self.assertEqual(first["area"], "conversation")
-        self.assertEqual(second["area"], "conversation")
+        self.assertEqual(second["area"], "reasoning")
         reopened = EvolutionStore(self.database)
         self.assertEqual(len(reopened.cycles(limit=10)), 2)
         self.assertEqual(reopened.overview()["reserved_cycles"], 2)
 
-    def test_overview_marks_competencies_without_executors_as_blocked(self):
+    def test_overview_distinguishes_prompt_and_conditional_multiagent_executors(self):
         areas = {item["id"]: item for item in self.store.overview()["areas"]}
         self.assertEqual(areas["conversation"]["executor_status"], "available")
         self.assertTrue(areas["conversation"]["executor_available"])
-        self.assertEqual(areas["coding"]["executor_status"], "blocked")
+        self.assertEqual(areas["reasoning"]["benchmark_suites"], ["reasoning"])
+        self.assertEqual(areas["tools"]["benchmark_suites"], ["tools"])
+        self.assertEqual(areas["coding"]["executor_status"], "conditional")
         self.assertFalse(areas["coding"]["executor_available"])
+        self.assertTrue(areas["coding"]["executor_conditional"])
+        self.assertEqual(areas["agents"]["executor_status"], "conditional")
         self.assertIn("executor_registry", self.store.overview())
 
-    def test_next_cycle_stops_when_the_only_enabled_competency_reaches_its_target(self):
-        for number in range(AREAS[0]["target"]):
-            self.store.create_cycle(
-                "conversation", f"Conversation {number}", "Diagnostic cycle", "prompt"
-            )
+    def test_agent_areas_are_only_scheduled_when_multiagent_mode_is_enabled(self):
+        normal = {item["id"] for item in supported_areas()}
+        with_agents = {item["id"] for item in supported_areas(include_agents=True)}
+        self.assertNotIn("coding", normal)
+        self.assertNotIn("agents", normal)
+        self.assertIn("coding", with_agents)
+        self.assertIn("agents", with_agents)
+
+    def test_next_cycle_stops_when_all_prompt_competencies_reach_their_targets(self):
+        for area in supported_areas():
+            for number in range(area["target"]):
+                self.store.create_cycle(
+                    area["id"], f"{area['id']} {number}", "Diagnostic cycle",
+                    area["change_type"],
+                )
         with self.assertRaisesRegex(ValueError, "ciclos restantes"):
             self.store.create_next_cycle()
 
