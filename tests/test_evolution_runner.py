@@ -182,7 +182,10 @@ class EvolutionRunnerTests(unittest.TestCase):
                 "latency_p50_seconds": 1.1,
                 "latency_p95_seconds": 2.2,
                 "diagnostics": {"action_cases": 0},
-                "resource_metrics": {"peak_inference_process_rss_mib": 1400.0},
+                "resource_metrics": {
+                    "peak_inference_process_rss_mib": 1400.0,
+                    "inference_process_cpu_seconds": 90.0,
+                },
                 "version": {
                     "label": "Luma saved best",
                     "git_commit": "deadbeef",
@@ -793,6 +796,11 @@ class EvolutionRunnerTests(unittest.TestCase):
             "suite_fingerprint": "b" * 64, "case_ids": ["a", "b"], "cases_per_cycle": 2,
             "completed_cycles": 1, "repeat_cycles": 1, "total_cases": 2,
             "model_endpoint": "http://127.0.0.1:12345",
+            "accuracy": 0.9, "latency_p50_seconds": 1.0, "latency_p95_seconds": 2.0,
+            "resource_metrics": {
+                "peak_inference_process_rss_mib": 1400.0,
+                "inference_process_cpu_seconds": 90.0,
+            },
             "version": {"model_ids": ["qwen-local"], "generation_config": {
                 "resource_warmup": "prompt-specific-before-measurement-v1",
                 "evaluation_suite": "conversation",
@@ -939,6 +947,17 @@ class EvolutionRunnerTests(unittest.TestCase):
         incomplete = deepcopy(base)
         incomplete["results"] = [{"cycle": 1, "case": "one"}]
         self.assertFalse(_reports_comparable(base, incomplete))
+
+    def test_missing_required_resource_metrics_block_promotion(self):
+        self.assertEqual(
+            _missing_required_metrics(
+                {"accuracy_pct": 90, "latency_p50_ms": 1000, "latency_p95_ms": 1500,
+                 "peak_memory_mib": 1000, "cpu_seconds": 30, "evaluations": 10},
+                {"accuracy_pct": 90, "latency_p50_ms": 1000, "latency_p95_ms": 1500,
+                 "peak_memory_mib": 1000, "evaluations": 10},
+            ),
+            ["candidato.cpu_seconds"],
+        )
 
     def test_report_validator_rejects_inconsistent_complete_accounting(self):
         from ia_suprema.evolution_runner import _require_complete_benchmark_report
