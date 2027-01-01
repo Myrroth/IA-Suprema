@@ -235,7 +235,9 @@ def normalize_metrics(metrics: dict[str, Any]) -> dict[str, float]:
         number = float(value)
         if not math.isfinite(number) or number < 0:
             raise ValueError(f"A métrica {key} precisa ser finita e não negativa.")
-        if key.endswith("_pct") and number > 100:
+        # Word/CER error rates can legitimately exceed 100% when insertions
+        # dominate a very poor transcription; accuracy-style percentages cannot.
+        if key.endswith("_pct") and key not in {"wer_pct", "cer_pct"} and number > 100:
             raise ValueError(f"A métrica {key} deve estar entre 0 e 100.")
         normalized[key] = round(number, 4)
     return normalized
