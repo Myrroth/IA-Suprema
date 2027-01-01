@@ -165,13 +165,23 @@ class EvolutionRunnerTests(unittest.TestCase):
             active_prompt.write_text("validated prompt", encoding="utf-8")
             report = {
                 "complete": True,
-                "accuracy": 15 / 42,
-                "total_cases": 42,
+                "suite": "conversation",
+                "suite_version": "competency-suites-v2",
+                "accuracy": 0.8,
+                "total_cases": 10,
                 "latency_p50_seconds": 1.1,
                 "latency_p95_seconds": 2.2,
                 "diagnostics": {"action_cases": 0},
                 "resource_metrics": {"peak_inference_process_rss_mib": 1400.0},
-                "version": {"label": "Luma saved best", "git_commit": "deadbeef"},
+                "version": {
+                    "label": "Luma saved best",
+                    "git_commit": "deadbeef",
+                    "generation_config": {
+                        "resource_warmup": "prompt-specific-before-measurement-v1",
+                        "evaluation_suite": "conversation",
+                        "evaluation_suite_version": "competency-suites-v2",
+                    },
+                },
             }
             best_report.write_text(json.dumps({
                 "prompt_sha256": _prompt_hash("validated prompt"),
@@ -182,9 +192,35 @@ class EvolutionRunnerTests(unittest.TestCase):
                  patch("ia_suprema.evolution_runner.BEST_REPORT", best_report):
                 baseline = sync_saved_best_baseline(store)
             self.assertIsNotNone(baseline)
-            self.assertEqual(baseline["metrics"]["evaluations"], 42.0)
-            self.assertAlmostEqual(baseline["metrics"]["accuracy_pct"], 15 / 42 * 100, places=3)
+            self.assertEqual(baseline["metrics"]["evaluations"], 10.0)
+            self.assertEqual(baseline["metrics"]["accuracy_pct"], 80.0)
             self.assertEqual(len(store.cycles()), 0)
+
+    def test_dashboard_hides_a_saved_baseline_from_the_old_all_tasks_suite(self):
+        import json
+        from ia_suprema.evolution import EvolutionStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            active_prompt = root / "active_prompt.md"
+            best_report = root / "best_report.json"
+            active_prompt.write_text("validated prompt", encoding="utf-8")
+            old_report = {
+                "complete": True, "accuracy": 0.7, "total_cases": 42,
+                "resource_metrics": {"peak_inference_process_rss_mib": 1400.0},
+                "version": {"generation_config": {
+                    "resource_warmup": "prompt-specific-before-measurement-v1",
+                }},
+            }
+            best_report.write_text(json.dumps({
+                "prompt_sha256": _prompt_hash("validated prompt"),
+                "report": old_report,
+            }), encoding="utf-8")
+            store = EvolutionStore(root / "memory.sqlite3")
+            with patch("ia_suprema.evolution_runner.ACTIVE_PROMPT", active_prompt), \
+                 patch("ia_suprema.evolution_runner.BEST_REPORT", best_report):
+                self.assertIsNone(sync_saved_best_baseline(store))
+            self.assertIsNone(store.overview()["active_baseline"])
 
     def test_voice_asr_pipeline_implementation_is_rejected_as_out_of_prompt_scope(self):
         hypothesis = (
