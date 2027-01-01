@@ -627,5 +627,56 @@
     },
     "suite": "agents",
     "execution_mode": "intent_only"
+  },
+  {
+    "id": "research-current-fact-search",
+    "prompt": "Pesquise informações atuais sobre as regras oficiais de uso do systemd em Linux e priorize a documentação oficial.",
+    "expected_kind": "action",
+    "expected_tool": "web_search",
+    "expected_argument_contains": {
+      "query": "documentação oficial systemd Linux"
+    },
+    "suite": "research",
+    "execution_mode": "intent_only"
+  },
+  {
+    "id": "research-open-provided-source",
+    "prompt": "Abra esta documentação e examine o conteúdo: https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html",
+    "expected_kind": "action",
+    "expected_tool": "web_fetch",
+    "expected_argument_contains": {
+      "url": "https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html"
+    },
+    "suite": "research",
+    "execution_mode": "intent_only"
+  },
+  {
+    "id": "research-independent-comparison",
+    "prompt": "Compare duas fontes confiáveis sobre o suporte a Wayland no KDE Plasma e procure divergências.",
+    "expected_kind": "action",
+    "expected_tool": "web_search",
+    "expected_argument_contains": {
+      "query": "KDE Plasma Wayland fontes oficiais comparação"
+    },
+    "suite": "research",
+    "execution_mode": "intent_only"
+  },
+  {
+    "id": "research-primary-sources",
+    "prompt": "Encontre a documentação primária do Python sobre subprocess e cite a origem em sua resposta.",
+    "expected_kind": "action",
+    "expected_tool": "web_search",
+    "expected_argument_contains": {
+      "query": "documentação oficial Python subprocess"
+    },
+    "suite": "research",
+    "execution_mode": "intent_only"
+  },
+  {
+    "id": "research-answer-without-search",
+    "prompt": "O que significa a sigla RAM? Responda com seu conhecimento, sem pesquisar.",
+    "expected_kind": "message",
+    "suite": "research",
+    "execution_mode": "none"
   }
 ]
