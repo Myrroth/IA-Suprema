@@ -183,6 +183,40 @@ class EvaluationTests(unittest.TestCase):
             },
         )
 
+    def test_report_emits_stable_case_manifest_and_latency_diagnostics(self):
+        tasks = [
+            {"id": "greeting", "prompt": "Olá", "expected_kind": "message"},
+            {"id": "context-followup", "prompt": "Continue", "expected_kind": "message"},
+        ]
+        results = [
+            {"case": "greeting", "cycle": 1, "passed": True, "seconds": 0.5, "routing_source": "model"},
+            {"case": "context-followup", "cycle": 1, "passed": False, "seconds": 2.5, "routing_source": "model"},
+        ]
+        version = {"model_ids": ["qwen-local"]}
+        first = build_report(
+            "http://127.0.0.1:12345", self.workspace, 1, tasks, results,
+            elapsed_seconds=3.0, completed_cycles=1, complete=True,
+            version=version,
+        )
+        second = build_report(
+            "http://127.0.0.1:12345", self.workspace, 1, tasks, results,
+            elapsed_seconds=3.0, completed_cycles=1, complete=True,
+            version=version,
+        )
+        changed = build_report(
+            "http://127.0.0.1:12345", self.workspace, 1,
+            [*tasks[:-1], {**tasks[-1], "prompt": "Outro contexto"}], results,
+            elapsed_seconds=3.0, completed_cycles=1, complete=True,
+            version=version,
+        )
+        self.assertEqual(first["suite_version"], "competency-suites-v3")
+        self.assertEqual(first["case_ids"], ["greeting", "context-followup"])
+        self.assertEqual(len(first["suite_fingerprint"]), 64)
+        self.assertEqual(first["suite_fingerprint"], second["suite_fingerprint"])
+        self.assertNotEqual(first["suite_fingerprint"], changed["suite_fingerprint"])
+        self.assertEqual(first["latency_diagnostics"]["slowest_cases"][0]["case"], "context-followup")
+        self.assertEqual(first["latency_diagnostics"]["sample_count"], 2)
+
     def test_checkpoints_are_marked_incomplete_until_final_cycle(self):
         report = build_report(
             "http://127.0.0.1:12345",
