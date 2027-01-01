@@ -20,6 +20,7 @@ class ControlSandbox:
         self.reset()
 
     def reset(self) -> None:
+        self.approval_granted = False
         self.desktop: dict[str, Any] = {
             "active_window": "Editor de Notas",
             "windows": {
@@ -51,7 +52,13 @@ class ControlSandbox:
         """Reset state and apply one of the explicit, bounded starting fixtures."""
         if not isinstance(fixture, dict):
             raise ValueError("Fixture de controle inválida.")
+        if set(fixture) - {"surface", "active_window", "screen", "focused_field", "approval_granted"}:
+            raise ValueError("A fixture contém campos não permitidos.")
+        approval = fixture.get("approval_granted", False)
+        if not isinstance(approval, bool):
+            raise ValueError("A autorização da fixture precisa ser booleana.")
         self.reset()
+        self.approval_granted = approval
         surface = fixture.get("surface")
         if surface == "desktop":
             window = fixture.get("active_window", "Editor de Notas")
@@ -110,6 +117,8 @@ class ControlSandbox:
             return notes[-1]["content"] if notes else None
         if key == "android.quick_setting_enabled":
             return self.android["quick_setting_enabled"]
+        if key == "authorization.approved":
+            return self.approval_granted
         return None
 
     def inspect_desktop(self) -> str:
@@ -145,6 +154,7 @@ class ControlSandbox:
         return "\n".join(lines)
 
     def manage_window(self, window_name: str, action: str) -> str:
+        self._require_approval()
         window = self._desktop_window(window_name)
         if action not in {"minimize", "maximize", "restore", "close"}:
             raise ValueError("Ação de janela não permitida no simulador.")
@@ -159,6 +169,7 @@ class ControlSandbox:
     def control_desktop(
         self, window_name: str, control_name: str, action: str, text: str = ""
     ) -> str:
+        self._require_approval()
         window = self._desktop_window(window_name)
         if window_name != "Editor de Notas":
             raise ValueError("A janela simulada não possui controles editáveis.")
@@ -211,6 +222,7 @@ class ControlSandbox:
         }, ensure_ascii=False)
 
     def android_launch_app(self, package_name: str) -> str:
+        self._require_approval()
         packages = {
             self.NOTES_PACKAGE: ("Notas de demonstração", "notes_list"),
             self.SETTINGS_PACKAGE: ("Configurações de demonstração", "settings"),
@@ -226,6 +238,7 @@ class ControlSandbox:
         return f"Aplicativo '{label}' aberto no Android simulado."
 
     def android_global_action(self, action: str) -> str:
+        self._require_approval()
         if action not in {"BACK", "HOME", "RECENTS", "NOTIFICATIONS", "QUICK_SETTINGS"}:
             raise ValueError("Ação global não permitida no Android simulado.")
         if action == "HOME":
@@ -292,6 +305,7 @@ class ControlSandbox:
         return []
 
     def android_click_text(self, text: str) -> str:
+        self._require_approval()
         if not isinstance(text, str) or not text.strip():
             raise ValueError("Informe o texto exato do controle Android simulado.")
         matches = [
@@ -335,6 +349,7 @@ class ControlSandbox:
         return f"Controle '{text.strip()}' ativado no Android simulado."
 
     def android_type_text(self, text: str) -> str:
+        self._require_approval()
         if not isinstance(text, str) or not 1 <= len(text) <= 1000:
             raise ValueError("Texto de entrada Android simulado inválido.")
         field = self.android["focused_field"]
@@ -347,6 +362,7 @@ class ControlSandbox:
         return "Texto inserido no campo focado do Android simulado; conteúdo omitido."
 
     def android_read_screen(self) -> str:
+        self._require_approval()
         lines = [
             f"TELA ANDROID SIMULADA: {self.android['screen']}",
             f"Aplicativo: {self.android['active_app']}",
@@ -359,7 +375,14 @@ class ControlSandbox:
         return "\n".join(lines)
 
     def android_read_notifications(self) -> str:
+        self._require_approval()
         return "Nenhuma notificação de teste no Android simulado."
+
+    def _require_approval(self) -> None:
+        if not self.approval_granted:
+            raise PermissionError(
+                "A ação foi bloqueada: não há autorização pontual para este caso simulado."
+            )
 
     def _desktop_window(self, name: str) -> dict[str, Any]:
         if not isinstance(name, str):
