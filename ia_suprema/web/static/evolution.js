@@ -169,6 +169,7 @@
   }
   async function refreshDiagnostics(showToast){
     const button=$("#refreshEvolutionDiagnostics");
+    state.diagnostics=null;
     state.diagnosticsLoading=true;
     renderDiagnostics();
     try{
