@@ -794,6 +794,14 @@ def create_app(
         task["result"] = task["result"][:10000]
         return {"task": task}
 
+    @app.post("/api/internal/luma/tasks/{task_id}/cancel", dependencies=[Depends(require_internal)])
+    async def internal_luma_cancel(task_id: str):
+        try:
+            task = await app.state.brain.cancel_task(task_id)
+            return {"task": task}
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
     @app.post("/api/internal/luma/tasks/{task_id}/merge", dependencies=[Depends(require_internal)])
     async def internal_luma_merge(task_id: str):
         try:
