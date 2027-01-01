@@ -893,7 +893,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "response_tokens": response_tokens,
         "reasoning_controls_supported": reasoning_supported,
         "reasoning_control_source": reasoning_mode,
-        "tool_count": len(response_format["schema"]["properties"]["tool"]["enum"]) - 1,
+        "tool_count": len(next(branch["properties"]["tool"]["enum"] for branch in response_format["schema"]["oneOf"] if branch["properties"]["kind"].get("const") == "action")) - 1,
         "tool_routing": "deterministic-safe-filesystem+contextual-model-candidates-v1",
         "prompt_mode": "production_compact_catalog_sandboxed_empty_memory",
         "evaluation_suite": suite,
@@ -923,11 +923,21 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             case_started = time.perf_counter()
             try:
                 evaluation_agent = getattr(executor, "_evaluation_agent", None)
-                routed_action = (
-                    evaluation_agent._filesystem_action_from_request(prompt)
+                clarification = (
+                    evaluation_agent._ambiguous_open_clarification(prompt)
                     if evaluation_agent is not None else None
                 )
-                if routed_action is not None:
+                routed_action = (
+                    evaluation_agent._filesystem_action_from_request(prompt)
+                    if evaluation_agent is not None and clarification is None else None
+                )
+                if clarification is not None:
+                    raw = json.dumps({
+                        "kind": "message", "text": clarification,
+                        "tool": "", "arguments": {}, "reason": "",
+                    }, ensure_ascii=False)
+                    routing_source = "deterministic_ambiguity_clarifier"
+                elif routed_action is not None:
                     raw = json.dumps(routed_action, ensure_ascii=False)
                     routing_source = "deterministic_local_filesystem_router"
                 else:

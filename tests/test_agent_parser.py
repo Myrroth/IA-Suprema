@@ -26,16 +26,20 @@ class AssistantPayloadTests(unittest.TestCase):
         self.assertEqual(result[-1]["content"], "latest")
 
     def test_response_schema_restricts_tool_names(self):
-        allowed = RESPONSE_FORMAT["schema"]["properties"]["tool"]["enum"]
+        allowed = next(branch["properties"]["tool"]["enum"] for branch in RESPONSE_FORMAT["schema"]["oneOf"] if branch["properties"]["kind"].get("const") == "action")
         self.assertIn("open_project", allowed)
         self.assertNotIn("run_shell", allowed)
 
-    def test_response_schema_requires_all_protocol_fields(self):
-        self.assertEqual(
-            RESPONSE_FORMAT["schema"]["required"],
-            ["kind", "text", "tool", "arguments", "reason"],
-        )
-        self.assertFalse(RESPONSE_FORMAT["schema"]["additionalProperties"])
+    def test_response_schema_separates_message_and_action(self):
+        message, action = RESPONSE_FORMAT["schema"]["oneOf"]
+        self.assertEqual(message["properties"]["kind"], {"const": "message"})
+        self.assertEqual(message["properties"]["tool"], {"const": ""})
+        self.assertEqual(message["properties"]["reason"], {"const": ""})
+        self.assertFalse(message["properties"]["arguments"]["additionalProperties"])
+        self.assertEqual(action["properties"]["kind"], {"const": "action"})
+        self.assertEqual(action["properties"]["text"], {"const": ""})
+        self.assertFalse(message["additionalProperties"])
+        self.assertFalse(action["additionalProperties"])
 
     def test_message_payload(self):
         self.assertEqual(parse_assistant_payload('{"kind":"message","text":"Olá!"}'), {"kind": "message", "text": "Olá!"})

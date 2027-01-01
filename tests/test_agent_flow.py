@@ -913,6 +913,20 @@ class AgentFlowTests(unittest.TestCase):
             SupremaAgent._requested_window_name("O que tem na tela agora?")
         )
 
+
+    def test_generic_open_requests_are_clarified_without_model_or_tool_execution(self):
+        for prompt, expected in (
+            ("Abra meu jogo aí.", "Qual jogo"),
+            ("Abra o aplicativo para mim.", "Qual aplicativo"),
+        ):
+            agent, runtime = self.make_agent([message("Não deveria ser chamado.")])
+            with patch.object(self.tools, "execute") as execute:
+                response = agent.respond(prompt)
+            self.assertEqual(response["kind"], "message")
+            self.assertIn(expected, response["text"])
+            self.assertEqual(runtime.calls, 0)
+            execute.assert_not_called()
+
     def test_contextual_window_request_routes_to_inspect_window(self):
         agent, runtime = self.make_agent([message("unused")])
         self.tools.settings.desktop_access_enabled = True
@@ -929,13 +943,13 @@ class AgentFlowTests(unittest.TestCase):
         self.assertNotIn("- inspect_window(", agent._system_message())
         self.assertNotIn(
             "inspect_window",
-            agent._response_format()["schema"]["properties"]["tool"]["enum"],
+            next(branch["properties"]["tool"]["enum"] for branch in agent._response_format()["schema"]["oneOf"] if branch["properties"]["kind"].get("const") == "action"),
         )
         self.tools.settings.desktop_access_enabled = True
         self.assertIn("- inspect_window(", agent._system_message())
         self.assertIn(
             "inspect_window",
-            agent._response_format()["schema"]["properties"]["tool"]["enum"],
+            next(branch["properties"]["tool"]["enum"] for branch in agent._response_format()["schema"]["oneOf"] if branch["properties"]["kind"].get("const") == "action"),
         )
         self.assertIn("inspect_window", AUTONOMOUS_TOOL_NAMES)
 

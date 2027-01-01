@@ -137,10 +137,11 @@ class VerifiedFilesystemRoutingTests(unittest.TestCase):
     def test_contextual_schema_hides_github_for_local_file_operations(self):
         prompt = f"Liste os arquivos da pasta {self.workspace}."
         response_format = self.agent._response_format(user_text=prompt)
-        tool_enum = response_format["schema"]["properties"]["tool"]["enum"]
+        action_schema = next(branch for branch in response_format["schema"]["oneOf"] if branch["properties"]["kind"].get("const") == "action")
+        tool_enum = action_schema["properties"]["tool"]["enum"]
         self.assertIn("list_directory", tool_enum)
         self.assertNotIn("github_inspect_repository", tool_enum)
-        argument_schema = response_format["schema"]["properties"]["arguments"]
+        argument_schema = action_schema["properties"]["arguments"]
         self.assertFalse(argument_schema["additionalProperties"])
         self.assertEqual(argument_schema["properties"]["path"]["type"], "string")
         system = self.agent._system_message(user_text=prompt)
@@ -151,7 +152,8 @@ class VerifiedFilesystemRoutingTests(unittest.TestCase):
         response_format = self.agent._response_format(
             "Consulte o GitHub e mostre os últimos commits do repositório."
         )
-        tool_enum = response_format["schema"]["properties"]["tool"]["enum"]
+        action_schema = next(branch for branch in response_format["schema"]["oneOf"] if branch["properties"]["kind"].get("const") == "action")
+        tool_enum = action_schema["properties"]["tool"]["enum"]
         self.assertIn("github_list_commits", tool_enum)
         self.assertNotIn("list_directory", tool_enum)
 
