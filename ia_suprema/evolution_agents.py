@@ -164,6 +164,16 @@ class BrainBridgeClient:
             raise EvolutionBridgeError("O Cérebro não retornou o estado da tarefa.")
         return task
 
+    def cancel(self, task_id: str) -> dict[str, Any]:
+        response = self._request(
+            "POST",
+            f"/api/internal/luma/tasks/{urllib.parse.quote(task_id, safe='')}/cancel",
+        )
+        task = response.get("task")
+        if not isinstance(task, dict):
+            raise EvolutionBridgeError("O Cérebro não confirmou o cancelamento da tarefa.")
+        return task
+
     def wait(
         self,
         task_id: str,
@@ -172,37 +182,45 @@ class BrainBridgeClient:
     ) -> dict[str, Any]:
         deadline = time.monotonic() + max(30.0, min(7200.0, float(timeout_seconds)))
         last_signature = None
-        while time.monotonic() < deadline:
-            task = self.task(task_id)
-            state = str(task.get("state") or "unknown")
-            pending = task.get("pending_permissions")
-            pending_count = len(pending) if isinstance(pending, list) else 0
-            signature = (state, pending_count, len(str(task.get("diff") or "")))
-            if signature != last_signature and on_update is not None:
-                on_update({
-                    "task_id": task_id,
-                    "state": state,
-                    "pending_permissions": pending_count,
-                    "agent_id": str(task.get("agent_id") or ""),
-                })
-                last_signature = signature
-            if state in TERMINAL_STATES:
-                return task
-            if pending_count:
-                # Permissions are deliberately surfaced to the existing Brain UI.
-                # The evolution worker never chooses ACP permission options itself.
-                if on_update is not None:
+        try:
+            while time.monotonic() < deadline:
+                task = self.task(task_id)
+                state = str(task.get("state") or "unknown")
+                pending = task.get("pending_permissions")
+                pending_count = len(pending) if isinstance(pending, list) else 0
+                signature = (state, pending_count, len(str(task.get("diff") or "")))
+                if signature != last_signature and on_update is not None:
+                    on_update({
+                        "task_id": task_id,
+                        "state": state,
+                        "pending_permissions": pending_count,
+                        "agent_id": str(task.get("agent_id") or ""),
+                    })
+                    last_signature = signature
+                if state in TERMINAL_STATES:
+                    return task
+                if pending_count and on_update is not None:
+                    # Provider permission prompts remain in the existing Brain UI.
+                    # The evolution worker never chooses permission options.
                     on_update({
                         "task_id": task_id,
                         "state": "awaiting_permission",
                         "pending_permissions": pending_count,
                         "agent_id": str(task.get("agent_id") or ""),
                     })
-            time.sleep(self.poll_interval)
-        raise EvolutionBridgeError(
-            f"A tarefa {task_id} continua em andamento após o limite de espera; "
-            "ela não foi tratada como concluída."
-        )
+                time.sleep(self.poll_interval)
+            self.cancel(task_id)
+            raise EvolutionBridgeError(
+                f"A tarefa {task_id} excedeu o prazo e foi cancelada; "
+                "o resultado não será tratado como concluído."
+            )
+        except BaseException:
+            # A stopped evolution cycle must not leave a delegated CLI running.
+            try:
+                self.cancel(task_id)
+            except Exception:
+                pass
+            raise
 
 
 def _normalized_text(value: str) -> str:
