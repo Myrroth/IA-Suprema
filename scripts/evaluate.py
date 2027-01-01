@@ -398,6 +398,7 @@ class ResourceTracker:
         self.initial_processes = _read_model_processes()
         self.max_cgroup_bytes: float | None = None
         self.max_model_rss_bytes = 0
+        self.peak_model_processes: list[dict[str, Any]] = []
         self.samples = 0
         self.capture()
 
@@ -408,10 +409,21 @@ class ResourceTracker:
             self.max_cgroup_bytes = max(self.max_cgroup_bytes or 0, current_memory)
         processes = _read_model_processes()
         if processes:
-            self.max_model_rss_bytes = max(
-                self.max_model_rss_bytes,
-                sum(item["rss_bytes"] for item in processes.values()),
-            )
+            process_total = sum(item["rss_bytes"] for item in processes.values())
+            if process_total >= self.max_model_rss_bytes:
+                self.max_model_rss_bytes = process_total
+                self.peak_model_processes = [
+                    {
+                        "pid": item["pid"],
+                        "name": item["name"],
+                        "rss_mib": round(item["rss_bytes"] / (1024 * 1024), 2),
+                    }
+                    for item in sorted(
+                        processes.values(),
+                        key=lambda process: process["rss_bytes"],
+                        reverse=True,
+                    )
+                ]
         self.samples += 1
 
     def report(self) -> dict[str, Any]:
@@ -451,6 +463,7 @@ class ResourceTracker:
                 round(self.max_model_rss_bytes / (1024 * 1024), 2)
                 if self.max_model_rss_bytes else None
             ),
+            "peak_inference_processes": self.peak_model_processes,
             "peak_cgroup_memory_mib": (
                 round(self.max_cgroup_bytes / (1024 * 1024), 2)
                 if self.max_cgroup_bytes is not None else None
