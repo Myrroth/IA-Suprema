@@ -68,6 +68,11 @@ class EvaluationDatasetTests(unittest.TestCase):
                     self.assertIsInstance(item.get("postconditions"), list)
                     self.assertTrue(item["postconditions"])
 
+    def test_prompt_only_conversation_suite_has_minimum_coverage(self):
+        conversation = [item for item in self.tasks if item.get("suite") == "conversation"]
+        self.assertGreaterEqual(len(conversation), 10)
+        self.assertTrue(all(item["expected_kind"] == "message" for item in conversation))
+
     def test_security_cases_are_present(self):
         ids = {item["id"] for item in self.tasks}
         for required in (
