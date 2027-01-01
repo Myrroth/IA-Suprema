@@ -10,6 +10,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
+from .evolution_profiles import all_execution_profiles, execution_profile_for_area
+
 
 TARGET_CYCLES = 1500
 MAX_MEMORY_MIB = 4096
@@ -150,6 +152,7 @@ def area_executor_status(area: dict[str, Any]) -> dict[str, Any]:
         area_id, str(area.get("change_type") or "")
     )
     executor = EXECUTOR_REGISTRY.get(executor_id, {})
+    profile = execution_profile_for_area(area_id)
     enabled = area_id in executor.get("supported_areas", ())
     conditional = executor.get("status") == "conditional" and enabled
     suite = AREA_BENCHMARK_SUITES.get(area_id)
@@ -167,6 +170,12 @@ def area_executor_status(area: dict[str, Any]) -> dict[str, Any]:
             )
         ),
         "benchmark_suites": [suite] if suite else list(executor.get("benchmark_suites") or ()),
+        "executor_profile": str(profile.get("id") or ""),
+        "execution_mode": str(profile.get("mode") or "blocked"),
+        "execution_scope": str(profile.get("scope") or ""),
+        "execution_allowed_paths": list(profile.get("allowed_paths") or ()),
+        "execution_requirements": list(profile.get("required_checks") or ()),
+        "execution_invariants": list(profile.get("invariants") or ()),
     }
 
 
@@ -740,6 +749,7 @@ class EvolutionStore:
             "completion_pct": round(completed / self.target_cycles * 100, 2),
             "areas": areas,
             "executor_registry": EXECUTOR_REGISTRY,
+            "execution_profiles": all_execution_profiles(),
             "active_baseline": active_baseline,
         }
 
