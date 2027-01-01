@@ -160,7 +160,9 @@
     $("#inconclusiveCount").textContent=o.inconclusive||0;$("#plannedCount").textContent=(o.planned||0)+(o.running||0);
     $("#areaGrid").innerHTML=(o.areas||[]).map(area=>{
       const pct=area.target?Math.min(100,area.created/area.target*100):0;
-      return '<article class="area-card"><div class="area-top"><span>'+escapeHtml(area.name)+'</span><b>'+area.created+'/'+area.target+'</b></div><div class="area-track"><span style="width:'+pct+'%"></span></div><div class="area-sub">'+area.remaining+' ciclos restantes na distribuição planejada</div></article>';
+      const executorStatus=area.executor_available?'Executor disponível':'Aguardando executor';
+      const executorReason=area.executor_reason||'Esta competência ainda não pode receber evolução automática.';
+      return '<article class="area-card"><div class="area-top"><span>'+escapeHtml(area.name)+'</span><b>'+area.created+'/'+area.target+'</b></div><div class="area-track"><span style="width:'+pct+'%"></span></div><div class="area-sub">'+area.remaining+' ciclos restantes na distribuição planejada</div><div class="area-sub executor-state '+(area.executor_available?'available':'blocked')+'">'+escapeHtml(executorStatus)+' · '+escapeHtml(executorReason)+'</div></article>';
     }).join("")||'<div class="empty-state">Nenhuma competência definida.</div>';
     const recent=state.cycles.slice(0,5);
     $("#recentCycles").innerHTML=recent.length?recent.map(c=>'<div class="recent-row"><div><b>#'+String(c.cycle_number).padStart(4,"0")+' · '+escapeHtml(c.title)+'</b><small>'+escapeHtml(areaNames[c.area]||c.area)+'</small></div><span class="state-pill '+c.state+'">'+(stateNames[c.state]||c.state)+'</span></div>').join(""):'<div class="empty-state">Nenhum ciclo registrado ainda. Planeje o primeiro ciclo para começar.</div>';

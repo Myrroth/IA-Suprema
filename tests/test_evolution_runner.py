@@ -13,7 +13,11 @@ from ia_suprema.evolution_runner import (
     _global_previous_attempts,
     _metrics,
     _needs_confirmation,
+    _next_area,
     _repeats_previous_strategy,
+    _strategy_families,
+    _strategy_repeat_reason,
+    _strategy_tokens,
     _prompt_hash,
     _propose,
     _proposal_history_for_model,
@@ -161,13 +165,23 @@ class EvolutionRunnerTests(unittest.TestCase):
             active_prompt.write_text("validated prompt", encoding="utf-8")
             report = {
                 "complete": True,
-                "accuracy": 15 / 42,
-                "total_cases": 42,
+                "suite": "conversation",
+                "suite_version": "competency-suites-v2",
+                "accuracy": 0.8,
+                "total_cases": 10,
                 "latency_p50_seconds": 1.1,
                 "latency_p95_seconds": 2.2,
                 "diagnostics": {"action_cases": 0},
                 "resource_metrics": {"peak_inference_process_rss_mib": 1400.0},
-                "version": {"label": "Luma saved best", "git_commit": "deadbeef"},
+                "version": {
+                    "label": "Luma saved best",
+                    "git_commit": "deadbeef",
+                    "generation_config": {
+                        "resource_warmup": "prompt-specific-before-measurement-v1",
+                        "evaluation_suite": "conversation",
+                        "evaluation_suite_version": "competency-suites-v2",
+                    },
+                },
             }
             best_report.write_text(json.dumps({
                 "prompt_sha256": _prompt_hash("validated prompt"),
@@ -178,9 +192,35 @@ class EvolutionRunnerTests(unittest.TestCase):
                  patch("ia_suprema.evolution_runner.BEST_REPORT", best_report):
                 baseline = sync_saved_best_baseline(store)
             self.assertIsNotNone(baseline)
-            self.assertEqual(baseline["metrics"]["evaluations"], 42.0)
-            self.assertAlmostEqual(baseline["metrics"]["accuracy_pct"], 15 / 42 * 100, places=3)
+            self.assertEqual(baseline["metrics"]["evaluations"], 10.0)
+            self.assertEqual(baseline["metrics"]["accuracy_pct"], 80.0)
             self.assertEqual(len(store.cycles()), 0)
+
+    def test_dashboard_hides_a_saved_baseline_from_the_old_all_tasks_suite(self):
+        import json
+        from ia_suprema.evolution import EvolutionStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            active_prompt = root / "active_prompt.md"
+            best_report = root / "best_report.json"
+            active_prompt.write_text("validated prompt", encoding="utf-8")
+            old_report = {
+                "complete": True, "accuracy": 0.7, "total_cases": 42,
+                "resource_metrics": {"peak_inference_process_rss_mib": 1400.0},
+                "version": {"generation_config": {
+                    "resource_warmup": "prompt-specific-before-measurement-v1",
+                }},
+            }
+            best_report.write_text(json.dumps({
+                "prompt_sha256": _prompt_hash("validated prompt"),
+                "report": old_report,
+            }), encoding="utf-8")
+            store = EvolutionStore(root / "memory.sqlite3")
+            with patch("ia_suprema.evolution_runner.ACTIVE_PROMPT", active_prompt), \
+                 patch("ia_suprema.evolution_runner.BEST_REPORT", best_report):
+                self.assertIsNone(sync_saved_best_baseline(store))
+            self.assertIsNone(store.overview()["active_baseline"])
 
     def test_voice_asr_pipeline_implementation_is_rejected_as_out_of_prompt_scope(self):
         hypothesis = (
@@ -280,8 +320,8 @@ class EvolutionRunnerTests(unittest.TestCase):
                     cycle["cycle_number"], decision, metrics, candidate_metrics, summary, []
                 )
             store.add_knowledge("research", "Nota manual", "Não é uma tentativa rejeitada.")
-            attempts = _global_previous_attempts(store, limit=12)
-        self.assertEqual({item["area"] for item in attempts}, {"agents", "tools"})
+            attempts = _global_previous_attempts(store, area_id="tools", limit=12)
+        self.assertEqual({item["area"] for item in attempts}, {"tools"})
         self.assertTrue(all(item["hypothesis"] for item in attempts))
         self.assertTrue(all(item["state"] == "rejected" for item in attempts))
 
@@ -417,7 +457,7 @@ class EvolutionRunnerTests(unittest.TestCase):
         summary = json.dumps(_proposal_history_for_model(history), ensure_ascii=False)
         self.assertNotIn("protocolo", summary)
         self.assertNotIn("Adicionar o campo", summary)
-        self.assertIn("formato/estrutura", summary)
+        self.assertIn("formato estruturado e despacho", summary)
 
     def test_proposal_prompt_uses_sanitized_history_and_neutral_retry_feedback(self):
         import json
@@ -428,12 +468,12 @@ class EvolutionRunnerTests(unittest.TestCase):
             "rationale": "A proposta melhora a interpretação sem mudar o contrato de resposta.",
         }
         previous = [{
-            "area": "tools",
+            "area": "conversation",
             "hypothesis": "Adicionar o campo protocolo igual a action para todas as ferramentas.",
             "result": "A proposta cita campo inexistente: protocolo.",
             "state": "inconclusive",
         }]
-        area = {"id": "tools", "name": "Uso de ferramentas", "focus": "Selecionar ferramentas e seus argumentos."}
+        area = {"id": "conversation", "name": "Conversação e compreensão", "focus": "Compreender pedidos e responder com clareza."}
         baseline = {"results": [], "resource_metrics": {}}
         with patch(
             "ia_suprema.evolution_runner.request_model",
@@ -468,7 +508,7 @@ class EvolutionRunnerTests(unittest.TestCase):
             "rationale": "A estrutura JSON resolve a seleção.",
         }
         previous = [{
-            "area": "tools",
+            "area": "conversation",
             "hypothesis": (
                 "Forçar JSON estruturado para distinguir message de action em chamadas "
                 "de ferramentas, removendo texto livre."
@@ -476,7 +516,7 @@ class EvolutionRunnerTests(unittest.TestCase):
             "result": "Rejeitada.",
             "state": "rejected",
         }]
-        area = {"id": "tools", "name": "Uso de ferramentas", "focus": "Selecionar e executar ferramentas."}
+        area = {"id": "conversation", "name": "Conversação e compreensão", "focus": "Compreender pedidos e responder com clareza."}
         baseline = {"results": [], "resource_metrics": {}}
         with patch(
             "ia_suprema.evolution_runner.request_model",
@@ -553,7 +593,7 @@ class EvolutionRunnerTests(unittest.TestCase):
             "rules": "Antes de tarefas longas, registrar o objetivo, dividir o trabalho em etapas verificáveis e conferir cada etapa.",
             "rationale": "A proposta melhora planejamento sem alterar o formato de resposta.",
         }
-        area = {"id": "planning", "name": "Planejamento", "focus": "Organização de tarefas longas."}
+        area = {"id": "conversation", "name": "Conversação e compreensão", "focus": "Compreender pedidos e responder com clareza."}
         baseline = {"results": [], "resource_metrics": {}}
         with patch("ia_suprema.evolution_runner.request_model", return_value=json.dumps(proposal)) as request:
             _propose("http://127.0.0.1:12345", area, baseline, "", [], 256)
@@ -578,7 +618,7 @@ class EvolutionRunnerTests(unittest.TestCase):
             "rules": "Inclua o campo 'protocolo' com o valor action quando usar ferramentas.",
             "rationale": "A proposta altera a estrutura da resposta.",
         }
-        area = {"id": "tools", "name": "Uso de ferramentas", "focus": "Seleção e execução."}
+        area = {"id": "conversation", "name": "Conversação e compreensão", "focus": "Compreender pedidos e responder com clareza."}
         baseline = {"results": [], "resource_metrics": {}}
         with patch(
             "ia_suprema.evolution_runner.request_model",
@@ -615,7 +655,7 @@ class EvolutionRunnerTests(unittest.TestCase):
             ),
             "rationale": "A proposta altera a seleção do formato de saída.",
         }
-        area = {"id": "tools", "name": "Uso de ferramentas", "focus": "Escolha e execução correta de ferramentas."}
+        area = {"id": "conversation", "name": "Conversação e compreensão", "focus": "Compreender pedidos e responder com clareza."}
         with patch(
             "ia_suprema.evolution_runner.request_model",
             side_effect=[json.dumps(repeated)] * 3,
@@ -680,7 +720,7 @@ class EvolutionRunnerTests(unittest.TestCase):
             "rules": "Em tarefas longas, identifique o objetivo, divida-o em etapas verificáveis e confira cada resultado.",
             "rationale": "A proposta trabalha o planejamento sem alterar o protocolo de saída.",
         }
-        area = {"id": "reasoning", "name": "Raciocínio", "focus": "Planejamento e verificação."}
+        area = {"id": "conversation", "name": "Conversação e compreensão", "focus": "Compreender pedidos e responder com clareza."}
         with patch(
             "ia_suprema.evolution_runner.request_model",
             side_effect=[json.dumps(invalid), json.dumps(valid)],
@@ -713,7 +753,8 @@ class EvolutionRunnerTests(unittest.TestCase):
             "rules": "Antes de tarefas com várias etapas, registre o objetivo solicitado e confira cada resultado antes de avançar.",
             "rationale": "A proposta trata de planejamento, não do formato do protocolo.",
         }
-        area = {"id": "reasoning", "name": "Raciocínio", "focus": "Planejamento e verificação."}
+        area = {"id": "conversation", "name": "Conversação e compreensão", "focus": "Compreender pedidos e responder com clareza."}
+        previous[0]["area"] = "conversation"
         with patch(
             "ia_suprema.evolution_runner.request_model",
             side_effect=[json.dumps(repeated), json.dumps(distinct)],
@@ -727,8 +768,13 @@ class EvolutionRunnerTests(unittest.TestCase):
             "complete": True, "version": {"generation_config": {"response_tokens": 2200}}
         }))
         self.assertTrue(_has_comparable_resource_measurement({
-            "complete": True, "version": {"generation_config": {
-                "resource_warmup": "prompt-specific-before-measurement-v1"
+            "complete": True,
+            "suite": "conversation",
+            "suite_version": "competency-suites-v2",
+            "version": {"generation_config": {
+                "resource_warmup": "prompt-specific-before-measurement-v1",
+                "evaluation_suite": "conversation",
+                "evaluation_suite_version": "competency-suites-v2",
             }}
         }))
 
@@ -770,6 +816,34 @@ class EvolutionRunnerTests(unittest.TestCase):
         )
         self.assertTrue(_repeats_previous_strategy(cycle_86, previous))
 
+    def test_runner_area_selector_exhausts_only_enabled_competencies(self):
+        from ia_suprema.evolution import EvolutionStore
+        with tempfile.TemporaryDirectory() as directory:
+            store = EvolutionStore(Path(directory) / "memory.sqlite3")
+            for number in range(120):
+                store.create_cycle(
+                    "conversation", f"Conversation {number}", "Diagnostic cycle", "prompt"
+                )
+            with self.assertRaisesRegex(RuntimeError, "ciclos restantes"):
+                _next_area(store)
+
+    def test_metrics_include_real_tool_execution_only_when_measured(self):
+        report = {
+            "accuracy": 0.8,
+            "diagnostics": {
+                "action_cases": 10,
+                "action_tool_intent_matches": 8,
+                "action_argument_intent_matches": 7,
+                "sandbox_execution_cases": 4,
+                "sandbox_execution_matches": 3,
+            },
+            "resource_metrics": {},
+        }
+        metrics = _metrics(report)
+        self.assertEqual(metrics["tool_accuracy_pct"], 80)
+        self.assertEqual(metrics["tool_argument_accuracy_pct"], 70)
+        self.assertEqual(metrics["tool_execution_accuracy_pct"], 75)
+
     def test_tool_routing_detector_does_not_block_a_distinct_argument_extraction_strategy(self):
         previous = [{
             "area": "tools",
@@ -784,6 +858,60 @@ class EvolutionRunnerTests(unittest.TestCase):
         )
         self.assertFalse(_repeats_previous_strategy(distinct, previous))
 
+    def test_strategy_detector_does_not_collapse_git_argument_extraction_into_path_precheck(self):
+        previous = [{
+            "area": "coding",
+            "hypothesis": (
+                "Mapear a intenção para selecionar a ferramenta correta e verificar "
+                "o estado do workspace antes de executar a ação."
+            ),
+        }]
+        distinct = (
+            "Extrair argumentos compostos de comandos Git, preservando espaços, aspas "
+            "e valores com hífen sem alterar a seleção da ferramenta."
+        )
+        self.assertFalse(_repeats_previous_strategy(distinct, previous))
+        self.assertIsNone(_strategy_repeat_reason(distinct, previous))
+
+    def test_generic_file_and_path_words_do_not_create_strategy_families(self):
+        tokens = _strategy_tokens(
+            "Extrair caminho completo de arquivo e parâmetros de um comando Git."
+        )
+        families = _strategy_families(tokens)
+        self.assertNotIn("tool_intent_routing", families)
+        self.assertNotIn("precondition_verification", families)
+        self.assertNotIn("workspace_path_context", families)
+
+    def test_rejected_attempt_evidence_is_restored_only_for_the_same_competency(self):
+        import json
+        from ia_suprema.evolution import EvolutionStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = EvolutionStore(Path(directory) / "memory.sqlite3")
+            metrics = {"accuracy_pct": 40, "peak_memory_mib": 1000}
+            cycle = store.create_cycle("coding", "Ciclo de Git", "Diagnóstico", "tool")
+            store.start_cycle(cycle["cycle_number"])
+            saved = {
+                "hypothesis": "Extrair flags e argumentos Git entre aspas sem perder espaços.",
+                "result": "Proposta repetida.",
+            }
+            store.finish_cycle(
+                cycle["cycle_number"], "inconclusive", metrics, {},
+                "Nenhuma proposta válida após três tentativas.",
+                ["proposal_attempt:v1:" + json.dumps(saved, ensure_ascii=False)],
+            )
+            coding = _global_previous_attempts(store, area_id="coding")
+            tools = _global_previous_attempts(store, area_id="tools")
+        self.assertEqual(len(coding), 1)
+        self.assertEqual(coding[0]["hypothesis"], saved["hypothesis"])
+        self.assertEqual(tools, [])
+
+    def test_only_implemented_prompt_competencies_are_eligible_for_autonomous_prompt_cycles(self):
+        from ia_suprema.evolution import supported_areas, EXECUTOR_REGISTRY
+        self.assertEqual([item["id"] for item in supported_areas()], ["conversation"])
+        self.assertEqual(EXECUTOR_REGISTRY["prompt"]["status"], "available")
+        self.assertEqual(EXECUTOR_REGISTRY["tool"]["status"], "blocked")
+
     def test_model_history_warns_against_repeated_tool_routing_prechecks(self):
         import json
         attempts = [{
@@ -795,7 +923,7 @@ class EvolutionRunnerTests(unittest.TestCase):
         }]
         summary = _proposal_history_for_model(attempts)
         self.assertTrue(any(
-            "mapeamento genérico de intenção" in item
+            "seleção por intenção combinada com verificação de pré-condições" in item
             for item in summary["mechanisms_to_avoid"]
         ))
         self.assertIn("mechanisms_to_avoid", summary)

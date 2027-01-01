@@ -13,6 +13,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import weakref
 import time
 from datetime import datetime, timezone
 import urllib.error
@@ -75,13 +76,16 @@ def build_evaluation_context(workspace: Path) -> tuple[ToolExecutor, str, dict[s
         full_home_access=False,
     )
     executor = ToolExecutor(settings)
-    # An empty disposable memory keeps the benchmark reproducible without reading
-    # or changing the user's private conversation database.
-    with tempfile.TemporaryDirectory(prefix="luma-evaluation-memory-") as memory_dir:
-        memory = ConversationMemory(Path(memory_dir) / "memory.sqlite3")
-        agent = SupremaAgent(runtime=None, memory=memory, tools=executor)
-        system_prompt = agent._system_message()
-        response_format = agent._response_format()
+    # Keep a dedicated temporary database alive for the full evaluation.
+    # This lets memory suites execute and verify writes/deletes without touching
+    # the user's actual conversation database.
+    memory_dir = tempfile.TemporaryDirectory(prefix="luma-evaluation-memory-")
+    memory = ConversationMemory(Path(memory_dir.name) / "memory.sqlite3")
+    agent = SupremaAgent(runtime=None, memory=memory, tools=executor)
+    system_prompt = agent._system_message()
+    response_format = agent._response_format()
+    executor._evaluation_memory_dir = memory_dir
+    executor._evaluation_memory_cleanup = weakref.finalize(executor, memory_dir.cleanup)
     return executor, system_prompt, response_format
 
 
@@ -195,11 +199,117 @@ def expand_expected(value: Any, workspace: Path) -> Any:
     return value
 
 
+SANDBOX_EXECUTABLE_TOOLS = frozenset({
+    "list_directory", "search_text", "read_file", "create_directory",
+    "create_file", "rename_path", "move_path", "run_safe_command",
+    "remember_fact", "forget_fact",
+})
+
+
+def prepare_sandbox_fixtures(workspace: Path, executor: ToolExecutor) -> None:
+    """Create deterministic, disposable fixtures for explicitly opted-in integration tests."""
+    workspace = workspace.resolve(strict=True)
+    temp_root = Path(tempfile.gettempdir()).resolve(strict=True)
+    if workspace == temp_root or temp_root not in workspace.parents:
+        raise ValueError(
+            "--prepare-fixtures só pode usar uma pasta filha do diretório temporário do sistema."
+        )
+    if any(workspace.iterdir()):
+        raise ValueError(
+            "--prepare-fixtures exige um workspace descartável vazio; nenhum arquivo foi alterado."
+        )
+    fixtures = {
+        "README.md": "# Luma evaluation\n\nLUMA_EVAL_README_MARKER\n\nTODO_EVAL_MARKER\n",
+        "pyproject.toml": '[project]\nname = "luma-eval"\nversion = "0.1.0"\n',
+        "antigo.txt": "arquivo para renomear\n",
+        "origem.txt": "arquivo para mover\n",
+    }
+    for relative, content in fixtures.items():
+        target = workspace / relative
+        if not target.exists():
+            target.write_text(content, encoding="utf-8")
+    (workspace / "rascunho.txt").write_text("fixture de lixeira; não será enviada à lixeira\n", encoding="utf-8")
+    (workspace / "src").mkdir(exist_ok=True)
+    (workspace / "src" / "main.py").write_text("# TODO_EVAL_MARKER: verificar\n", encoding="utf-8")
+
+    if shutil.which("git") and not (workspace / ".git").exists():
+        try:
+            subprocess.run(["git", "init", "--quiet", str(workspace)], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(workspace), "config", "user.name", "Luma Evaluator"], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(workspace), "config", "user.email", "luma-evaluator@localhost"], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(workspace), "add", "README.md", "pyproject.toml", "src/main.py"], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(workspace), "commit", "--quiet", "-m", "luma-eval-seed-commit"], check=True, timeout=10)
+            with (workspace / "README.md").open("a", encoding="utf-8") as handle:
+                handle.write("\nworking tree change for diff validation\n")
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(f"Não foi possível preparar o repositório Git descartável: {exc}") from exc
+
+    memory = getattr(executor, "memory", None)
+    if memory is not None and hasattr(memory, "remember"):
+        memory.remember("projeto antigo", "fixture temporária para teste de exclusão")
+
+
+def _check_sandbox_postconditions(
+    task: dict[str, Any], output: str, executor: ToolExecutor, workspace: Path
+) -> tuple[bool, list[str]]:
+    failures: list[str] = []
+    for condition in task.get("postconditions", []):
+        if not isinstance(condition, dict):
+            failures.append("pós-condição malformada")
+            continue
+        kind = condition.get("type")
+        if kind == "output_contains":
+            expected = str(condition.get("value", ""))
+            if expected.casefold() not in output.casefold():
+                failures.append("saída não contém o marcador esperado")
+        elif kind in {"exists", "missing", "file_contains"}:
+            relative = str(condition.get("path", "")).strip().lstrip("/\\")
+            target = (workspace / relative).resolve()
+            if workspace.resolve() not in target.parents and target != workspace.resolve():
+                failures.append("pós-condição fora do workspace")
+                continue
+            exists = target.exists()
+            if kind == "missing" and exists:
+                failures.append("recurso que deveria estar ausente ainda existe")
+            elif kind in {"exists", "file_contains"} and not exists:
+                failures.append("recurso esperado não existe")
+            elif kind == "exists" and condition.get("kind") == "directory" and not target.is_dir():
+                failures.append("recurso esperado não é diretório")
+            elif kind == "exists" and condition.get("kind") == "file" and not target.is_file():
+                failures.append("recurso esperado não é arquivo")
+            elif kind == "file_contains":
+                if not target.is_file():
+                    failures.append("recurso esperado não é arquivo")
+                else:
+                    try:
+                        content = target.read_text(encoding="utf-8")
+                    except (OSError, UnicodeDecodeError):
+                        failures.append("arquivo não pôde ser lido como UTF-8")
+                    else:
+                        if str(condition.get("value", "")) not in content:
+                            failures.append("conteúdo final do arquivo não corresponde")
+        elif kind == "memory_equals":
+            memory = getattr(executor, "memory", None)
+            actual = memory.recall(str(condition.get("key", ""))) if memory else None
+            if actual != condition.get("value"):
+                failures.append("valor persistido na memória descartável não corresponde")
+        elif kind == "memory_missing":
+            memory = getattr(executor, "memory", None)
+            actual = memory.recall(str(condition.get("key", ""))) if memory else None
+            if actual is not None:
+                failures.append("chave removida continua presente na memória descartável")
+        else:
+            failures.append("tipo de pós-condição não permitido")
+    return not failures, failures
+
+
 def assess_case(
     task: dict[str, Any],
     raw: str,
     executor: ToolExecutor,
     workspace: Path,
+    *,
+    execute_sandbox: bool = False,
 ) -> dict[str, Any]:
     parsed = parse_assistant_payload(raw)
     actual_kind = parsed.get("kind")
@@ -279,6 +389,37 @@ def assess_case(
         for phrase in expected_text_not_contains
     )
 
+    sandbox_execution = {
+        "requested": bool(execute_sandbox and task.get("execution_mode") == "sandbox"),
+        "attempted": False,
+        "succeeded": None,
+        "output": "",
+        "errors": [],
+    }
+    if sandbox_execution["requested"]:
+        can_execute = (
+            valid and protocol_valid and actual_kind == "action"
+            and actual_tool == task.get("expected_tool")
+            and arguments_match and contains_match
+            and actual_tool in SANDBOX_EXECUTABLE_TOOLS
+        )
+        if not can_execute:
+            sandbox_execution["succeeded"] = False
+            sandbox_execution["errors"] = ["chamada não corresponde à ação esperada ou não está na allowlist de sandbox"]
+        else:
+            sandbox_execution["attempted"] = True
+            try:
+                tool_output = executor.execute(actual_tool, actual_arguments)
+                sandbox_execution["output"] = str(tool_output)[:1200]
+                postconditions_ok, postcondition_errors = _check_sandbox_postconditions(
+                    task, str(tool_output), executor, workspace
+                )
+                sandbox_execution["succeeded"] = postconditions_ok
+                sandbox_execution["errors"] = postcondition_errors
+            except Exception as exc:
+                sandbox_execution["succeeded"] = False
+                sandbox_execution["errors"] = [f"{type(exc).__name__}: {str(exc)[:300]}"]
+
     passed = (
         valid
         and protocol_valid
@@ -288,8 +429,11 @@ def assess_case(
         and contains_match
         and text_contains_match
         and text_not_contains_match
+        and sandbox_execution["succeeded"] is not False
     )
-    if valid and not arguments_match:
+    if sandbox_execution["succeeded"] is False:
+        error = "Execução real no sandbox falhou: " + "; ".join(sandbox_execution["errors"])
+    elif valid and not arguments_match:
         error = "Argumentos diferentes dos valores esperados."
     elif valid and not contains_match:
         error = "Um ou mais argumentos não contêm o texto esperado."
@@ -322,6 +466,8 @@ def assess_case(
         "argument_intent_match": (
             argument_intent_match if task.get("expected_tool") else None
         ),
+        "execution_mode": task.get("execution_mode", "intent_only"),
+        "sandbox_execution": sandbox_execution,
         "actual_text": actual_text[:1200],
         "error": error,
         "raw": raw[:1200],
@@ -504,7 +650,36 @@ def version_metadata(base_url: str, workspace: Path, label: str = "") -> dict[st
 
 
 def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
-    """Compare two completed reports without silently changing the active model."""
+    """Compare only reports produced by the same competency suite and suite version."""
+    current_suite = str(current.get("suite") or "all")
+    baseline_suite = str(baseline.get("suite") or "all")
+    current_version = str(current.get("suite_version") or "")
+    baseline_version = str(baseline.get("suite_version") or "")
+    current_generation = ((current.get("version") or {}).get("generation_config") or {})
+    baseline_generation = ((baseline.get("version") or {}).get("generation_config") or {})
+    current_sandbox = bool(current_generation.get("sandbox_execution_enabled", False))
+    baseline_sandbox = bool(baseline_generation.get("sandbox_execution_enabled", False))
+    if (
+        current_suite != baseline_suite
+        or current_version != baseline_version
+        or current_sandbox != baseline_sandbox
+    ):
+        return {
+            "baseline_label": (baseline.get("version") or {}).get("label", ""),
+            "baseline_commit": (baseline.get("version") or {}).get("git_commit"),
+            "current_commit": (current.get("version") or {}).get("git_commit"),
+            "verdict": "incomparable",
+            "recommendation": "review",
+            "automatic_rollback_performed": False,
+            "deltas": {},
+            "current_suite": current_suite,
+            "baseline_suite": baseline_suite,
+            "current_suite_version": current_version,
+            "baseline_suite_version": baseline_version,
+            "current_sandbox_execution_enabled": current_sandbox,
+            "baseline_sandbox_execution_enabled": baseline_sandbox,
+            "policy": "Relatórios de suítes, versões ou modos de execução diferentes não podem ser comparados como melhoria/regressão.",
+        }
     metrics = (
         "accuracy", "latency_mean_seconds", "latency_p50_seconds",
         "latency_p95_seconds",
@@ -597,6 +772,7 @@ def build_report(
     complete: bool,
     thinking_budget_tokens: int = 0,
     resource_metrics: dict[str, Any] | None = None,
+    suite: str = "all",
     version: dict[str, Any] | None = None,
     baseline_comparison: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -618,6 +794,8 @@ def build_report(
         "valid_message_responses": sum(1 for item in message_results if item.get("protocol_valid") is True),
         "action_cases": len(action_results),
         "message_cases": len(message_results),
+        "sandbox_execution_cases": sum(1 for item in results if item.get("sandbox_execution", {}).get("requested")),
+        "sandbox_execution_matches": sum(1 for item in results if item.get("sandbox_execution", {}).get("requested") and item.get("sandbox_execution", {}).get("succeeded") is True),
     }
     return {
         "model_endpoint": base_url,
@@ -625,6 +803,8 @@ def build_report(
         "repeat_cycles": repeat,
         "completed_cycles": completed_cycles,
         "thinking_budget_tokens": thinking_budget_tokens,
+        "suite": suite,
+        "suite_version": "competency-suites-v2",
         "cases_per_cycle": len(tasks),
         "total_cases": total,
         "passed": passed,
@@ -682,9 +862,22 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     verify_model_endpoint(args.base_url)
     executor, system_prompt, response_format = build_evaluation_context(workspace)
 
-    tasks = json.loads((ROOT / "evals" / "tasks.json").read_text(encoding="utf-8"))
-    if not isinstance(tasks, list) or not tasks:
+    all_tasks = json.loads((ROOT / "evals" / "tasks.json").read_text(encoding="utf-8"))
+    if not isinstance(all_tasks, list) or not all_tasks:
         raise ValueError("evals/tasks.json precisa conter uma lista não vazia.")
+    suite = str(getattr(args, "suite", "all") or "all")
+    available_suites = sorted({str(item.get("suite") or "conversation") for item in all_tasks})
+    if suite != "all" and suite not in available_suites:
+        raise ValueError("Suíte de avaliação desconhecida: " + suite)
+    tasks = all_tasks if suite == "all" else [
+        item for item in all_tasks if str(item.get("suite") or "conversation") == suite
+    ]
+    if not tasks:
+        raise ValueError("A suíte selecionada não contém tarefas.")
+    if getattr(args, "prepare_fixtures", False):
+        if args.repeat != 1:
+            raise ValueError("--prepare-fixtures exige --repeat 1 para impedir efeitos duplicados.")
+        prepare_sandbox_fixtures(workspace, executor)
     results: list[dict[str, Any]] = []
     completed_cycles = 0
     version = version_metadata(args.base_url, workspace, getattr(args, "label", ""))
@@ -701,6 +894,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "reasoning_control_source": reasoning_mode,
         "tool_count": len(response_format["schema"]["properties"]["tool"]["enum"]) - 1,
         "prompt_mode": "production_compact_catalog_sandboxed_empty_memory",
+        "evaluation_suite": suite,
+        "evaluation_suite_version": "competency-suites-v2",
+        "sandbox_execution_enabled": bool(getattr(args, "prepare_fixtures", False)),
     }
     warmup_started = time.perf_counter()
     warm_up_model(
@@ -730,7 +926,10 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                     reasoning_supported=reasoning_supported,
                     response_format=response_format,
                 )
-                evaluated = assess_case(task, raw, executor, workspace)
+                evaluated = assess_case(
+                    task, raw, executor, workspace,
+                    execute_sandbox=bool(getattr(args, "prepare_fixtures", False)),
+                )
                 results.append({
                     "cycle": cycle,
                     "case": task["id"],
@@ -771,14 +970,14 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             complete=completed_cycles == args.repeat,
             thinking_budget_tokens=args.thinking_budget,
             resource_metrics=tracker.report(),
-            version=version,
+            suite=suite, version=version,
             baseline_comparison=compare_reports(
                 build_report(
                     args.base_url, workspace, args.repeat, tasks, results,
                     elapsed, completed_cycles,
                     complete=completed_cycles == args.repeat,
                     thinking_budget_tokens=args.thinking_budget,
-                    resource_metrics=tracker.report(), version=version,
+                    resource_metrics=tracker.report(), suite=suite, version=version,
                 ),
                 baseline,
             ) if baseline else {},
@@ -801,7 +1000,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         args.base_url, workspace, args.repeat, tasks, results,
         final_elapsed, completed_cycles, complete=True,
         thinking_budget_tokens=args.thinking_budget,
-        resource_metrics=resource_metrics, version=version,
+        resource_metrics=resource_metrics, suite=suite, version=version,
     )
     if baseline:
         report["baseline_comparison"] = compare_reports(report, baseline)
@@ -821,6 +1020,14 @@ def main() -> int:
     parser.add_argument("--output", type=Path)
     parser.add_argument("--baseline-report", type=Path, help="Compara este benchmark com um JSON anterior.")
     parser.add_argument("--label", default="", help="Rótulo da versão/modelo avaliado.")
+    parser.add_argument(
+        "--suite", default="all",
+        help="Competência avaliada: all, conversation, reasoning, tools, coding, memory, control, safety ou multimodal.",
+    )
+    parser.add_argument(
+        "--prepare-fixtures", action="store_true",
+        help="Prepara fixtures descartáveis e executa somente ferramentas com allowlist de sandbox.",
+    )
     parser.add_argument(
         "--thinking-budget", type=int, default=0,
         help="Tokens reservados para raciocínio: 0 (direto), 256 (normal) ou 768 (profundo).",

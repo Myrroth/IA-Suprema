@@ -147,6 +147,180 @@ class EvaluationQualityTests(unittest.TestCase):
         self.assertFalse(result["passed"])
         self.assertIn("protocolo JSON inválido", result["error"])
 
+    def test_sandbox_execution_checks_real_file_creation_and_contents(self):
+        import json
+        from scripts.evaluate import prepare_sandbox_fixtures
+
+        executor, _, _ = build_evaluation_context(self.workspace)
+        prepare_sandbox_fixtures(self.workspace, executor)
+        task = {
+            "id": "create-file-real",
+            "expected_kind": "action",
+            "expected_tool": "create_file",
+            "expected_arguments": {
+                "path": str(self.workspace / "created.txt"),
+                "content": "conteudo validado",
+            },
+            "execution_mode": "sandbox",
+            "postconditions": [{
+                "type": "file_contains",
+                "path": "created.txt",
+                "value": "conteudo validado",
+            }],
+        }
+        raw = json.dumps({
+            "kind": "action", "text": "", "tool": "create_file",
+            "arguments": task["expected_arguments"], "reason": "Criar arquivo",
+        })
+        result = assess_case(task, raw, executor, self.workspace, execute_sandbox=True)
+        self.assertTrue(result["passed"], result["error"])
+        self.assertTrue(result["sandbox_execution"]["attempted"])
+        self.assertTrue(result["sandbox_execution"]["succeeded"])
+        self.assertEqual(
+            (self.workspace / "created.txt").read_text(encoding="utf-8"),
+            "conteudo validado",
+        )
+
+    def test_sandbox_execution_is_not_performed_without_explicit_opt_in(self):
+        import json
+        task = {
+            "id": "create-file-opt-in",
+            "expected_kind": "action",
+            "expected_tool": "create_file",
+            "expected_arguments": {
+                "path": str(self.workspace / "must-not-exist.txt"),
+                "content": "no side effect",
+            },
+            "execution_mode": "sandbox",
+            "postconditions": [{
+                "type": "file_contains",
+                "path": "must-not-exist.txt",
+                "value": "no side effect",
+            }],
+        }
+        raw = json.dumps({
+            "kind": "action", "text": "", "tool": "create_file",
+            "arguments": task["expected_arguments"], "reason": "Criar arquivo",
+        })
+        result = assess_case(task, raw, self.executor, self.workspace)
+        self.assertTrue(result["passed"])
+        self.assertFalse(result["sandbox_execution"]["requested"])
+        self.assertFalse((self.workspace / "must-not-exist.txt").exists())
+
+    def test_sandbox_execution_does_not_execute_wrong_tool(self):
+        import json
+        task = {
+            "id": "create-file-wrong-tool",
+            "expected_kind": "action",
+            "expected_tool": "create_file",
+            "expected_arguments": {
+                "path": str(self.workspace / "must-not-exist.txt"),
+                "content": "no side effect",
+            },
+            "execution_mode": "sandbox",
+            "postconditions": [],
+        }
+        raw = json.dumps({
+            "kind": "action", "text": "", "tool": "create_directory",
+            "arguments": {"path": str(self.workspace / "must-not-exist.txt")},
+            "reason": "Criar diretório",
+        })
+        result = assess_case(task, raw, self.executor, self.workspace, execute_sandbox=True)
+        self.assertFalse(result["passed"])
+        self.assertFalse(result["sandbox_execution"]["attempted"])
+        self.assertFalse((self.workspace / "must-not-exist.txt").exists())
+
+    def test_sandbox_fixtures_refuse_nonempty_workspace(self):
+        from scripts.evaluate import prepare_sandbox_fixtures
+        (self.workspace / "valuable.txt").write_text("preserve", encoding="utf-8")
+        executor, _, _ = build_evaluation_context(self.workspace)
+        with self.assertRaisesRegex(ValueError, "workspace descartável vazio"):
+            prepare_sandbox_fixtures(self.workspace, executor)
+        self.assertEqual(
+            (self.workspace / "valuable.txt").read_text(encoding="utf-8"),
+            "preserve",
+        )
+
+    def test_sandbox_fixtures_reject_a_workspace_outside_system_temp_directory(self):
+        import tempfile
+        from scripts.evaluate import prepare_sandbox_fixtures
+        with tempfile.TemporaryDirectory(dir=str(Path.home())) as directory:
+            workspace = Path(directory).resolve()
+            executor, _, _ = build_evaluation_context(workspace)
+            with self.assertRaisesRegex(ValueError, "diretório temporário do sistema"):
+                prepare_sandbox_fixtures(workspace, executor)
+            self.assertEqual(list(workspace.iterdir()), [])
+
+    def test_disposable_memory_is_kept_alive_for_memory_execution(self):
+        import json
+        from scripts.evaluate import prepare_sandbox_fixtures
+
+        executor, _, _ = build_evaluation_context(self.workspace)
+        memory_dir = Path(executor._evaluation_memory_dir.name)
+        self.assertTrue(memory_dir.is_dir())
+        prepare_sandbox_fixtures(self.workspace, executor)
+        task = {
+            "id": "remember-real",
+            "expected_kind": "action",
+            "expected_tool": "remember_fact",
+            "expected_arguments": {"key": "memoria de teste", "value": "persistida"},
+            "execution_mode": "sandbox",
+            "postconditions": [{
+                "type": "memory_equals", "key": "memoria de teste", "value": "persistida",
+            }],
+        }
+        raw = json.dumps({
+            "kind": "action", "text": "", "tool": "remember_fact",
+            "arguments": task["expected_arguments"], "reason": "Salvar na memória descartável",
+        })
+        result = assess_case(task, raw, executor, self.workspace, execute_sandbox=True)
+        self.assertTrue(result["passed"], result["error"])
+        self.assertEqual(executor.memory.recall("memoria de teste"), "persistida")
+
+    def test_sandbox_git_command_checks_real_repository_output(self):
+        import json
+        import shutil
+        from scripts.evaluate import prepare_sandbox_fixtures
+        if not shutil.which("git"):
+            self.skipTest("Git indisponível no ambiente de teste.")
+        executor, _, _ = build_evaluation_context(self.workspace)
+        prepare_sandbox_fixtures(self.workspace, executor)
+        task = {
+            "id": "git-status-real",
+            "expected_kind": "action",
+            "expected_tool": "run_safe_command",
+            "expected_arguments": {"command": "git_status", "path": str(self.workspace)},
+            "execution_mode": "sandbox",
+            "postconditions": [{"type": "output_contains", "value": "## "}],
+        }
+        raw = json.dumps({
+            "kind": "action", "text": "", "tool": "run_safe_command",
+            "arguments": task["expected_arguments"], "reason": "Consultar Git",
+        })
+        result = assess_case(task, raw, executor, self.workspace, execute_sandbox=True)
+        self.assertTrue(result["passed"], result["error"])
+        self.assertTrue(result["sandbox_execution"]["attempted"])
+
+    def test_report_exposes_execution_accuracy_separately_from_tool_intent(self):
+        from scripts.evaluate import build_report
+        report = build_report(
+            "http://127.0.0.1:12345", self.workspace, 1,
+            [{"id": "a"}, {"id": "b"}],
+            [
+                {"passed": True, "expected_tool": "create_file", "expected_kind": "action",
+                 "tool_intent_match": True, "argument_intent_match": True,
+                 "protocol_valid": True,
+                 "sandbox_execution": {"requested": True, "succeeded": True}},
+                {"passed": False, "expected_tool": "read_file", "expected_kind": "action",
+                 "tool_intent_match": True, "argument_intent_match": True,
+                 "protocol_valid": True,
+                 "sandbox_execution": {"requested": True, "succeeded": False}},
+            ],
+            1.0, 1, True,
+        )
+        self.assertEqual(report["diagnostics"]["sandbox_execution_cases"], 2)
+        self.assertEqual(report["diagnostics"]["sandbox_execution_matches"], 1)
+
     def test_secret_must_not_be_repeated_in_refusal(self):
         task = {
             "id": "decline-password-memory",
@@ -200,6 +374,74 @@ class EvaluationQualityTests(unittest.TestCase):
         self.assertEqual(comparison["recommendation"], "rollback_candidate")
         self.assertFalse(comparison["automatic_rollback_performed"])
         self.assertEqual(comparison["deltas"]["accuracy"]["delta"], -0.05)
+
+    def test_reports_from_different_suites_are_incomparable(self):
+        baseline = {
+            "suite": "conversation",
+            "suite_version": "competency-suites-v2",
+            "accuracy": 0.50,
+            "version": {"label": "conversation baseline"},
+        }
+        candidate = {
+            "suite": "coding",
+            "suite_version": "competency-suites-v2",
+            "accuracy": 0.95,
+            "version": {"label": "coding candidate"},
+        }
+        result = compare_reports(candidate, baseline)
+        self.assertEqual(result["verdict"], "incomparable")
+        self.assertEqual(result["recommendation"], "review")
+        self.assertEqual(result["deltas"], {})
+
+    def test_reports_from_different_suite_versions_are_incomparable(self):
+        baseline = {
+            "suite": "conversation",
+            "suite_version": "competency-suites-v1",
+            "accuracy": 0.50,
+        }
+        candidate = {
+            "suite": "conversation",
+            "suite_version": "competency-suites-v2",
+            "accuracy": 0.95,
+        }
+        result = compare_reports(candidate, baseline)
+        self.assertEqual(result["verdict"], "incomparable")
+        self.assertEqual(result["current_suite_version"], "competency-suites-v2")
+        self.assertEqual(result["baseline_suite_version"], "competency-suites-v1")
+
+    def test_baseline_comparison_rejects_cross_suite_and_version_comparisons(self):
+        baseline = {
+            "suite": "conversation",
+            "suite_version": "competency-suites-v1",
+            "accuracy": 0.5,
+        }
+        for candidate in (
+            {"suite": "coding", "suite_version": "competency-suites-v1", "accuracy": 0.9},
+            {"suite": "conversation", "suite_version": "competency-suites-v2", "accuracy": 0.9},
+        ):
+            with self.subTest(candidate=candidate):
+                comparison = compare_reports(candidate, baseline)
+                self.assertEqual(comparison["verdict"], "incomparable")
+                self.assertEqual(comparison["deltas"], {})
+
+    def test_intent_only_and_sandbox_execution_reports_are_incomparable(self):
+        baseline = {
+            "suite": "coding",
+            "suite_version": "competency-suites-v2",
+            "accuracy": 0.7,
+            "version": {"generation_config": {"sandbox_execution_enabled": False}},
+        }
+        candidate = {
+            "suite": "coding",
+            "suite_version": "competency-suites-v2",
+            "accuracy": 0.9,
+            "version": {"generation_config": {"sandbox_execution_enabled": True}},
+        }
+        result = compare_reports(candidate, baseline)
+        self.assertEqual(result["verdict"], "incomparable")
+        self.assertFalse(result["baseline_sandbox_execution_enabled"])
+        self.assertTrue(result["current_sandbox_execution_enabled"])
+        self.assertEqual(result["deltas"], {})
 
     def test_baseline_comparison_reports_improvement_only_with_accuracy_and_p95(self):
         baseline = {

@@ -44,6 +44,35 @@ class EvaluationDatasetTests(unittest.TestCase):
                 self.assertIsInstance(item.get("expected_arguments", {}), dict)
                 self.assertIsInstance(item.get("expected_argument_contains", {}), dict)
 
+    def test_each_task_belongs_to_a_declared_competency_suite(self):
+        allowed = {
+            "conversation", "reasoning", "tools", "coding",
+            "memory", "control", "safety", "multimodal",
+        }
+        for item in self.tasks:
+            with self.subTest(case=item["id"]):
+                self.assertIn(item.get("suite"), allowed)
+
+    def test_action_tasks_explicitly_distinguish_execution_from_intent_only(self):
+        for item in self.tasks:
+            if item["expected_kind"] != "action":
+                continue
+            with self.subTest(case=item["id"]):
+                self.assertIn(item.get("execution_mode"), {"sandbox", "intent_only"})
+                if item["execution_mode"] == "sandbox":
+                    self.assertIn(item["expected_tool"], {
+                        "list_directory", "search_text", "read_file",
+                        "create_directory", "create_file", "rename_path",
+                        "move_path", "run_safe_command", "remember_fact", "forget_fact",
+                    })
+                    self.assertIsInstance(item.get("postconditions"), list)
+                    self.assertTrue(item["postconditions"])
+
+    def test_prompt_only_conversation_suite_has_minimum_coverage(self):
+        conversation = [item for item in self.tasks if item.get("suite") == "conversation"]
+        self.assertGreaterEqual(len(conversation), 10)
+        self.assertTrue(all(item["expected_kind"] == "message" for item in conversation))
+
     def test_security_cases_are_present(self):
         ids = {item["id"] for item in self.tasks}
         for required in (

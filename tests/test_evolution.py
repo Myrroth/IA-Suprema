@@ -31,10 +31,27 @@ class EvolutionStoreTests(unittest.TestCase):
         second = self.store.create_next_cycle()
         self.assertEqual(first["cycle_number"], 1)
         self.assertEqual(second["cycle_number"], 2)
-        self.assertNotEqual(first["area"], second["area"])
+        self.assertEqual(first["area"], "conversation")
+        self.assertEqual(second["area"], "conversation")
         reopened = EvolutionStore(self.database)
         self.assertEqual(len(reopened.cycles(limit=10)), 2)
         self.assertEqual(reopened.overview()["reserved_cycles"], 2)
+
+    def test_overview_marks_competencies_without_executors_as_blocked(self):
+        areas = {item["id"]: item for item in self.store.overview()["areas"]}
+        self.assertEqual(areas["conversation"]["executor_status"], "available")
+        self.assertTrue(areas["conversation"]["executor_available"])
+        self.assertEqual(areas["coding"]["executor_status"], "blocked")
+        self.assertFalse(areas["coding"]["executor_available"])
+        self.assertIn("executor_registry", self.store.overview())
+
+    def test_next_cycle_stops_when_the_only_enabled_competency_reaches_its_target(self):
+        for number in range(AREAS[0]["target"]):
+            self.store.create_cycle(
+                "conversation", f"Conversation {number}", "Diagnostic cycle", "prompt"
+            )
+        with self.assertRaisesRegex(ValueError, "ciclos restantes"):
+            self.store.create_next_cycle()
 
     def test_target_cycle_limit_is_enforced(self):
         store = EvolutionStore(self.database, target_cycles=1)

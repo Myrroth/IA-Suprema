@@ -105,6 +105,12 @@ Cada repetição executa todos os casos do arquivo `evals/tasks.json`. Com 42 ca
 
 Os casos que criam ou movem arquivos são avaliados pela intenção e pelos argumentos, sem executar a ação real. A avaliação não deve ser apontada para uma pasta com dados importantes; use uma pasta de teste descartável.
 
+## Ferramentas nativas e limites do modelo local
+
+O prompt de produção atualmente expõe o catálogo compacto de ferramentas e exige a resposta JSON própria da Luma (`kind/text/tool/arguments/reason`). Isso mede a seleção e os argumentos, mas não equivale ao mecanismo OpenAI de function calling nativo. Antes de substituir o formato atual, compare um protótipo isolado com o mesmo GGUF, template de chat, contexto, catálogo permitido e benchmark.
+
+O llama.cpp oferece function calling no `llama-server` com `--jinja`; a eficiência e a qualidade dependem do template Jinja e do parser/fallback. A documentação do Qwen3.5 descreve parsers específicos, como `qwen3_coder`, para ambientes SGLang/vLLM. Esses exemplos não garantem compatibilidade automática do llama.cpp instalado neste Acer. A chamada nativa só deve ser habilitada após teste de compatibilidade e regressão contra o protocolo atual; não troque o modo de produção com base apenas na documentação.
+
 ## Fine-tuning real (LoRA)
 
 O Acer com Intel UHD integrada, sem GPU dedicada e 8 GB de RAM não é um ambiente adequado para treinar um adaptador Qwen3.5-2B com estabilidade. A execução local de inferência em GGUF é muito mais leve que o treino em BF16. A documentação atual do Unsloth estima cerca de 5 GB de VRAM para LoRA BF16 no Qwen3.5-2B e oferece um notebook gratuito de Colab para esse modelo. Portanto, a rota realista é treinar em uma GPU de nuvem e depois trazer apenas o GGUF quantizado para o Acer.
