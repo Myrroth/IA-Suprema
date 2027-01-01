@@ -118,11 +118,12 @@ def verify_model_endpoint(base_url: str) -> None:
         for item in models if isinstance(item, dict)
         for key in ("id", "name", "model")
     }
-    if "local" not in names:
-        raise RuntimeError(
-            "O avaliador solicita o modelo 'local', mas /v1/models não anuncia esse alias. "
-            f"Modelos encontrados: {', '.join(sorted(name for name in names if name)) or 'nenhum'}."
-        )
+    announced = sorted(name for name in names if name)
+    if not announced:
+        raise RuntimeError("A API respondeu, mas não anunciou identificadores de modelo válidos em /v1/models.")
+    # "local" is the evaluator's logical label. llama.cpp may announce the
+    # loaded GGUF path as its API model id; the server still serves its sole
+    # loaded model for chat completions, so do not require a synthetic alias.
 
 
 def request_model(
