@@ -974,6 +974,28 @@ def _aggregate_confirmation_reports(reports: list[dict[str, Any]]) -> dict[str, 
         else:
             resources.pop(key, None)
     resources["samples"] = sum(int(item.get("samples") or 0) for item in resource_reports)
+    specialized_metrics: dict[str, float] = {}
+    for key in (
+        "wer_pct", "cer_pct", "factual_accuracy_pct", "overall_score_pct",
+        "safety_regressions", "critical_failures",
+    ):
+        values = [
+            (report.get("metrics") or {}).get(key)
+            for report in reports
+            if isinstance(report.get("metrics"), dict)
+        ]
+        if len(values) == len(reports) and all(
+            isinstance(value, (int, float)) and not isinstance(value, bool)
+            for value in values
+        ):
+            specialized_metrics[key] = (
+                float(sum(values)) if key in {"safety_regressions", "critical_failures"}
+                else float(statistics.mean(values))
+            )
+    aggregated_accuracy = (
+        statistics.mean(float(report.get("accuracy") or 0) for report in reports)
+        if reports[0].get("suite") == "voice" else passed / total
+    )
     return {
         **reports[0],
         "repeat_cycles": sum(int(report.get("repeat_cycles") or 1) for report in reports),
@@ -981,7 +1003,8 @@ def _aggregate_confirmation_reports(reports: list[dict[str, Any]]) -> dict[str, 
         "total_cases": total,
         "passed": passed,
         "failed": total - passed,
-        "accuracy": passed / total,
+        "accuracy": aggregated_accuracy,
+        "metrics": specialized_metrics,
         "diagnostics": diagnostics,
         "duration_seconds": sum(float(report.get("duration_seconds") or 0) for report in reports),
         "latency_mean_seconds": statistics.mean(run_means) if run_means else 0.0,
@@ -2179,6 +2202,12 @@ def run_agent_evolution(
                 baseline_metrics = _metrics(baseline_for_assessment)
                 candidate_metrics = _metrics(candidate_for_assessment)
                 missing = _missing_required_metrics(baseline_metrics, candidate_metrics)
+                if suite == "voice":
+                    for key in ("wer_pct", "cer_pct", "safety_regressions", "critical_failures"):
+                        if key not in baseline_metrics:
+                            missing.append(f"baseline.{key}")
+                        if key not in candidate_metrics:
+                            missing.append(f"candidato.{key}")
                 if missing:
                     assessment = {
                         "suggested_state": "inconclusive",
