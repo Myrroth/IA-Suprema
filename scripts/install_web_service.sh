@@ -11,6 +11,19 @@ SERVICE_DIR="$HOME/.config/systemd/user"
 UNIT="$SERVICE_DIR/ia-suprema-web.service"
 mkdir -p "$SERVICE_DIR"
 
+# The slice caps the combined memory use of the web Brain, inference process,
+# terminal Luma (when launched through scripts/luma.sh), and child agent CLIs.
+cat > "$SERVICE_DIR/ia-suprema.slice" <<'EOF'
+[Unit]
+Description=Shared 4 GiB memory budget for IA-Suprema, Luma and local agents
+
+[Slice]
+MemoryAccounting=yes
+MemoryHigh=3584M
+MemoryMax=4G
+MemorySwapMax=0
+EOF
+
 cat > "$UNIT" <<EOF
 [Unit]
 Description=IA-Suprema local HTTPS control panel
@@ -22,8 +35,8 @@ WorkingDirectory=$ROOT_DIR
 ExecStart=$PYTHON -m ia_suprema.web.server --workspace $ROOT_DIR
 Restart=on-failure
 RestartSec=3
-# Keep the web Luma and any model process it starts within the same CPU-first
-# memory budget as the desktop assistant.
+Slice=ia-suprema.slice
+# The parent slice enforces a shared 4 GiB cap across inference and child agents.
 MemoryHigh=3584M
 MemoryMax=4G
 MemorySwapMax=0
