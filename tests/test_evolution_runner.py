@@ -118,7 +118,7 @@ class EvolutionRunnerTests(unittest.TestCase):
             )
         self.assertEqual(request.call_count, 2)
         self.assertIn("create-file", result["hypothesis"])
-        self.assertIsNone(_agent_proposal_scope_error(
+        self.assertIn("desviou para ASR/TTS", _agent_proposal_scope_error(
             {"id": "tools"}, baseline, invalid
         ))
 
