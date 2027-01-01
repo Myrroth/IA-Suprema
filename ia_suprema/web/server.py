@@ -496,8 +496,20 @@ def create_app(
 
     @app.get("/api/evolution/diagnostics", dependencies=[Depends(require_login)])
     async def evolution_diagnostics():
+        from ..control_diagnostics import collect_control_readiness
         from ..evolution_runner import _shared_memory_budget, _voice_benchmark_readiness
 
+        try:
+            control = await asyncio.to_thread(
+                collect_control_readiness, app.state.mobile_companion
+            )
+        except Exception as exc:
+            control = {
+                "mode": "read_only_preflight",
+                "physical_actions_executed": False,
+                "error": type(exc).__name__,
+                "interpretation": "O diagnóstico físico não foi concluído; nenhuma ação foi executada.",
+            }
         try:
             agents = await app.state.brain.probe_agents(timeout_seconds=20.0)
         except Exception as exc:
@@ -528,6 +540,7 @@ def create_app(
             "required_agent_count": 2,
             "memory": memory,
             "voice": voice,
+            "control": control,
             "limits": {
                 "memory_max_mib": 4096,
                 "swap_max_mib": 0,

@@ -182,3 +182,16 @@ Na implementação multiagente, o executor recebe a allowlist do perfil. Depois 
 O perfil de segurança é a única exceção à regra geral que impede mudanças de validação de segurança: ele pode propor somente adições ou fortalecimento de defesas. Autenticação, permissões, segredos, sandbox, limites de recursos e política de integração permanecem fora do escopo; o revisor recebe instruções específicas para procurar bypasses e regressões. A allowlist não substitui revisão nem os testes.
 
 Os campos de evidência esperada são metadados do perfil. A promoção continua dependendo das verificações executadas pelo Brain, do benchmark real e pareado, das métricas obrigatórias, da revisão independente e da política de integração autorizada. Não se deve interpretar a descrição do perfil como prova de que um teste externo ou dispositivo foi executado.
+
+### Diagnóstico de prontidão do controle físico
+
+O botão **Verificar agentes, recursos e controle físico** inclui um pré-diagnóstico independente do simulador. O endpoint autenticado `/api/evolution/diagnostics` verifica somente pré-requisitos locais: tipo de sessão Wayland, sessão D-Bus, presença do serviço do portal, dependências `dbus-next`/GStreamer e módulos AT-SPI. Para Android, resume pareamento, heartbeat recente, serviço em primeiro plano e os indicadores de acessibilidade/leitor de notificações do companion.
+
+Esse resultado **não** significa que o controle físico foi testado. O diagnóstico não abre uma sessão RemoteDesktop/ScreenCast, não solicita consentimento ao KDE, não consulta a árvore de janelas, não captura pixels e não enfileira comandos para o telefone. O portal sempre exige consentimento novo para uma sessão física; o heartbeat Android confirma apenas conectividade recente, não a execução de um comando. IDs, nomes de dispositivos e tokens do companion não são expostos no resumo.
+
+A prontidão é apresentada em três níveis separados:
+- AT-SPI: dependências presentes + opção de acesso explicitamente habilitada; a árvore real continua sem consulta.
+- Portal visual: dependências presentes; consentimento KDE e sessão ativa continuam pendentes.
+- Android: heartbeat ativo para a ponte de comandos, com estados separados para acessibilidade e notificações.
+
+A suíte simulada continua sendo evidência de transições em um ambiente fictício. O pré-diagnóstico físico é evidência de pré-requisitos/heartbeat. Nenhum dos dois substitui um teste físico autorizado e verificado de ponta a ponta.

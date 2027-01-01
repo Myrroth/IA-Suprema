@@ -137,14 +137,14 @@
           <div class="panel-heading">
             <div>
               <h2>Diagnóstico de prontidão</h2>
-              <p>Confirma a conexão real dos agentes, o teto de memória compartilhado e os requisitos do benchmark de voz.</p>
+              <p>Confirma agentes, recursos, requisitos locais do desktop e heartbeat/capacidades do companion Android. Não envia ações físicas.</p>
             </div>
             <span id="diagnosticsStateLabel" class="connection-pill">NÃO VERIFICADO</span>
           </div>
           <div class="heading-actions diagnostics-actions">
-            <button id="refreshEvolutionDiagnostics" class="button secondary">Verificar agentes e recursos</button>
+            <button id="refreshEvolutionDiagnostics" class="button secondary">Verificar agentes, recursos e controle físico</button>
           </div>
-          <p id="diagnosticsMessage" class="muted" aria-live="polite">O diagnóstico é executado sob demanda e não envia tarefas de trabalho aos agentes.</p>
+          <p id="diagnosticsMessage" class="muted" aria-live="polite">O diagnóstico é executado sob demanda. Não envia tarefas de trabalho, não abre o portal KDE e não envia comandos ao Android.</p>
           <div class="diagnostics-grid">
             <section class="diagnostic-group">
               <h3>Agentes</h3>
@@ -157,6 +157,10 @@
             <section class="diagnostic-group">
               <h3>Voz</h3>
               <div id="diagnosticsVoice" class="diagnostic-list"><span class="muted">Ainda não verificada.</span></div>
+            </section>
+            <section class="diagnostic-group">
+              <h3>Controle físico</h3>
+              <div id="diagnosticsControl" class="diagnostic-list"><span class="muted">Ainda não verificado.</span></div>
             </section>
           </div>
         </article>
