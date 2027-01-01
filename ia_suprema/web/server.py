@@ -732,16 +732,21 @@ def create_app(
 
     @app.get("/api/internal/luma/agents", dependencies=[Depends(require_internal)])
     async def internal_luma_agents():
-        # Expose only connector-backed agent IDs to the local evolution worker.
-        # CLI presence without an ACP/Codex connector is not sufficient.
+        # Expose only connector-backed agent IDs; a standalone CLI is not enough.
         catalog = app.state.brain.catalog()
         available = [
             str(item["id"]) for item in catalog
             if item.get("installed") and item.get("id")
         ]
+        commands = app.state.brain._commands()
+        rankings = {
+            category: app.state.brain._performance_ranking(commands, category)
+            for category in ("research", "coding", "testing")
+        }
         return {
             "delegatable_agents": available,
             "agent_count": len(available),
+            "performance_rankings": rankings,
         }
 
     @app.get("/api/internal/luma/pending-action", dependencies=[Depends(require_internal)])
