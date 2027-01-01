@@ -14,6 +14,7 @@ from ia_suprema.evolution_runner import (
     _metrics,
     _missing_required_metrics,
     _needs_confirmation,
+    _needs_fresh_single_run_baseline,
     _next_area,
     _repeats_previous_strategy,
     _strategy_families,
@@ -1117,7 +1118,14 @@ class EvolutionRunnerTests(unittest.TestCase):
                 "inference_process_cpu_seconds": 944.13,
             },
         }
-        self.assertTrue(_needs_confirmation(baseline, near))
+        # A one-case regression is not a reason to spend two more full benchmark runs.
+        self.assertFalse(_needs_confirmation(baseline, near))
+        small_real_gain = {
+            **baseline, "accuracy": 16 / 42,
+        }
+        self.assertTrue(_needs_confirmation(baseline, small_real_gain))
+        # A flat score with no secondary improvement must not trigger confirmation.
+        self.assertFalse(_needs_confirmation(baseline, baseline))
         self.assertTrue(_needs_confirmation(baseline, promising_cycle_13))
         self.assertFalse(_needs_confirmation(baseline, clear_regression_cycle_12))
         two_secondary_regressions = {
@@ -1133,6 +1141,18 @@ class EvolutionRunnerTests(unittest.TestCase):
             "resource_metrics": {"peak_inference_process_rss_mib": 4097},
         }
         self.assertFalse(_needs_confirmation(baseline, over_memory_cap))
+
+    def test_aggregated_baseline_is_refreshed_before_single_run_comparison(self):
+        self.assertFalse(_needs_fresh_single_run_baseline({
+            "repeat_cycles": 1, "completed_cycles": 1,
+        }))
+        self.assertTrue(_needs_fresh_single_run_baseline({
+            "repeat_cycles": 2, "completed_cycles": 2,
+        }))
+        self.assertTrue(_needs_fresh_single_run_baseline({
+            "repeat_cycles": 1, "completed_cycles": 0,
+        }))
+        self.assertTrue(_needs_fresh_single_run_baseline({}))
 
     def test_confirmation_reports_are_pooled_and_resource_peaks_are_conservative(self):
         common = {
