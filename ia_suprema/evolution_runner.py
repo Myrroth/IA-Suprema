@@ -406,8 +406,8 @@ def _proposal_target_cases(report: dict[str, Any]) -> list[str]:
 
 
 _AGENT_VOICE_PIPELINE_TERMS = re.compile(
-    r"(?i)(\\basr\\b|\\btts\\b|\\bvosk\\b|\\bwhisper\\b|"
-    r"wake[\\s-]?word|speech[\\s-]?to[\\s-]?text|text[\\s-]?to[\\s-]?speech|"
+    r"(?i)(\basr\b|\btts\b|\bvosk\b|\bwhisper\b|"
+    r"wake[\s-]?word|speech[\s-]?to[\s-]?text|text[\s-]?to[\s-]?speech|"
     r"reconhecimento de fala|síntese de voz|sintese de voz|"
     r"pipeline de voz|pipeline de áudio|pipeline de audio|"
     r"latência de voz|latencia de voz|geração de voz|geracao de voz)"
