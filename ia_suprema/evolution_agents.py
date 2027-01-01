@@ -128,16 +128,24 @@ class BrainBridgeClient:
             raise EvolutionBridgeError("Formato inesperado na resposta do Cérebro.")
         return result
 
-    def agents(self) -> list[str]:
+    def inventory(self) -> dict[str, Any]:
         response = self._request("GET", "/api/internal/luma/agents")
         available = response.get("delegatable_agents")
         if not isinstance(available, list):
             raise EvolutionBridgeError("O Cérebro não informou os agentes delegáveis.")
-        return [
+        normalized = [
             str(item).casefold()
             for item in available
             if isinstance(item, str) and str(item).casefold() in AGENT_PRIORITY
         ]
+        rankings = response.get("performance_rankings")
+        return {
+            "delegatable_agents": normalized,
+            "performance_rankings": rankings if isinstance(rankings, dict) else {},
+        }
+
+    def agents(self) -> list[str]:
+        return list(self.inventory()["delegatable_agents"])
 
     def submit(self, prompt: str, agent_id: str) -> dict[str, Any]:
         response = self._request(
@@ -232,16 +240,38 @@ class EvolutionAgentTeam:
             self.status_callback(stage=stage, message=message, **extra)
 
     @staticmethod
-    def _choose_agents(available: list[str]) -> tuple[str, str, str]:
+    def _choose_agents(
+        available: list[str],
+        rankings: dict[str, Any] | None = None,
+    ) -> tuple[str, str, str]:
         ordered = [item for item in AGENT_PRIORITY if item in set(available)]
         if len(ordered) < 2:
             raise EvolutionBridgeError(
                 "A evolução multiagente precisa de pelo menos dois agentes distintos "
                 "com conectores ACP/Codex disponíveis."
             )
-        researcher = ordered[0]
-        implementer = ordered[1]
-        reviewer = ordered[2] if len(ordered) >= 3 else researcher
+        rankings = rankings if isinstance(rankings, dict) else {}
+
+        def ranked(category: str, excluded: set[str]) -> str | None:
+            rows = rankings.get(category)
+            if not isinstance(rows, list):
+                return None
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                agent_id = str(row.get("agent_id") or "").casefold()
+                if agent_id in ordered and agent_id not in excluded:
+                    return agent_id
+            return None
+
+        researcher = ranked("research", set()) or ordered[0]
+        implementer = ranked("coding", {researcher}) or next(
+            item for item in ordered if item != researcher
+        )
+        reviewer = ranked("testing", {implementer}) or next(
+            (item for item in ordered if item not in {researcher, implementer}),
+            researcher,
+        )
         if reviewer == implementer:
             raise EvolutionBridgeError("O revisor precisa ser diferente do implementador.")
         return researcher, implementer, reviewer
@@ -288,8 +318,10 @@ class EvolutionAgentTeam:
         }
 
     def run(self, objective: str, context: str, success_criteria: str) -> dict[str, Any]:
-        available = self.bridge.agents()
-        researcher_id, implementer_id, reviewer_id = self._choose_agents(available)
+        inventory = self.bridge.inventory()
+        available = inventory["delegatable_agents"]
+        rankings = inventory.get("performance_rankings") or {}
+        researcher_id, implementer_id, reviewer_id = self._choose_agents(available, rankings)
         self._status(
             "team_selected",
             "Equipe confirmada: pesquisa, implementação e revisão independente.",
@@ -388,6 +420,7 @@ class EvolutionAgentTeam:
                 "implementer": implementer_id,
                 "reviewer": reviewer_id,
             },
+            "performance_rankings_used": rankings,
             "research": research,
             "implementation": implementation,
             "review": review,
