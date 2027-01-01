@@ -47,6 +47,7 @@ def _clip_prompt_text(value: Any, limit: int) -> str:
 def _compact_research_prompt(prompt: str, max_chars: int = RETRY_RESEARCH_PROMPT_CHARS) -> str:
     """Shrink a research handoff while retaining objective, context, criteria and safety header."""
     text = str(prompt or "")
+    max_chars = min(max_chars, max(1500, int(len(text) * 0.70)))
     objective_marker = "OBJETIVO:\n"
     context_marker = "\n\nCONTEXTO:\n"
     criteria_marker = "\n\nCRITÉRIOS DE SUCESSO:\n"
