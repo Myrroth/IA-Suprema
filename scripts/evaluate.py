@@ -658,8 +658,10 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
     baseline_suite = str(baseline.get("suite") or "all")
     current_version = str(current.get("suite_version") or "")
     baseline_version = str(baseline.get("suite_version") or "")
-    current_generation = ((current.get("version") or {}).get("generation_config") or {})
-    baseline_generation = ((baseline.get("version") or {}).get("generation_config") or {})
+    current_meta = current.get("version") if isinstance(current.get("version"), dict) else {}
+    baseline_meta = baseline.get("version") if isinstance(baseline.get("version"), dict) else {}
+    current_generation = current_meta.get("generation_config") or {}
+    baseline_generation = baseline_meta.get("generation_config") or {}
     current_sandbox = bool(current_generation.get("sandbox_execution_enabled", False))
     baseline_sandbox = bool(baseline_generation.get("sandbox_execution_enabled", False))
     current_fingerprint = str(current.get("suite_fingerprint") or "")
@@ -673,6 +675,23 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
     manifest_missing = manifest_required and (
         not current_fingerprint or not baseline_fingerprint
         or not current_case_ids or not baseline_case_ids
+    )
+    def valid_manifest(report: dict[str, Any], fingerprint: str, case_ids: tuple[str, ...]) -> bool:
+        cases_per_cycle = report.get("cases_per_cycle")
+        return (
+            report.get("complete") is True
+            and len(fingerprint) == 64
+            and all(character in "0123456789abcdef" for character in fingerprint)
+            and bool(case_ids)
+            and len(case_ids) == len(set(case_ids))
+            and isinstance(cases_per_cycle, int)
+            and not isinstance(cases_per_cycle, bool)
+            and cases_per_cycle == len(case_ids)
+            and report.get("total_cases", 0) > 0
+        )
+    invalid_manifest = manifest_required and (
+        not valid_manifest(current, current_fingerprint, current_case_ids)
+        or not valid_manifest(baseline, baseline_fingerprint, baseline_case_ids)
     )
     current_cases_per_cycle = current.get("cases_per_cycle")
     baseline_cases_per_cycle = baseline.get("cases_per_cycle")
@@ -698,14 +717,17 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
         if current_generation.get(key) != baseline_generation.get(key)
         and (key in current_generation or key in baseline_generation)
     ]
-    current_model_ids = tuple(sorted(str(item) for item in current.get("version", {}).get("model_ids", [])))
-    baseline_model_ids = tuple(sorted(str(item) for item in baseline.get("version", {}).get("model_ids", [])))
+    current_model_ids = tuple(sorted(str(item) for item in current_meta.get("model_ids", [])))
+    baseline_model_ids = tuple(sorted(str(item) for item in baseline_meta.get("model_ids", [])))
+    thinking_budget_mismatch = current.get("thinking_budget_tokens") != baseline.get("thinking_budget_tokens")
     model_mismatch = bool(current_model_ids or baseline_model_ids) and current_model_ids != baseline_model_ids
     if (
         current_suite != baseline_suite
         or current_version != baseline_version
         or current_sandbox != baseline_sandbox
         or manifest_missing
+        or invalid_manifest
+        or thinking_budget_mismatch
         or fingerprint_mismatch
         or case_ids_mismatch
         or case_count_mismatch
@@ -730,6 +752,8 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
             "baseline_suite_fingerprint": baseline_fingerprint or None,
             "generation_mismatches": generation_mismatches,
             "model_mismatch": model_mismatch,
+            "thinking_budget_mismatch": thinking_budget_mismatch,
+            "invalid_manifest": invalid_manifest,
             "policy": "Relatórios com suíte, versão, manifesto de casos, modelo ou configuração de geração diferentes não podem ser comparados como melhoria/regressão.",
         }
     metrics = (
