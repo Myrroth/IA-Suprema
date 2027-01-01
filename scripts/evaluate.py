@@ -84,6 +84,7 @@ def build_evaluation_context(workspace: Path) -> tuple[ToolExecutor, str, dict[s
     agent = SupremaAgent(runtime=None, memory=memory, tools=executor)
     system_prompt = agent._system_message()
     response_format = agent._response_format()
+    executor._evaluation_agent = agent
     executor._evaluation_memory_dir = memory_dir
     executor._evaluation_memory_cleanup = weakref.finalize(executor, memory_dir.cleanup)
     return executor, system_prompt, response_format
@@ -893,6 +894,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "reasoning_controls_supported": reasoning_supported,
         "reasoning_control_source": reasoning_mode,
         "tool_count": len(response_format["schema"]["properties"]["tool"]["enum"]) - 1,
+        "tool_routing": "deterministic-safe-filesystem+contextual-model-candidates-v1",
         "prompt_mode": "production_compact_catalog_sandboxed_empty_memory",
         "evaluation_suite": suite,
         "evaluation_suite_version": "competency-suites-v2",
@@ -920,16 +922,35 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             )
             case_started = time.perf_counter()
             try:
-                raw = request_model(
-                    args.base_url, system_prompt, prompt, args.thinking_budget,
-                    response_tokens=args.response_tokens,
-                    reasoning_supported=reasoning_supported,
-                    response_format=response_format,
+                evaluation_agent = getattr(executor, "_evaluation_agent", None)
+                routed_action = (
+                    evaluation_agent._filesystem_action_from_request(prompt)
+                    if evaluation_agent is not None else None
                 )
+                if routed_action is not None:
+                    raw = json.dumps(routed_action, ensure_ascii=False)
+                    routing_source = "deterministic_local_filesystem_router"
+                else:
+                    request_system_prompt = (
+                        evaluation_agent._system_message(user_text=prompt)
+                        if evaluation_agent is not None else system_prompt
+                    )
+                    request_response_format = (
+                        evaluation_agent._response_format(user_text=prompt)
+                        if evaluation_agent is not None else response_format
+                    )
+                    raw = request_model(
+                        args.base_url, request_system_prompt, prompt, args.thinking_budget,
+                        response_tokens=args.response_tokens,
+                        reasoning_supported=reasoning_supported,
+                        response_format=request_response_format,
+                    )
+                    routing_source = "local_model"
                 evaluated = assess_case(
                     task, raw, executor, workspace,
                     execute_sandbox=bool(getattr(args, "prepare_fixtures", False)),
                 )
+                evaluated["routing_source"] = routing_source
                 results.append({
                     "cycle": cycle,
                     "case": task["id"],
