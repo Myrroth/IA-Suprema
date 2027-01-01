@@ -34,7 +34,7 @@ from ia_suprema.config import APP_DATA_DIR, DEFAULT_DB
 from ia_suprema.agent import RESPONSE_SCHEMA
 from ia_suprema.evolution import (
     AREAS, EXECUTOR_REGISTRY, EvolutionStore, area_executor_status,
-    assess_candidate, normalize_metrics, supported_areas,
+    assess_candidate, benchmark_suite_for_area, normalize_metrics, supported_areas,
 )
 from scripts.evaluate import request_model, verify_model_endpoint
 
@@ -993,9 +993,12 @@ def _propose(
     active_prompt: str,
     previous_attempts: list[dict[str, Any]],
     thinking_budget: int,
+    suite: str | None = None,
 ) -> dict[str, Any]:
-    if area.get("id") not in {item["id"] for item in supported_areas()}:
-        raise ValueError("Esta competência não possui executor de prompt habilitado.")
+    executor = area_executor_status(area)
+    if executor.get("executor") != "prompt" or not executor.get("executor_available"):
+        raise ValueError("Esta competência não possui executor de instruções habilitado.")
+    suite = suite or benchmark_suite_for_area(area)
     system = (
         "Você é o pesquisador de otimização de prompts da Luma. Sua saída JSON contém hypothesis, rules e rationale, "
         "e deve também incluir target_cases, change_mechanism e success_criterion quando houver falhas medidas. "
@@ -1017,6 +1020,7 @@ def _propose(
     )
     base_user = (
         "Competência-alvo: " + str(area["name"]) + "\n"
+        "Suíte de benchmark exclusiva: " + suite + "\n"
         "Foco: " + str(area["focus"]) + "\n"
         "Métricas da melhor versão atual: " + json.dumps(_metrics(baseline), ensure_ascii=False) + "\n"
         "Falhas observadas (comparação sintética de campos esperados e produzidos; segredos são ocultados): "
