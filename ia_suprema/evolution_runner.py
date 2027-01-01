@@ -607,7 +607,7 @@ def _strategy_families(tokens: set[str]) -> set[str]:
     conversation = tokens.intersection({"conversation", "informal", "dialogue", "chat"})
     intent = tokens.intersection({"intent", "detection", "priority", "recognition", "inference"})
     if conversation and intent and tokens.intersection({
-        "priority", "detection", "recognition", "informal", "before", "focus", "order",
+        "priority", "prioritize", "detection", "recognition", "informal", "before", "focus", "order",
     }):
         families.add("conversation_intent_precedence")
     if (
@@ -1290,7 +1290,10 @@ def _has_comparable_resource_measurement(report: dict[str, Any] | None) -> bool:
         and isinstance(case_ids, list) and bool(case_ids)
         and len(case_ids) == len(set(str(item) for item in case_ids))
         and int((report or {}).get("cases_per_cycle") or 0) == len(case_ids)
-        and (report or {}).get("total_cases") == len(case_ids)
+        and int((report or {}).get("total_cases") or 0) > 0
+        and int((report or {}).get("total_cases") or 0)
+            == len(case_ids) * int((report or {}).get("completed_cycles") or 0)
+        and (report or {}).get("completed_cycles") == (report or {}).get("repeat_cycles")
         and re.fullmatch(r"[0-9a-f]{64}", fingerprint) is not None
     )
 
