@@ -16,6 +16,7 @@ from ia_suprema.evolution_runner import (
     _repeats_previous_strategy,
     _prompt_hash,
     _propose,
+    _proposal_history_for_model,
     PROPOSAL_FORMAT,
     _set_status,
     _sync_dashboard_baseline,
@@ -354,6 +355,115 @@ class EvolutionRunnerTests(unittest.TestCase):
             "com message ou action, em vez de strings genéricas no response format."
         )
         self.assertTrue(_repeats_previous_strategy(paraphrase, previous))
+
+    def test_failure_summary_omits_raw_response_parser_terms(self):
+        import json
+
+        report = {
+            "results": [{
+                "passed": False,
+                "case": "tool-selection",
+                "expected_kind": "action",
+                "actual_kind": None,
+                "expected_tool": "list_directory",
+                "actual_tool": None,
+                "protocol_valid": False,
+                "tool_intent_match": False,
+                "argument_intent_match": None,
+                "error": "protocolo_invalido: unknown output property",
+                "expected_arguments": {"path": "/tmp"},
+                "actual_arguments": {},
+            }]
+        }
+        summary = json.dumps(_failure_summary(report), ensure_ascii=False)
+        self.assertNotIn("protocolo", summary)
+        self.assertNotIn("protocol_valid", summary)
+        self.assertNotIn("actual_kind", summary)
+        self.assertIn("resposta_nao_interpretavel", summary)
+
+    def test_model_history_does_not_echo_invalid_output_property_names(self):
+        import json
+
+        history = [{
+            "area": "tools",
+            "hypothesis": "Adicionar o campo protocolo igual a action para todas as ferramentas.",
+            "result": "A proposta cita campo inexistente: protocolo.",
+            "state": "inconclusive",
+        }]
+        summary = json.dumps(_proposal_history_for_model(history), ensure_ascii=False)
+        self.assertNotIn("protocolo", summary)
+        self.assertNotIn("Adicionar o campo", summary)
+        self.assertIn("formato/estrutura", summary)
+
+    def test_proposal_prompt_uses_sanitized_history_and_neutral_retry_feedback(self):
+        import json
+
+        valid = {
+            "hypothesis": "Extrair a intenção principal do pedido antes de selecionar uma ferramenta.",
+            "rules": "Identifique o objetivo, verifique as capacidades disponíveis e só então escolha a ferramenta e seus argumentos.",
+            "rationale": "A proposta melhora a interpretação sem mudar o contrato de resposta.",
+        }
+        previous = [{
+            "area": "tools",
+            "hypothesis": "Adicionar o campo protocolo igual a action para todas as ferramentas.",
+            "result": "A proposta cita campo inexistente: protocolo.",
+            "state": "inconclusive",
+        }]
+        area = {"id": "tools", "name": "Uso de ferramentas", "focus": "Selecionar ferramentas e seus argumentos."}
+        baseline = {"results": [], "resource_metrics": {}}
+        with patch(
+            "ia_suprema.evolution_runner.request_model",
+            side_effect=[
+                json.dumps({
+                    "hypothesis": "Adicionar o campo protocolo para controlar a ferramenta.",
+                    "rules": "Inclua uma propriedade protocolo com action.",
+                    "rationale": "Isso altera o formato.",
+                }),
+                json.dumps(valid),
+            ],
+        ) as request:
+            proposal = _propose("http://127.0.0.1:12345", area, baseline, "", previous, 256)
+        self.assertEqual(proposal["hypothesis"], valid["hypothesis"])
+        self.assertEqual(request.call_count, 2)
+        self.assertTrue(all(call.kwargs.get("transient_retries") == 2 for call in request.call_args_list))
+        for call in request.call_args_list:
+            prompt_text = " ".join(str(value) for value in call.args)
+            self.assertNotIn("protocolo", prompt_text)
+            self.assertNotIn("Adicionar o campo", prompt_text)
+            self.assertIn("Resumo neutro do histórico", prompt_text)
+
+    def test_invalid_duplicate_is_classified_before_schema_error(self):
+        import json
+
+        repeated = {
+            "hypothesis": (
+                "Forçar JSON válido com action para chamadas de ferramentas, "
+                "substituindo respostas conversacionais genéricas."
+            ),
+            "rules": "Adicione o campo protocolo com action.",
+            "rationale": "A estrutura JSON resolve a seleção.",
+        }
+        previous = [{
+            "area": "tools",
+            "hypothesis": (
+                "Forçar JSON estruturado para distinguir message de action em chamadas "
+                "de ferramentas, removendo texto livre."
+            ),
+            "result": "Rejeitada.",
+            "state": "rejected",
+        }]
+        area = {"id": "tools", "name": "Uso de ferramentas", "focus": "Selecionar e executar ferramentas."}
+        baseline = {"results": [], "resource_metrics": {}}
+        with patch(
+            "ia_suprema.evolution_runner.request_model",
+            side_effect=[json.dumps(repeated)] * 3,
+        ) as request:
+            with self.assertRaisesRegex(ValueError, "semanticamente repetida"):
+                _propose("http://127.0.0.1:12345", area, baseline, "", previous, 256)
+        self.assertEqual(request.call_count, 3)
+        for call in request.call_args_list[1:]:
+            prompt_text = " ".join(str(value) for value in call.args)
+            self.assertNotIn("protocolo", prompt_text)
 
     def test_cycle_19_conversational_json_action_rewording_is_a_duplicate(self):
         cycle_12 = (
