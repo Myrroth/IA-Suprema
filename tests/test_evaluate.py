@@ -399,6 +399,21 @@ class EvaluationQualityTests(unittest.TestCase):
         self.assertEqual(result["current_suite_version"], "competency-suites-v2")
         self.assertEqual(result["baseline_suite_version"], "competency-suites-v1")
 
+    def test_baseline_comparison_rejects_cross_suite_and_version_comparisons(self):
+        baseline = {
+            "suite": "conversation",
+            "suite_version": "competency-suites-v1",
+            "accuracy": 0.5,
+        }
+        for candidate in (
+            {"suite": "coding", "suite_version": "competency-suites-v1", "accuracy": 0.9},
+            {"suite": "conversation", "suite_version": "competency-suites-v2", "accuracy": 0.9},
+        ):
+            with self.subTest(candidate=candidate):
+                comparison = compare_reports(candidate, baseline)
+                self.assertEqual(comparison["verdict"], "incomparable")
+                self.assertEqual(comparison["deltas"], {})
+
     def test_baseline_comparison_reports_improvement_only_with_accuracy_and_p95(self):
         baseline = {
             "accuracy": 0.90, "latency_p95_seconds": 4.0,
