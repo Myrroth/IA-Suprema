@@ -1356,7 +1356,7 @@ def _require_complete_benchmark_report(
                 or sum(1 for item in results if isinstance(item, dict) and item.get("passed") is True) != passed
             ):
                 raise RuntimeError("O relatório completo possui contagem inconsistente de casos/ciclos.")
-            if report.get("suite_version") == "competency-suites-v3":
+            if report.get("suite_version") in {"competency-suites-v3", "competency-suites-v4"}:
                 case_ids = report.get("case_ids")
                 fingerprint = str(report.get("suite_fingerprint") or "")
                 if (
@@ -1364,7 +1364,7 @@ def _require_complete_benchmark_report(
                     or len(set(str(item) for item in case_ids)) != len(case_ids)
                     or not re.fullmatch(r"[0-9a-f]{64}", fingerprint)
                 ):
-                    raise RuntimeError("O relatório não possui manifesto de casos v3 válido.")
+                    raise RuntimeError("O relatório não possui manifesto de casos válido.")
                 expected_ids = set(str(item) for item in case_ids)
                 by_cycle: dict[str, list[str]] = {}
                 for item in results:
@@ -1475,9 +1475,9 @@ def _has_comparable_resource_measurement(report: dict[str, Any] | None) -> bool:
     return (
         isinstance(generation, dict)
         and generation.get("resource_warmup") == "prompt-specific-before-measurement-v1"
-        and generation.get("evaluation_suite_version") == "competency-suites-v3"
+        and generation.get("evaluation_suite_version") in {"competency-suites-v3", "competency-suites-v4"}
         and generation.get("evaluation_suite") == "conversation"
-        and (report or {}).get("suite_version") == "competency-suites-v3"
+        and (report or {}).get("suite_version") in {"competency-suites-v3", "competency-suites-v4"}
         and (report or {}).get("suite") == "conversation"
         and bool((report or {}).get("model_endpoint"))
         and isinstance(models, list) and bool(models)
