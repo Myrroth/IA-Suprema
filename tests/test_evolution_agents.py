@@ -6,13 +6,20 @@ from unittest.mock import Mock
 from ia_suprema.evolution_agents import (
     BrainBridgeClient, EvolutionAgentTeam, EvolutionBridgeError,
 )
+from ia_suprema.evolution_profiles import execution_profile_for_area
 
 
 class FakeBridge:
-    def __init__(self, agents=None, review="VEREDITO: APROVADO, sem ressalvas.", fail_research=False):
+    def __init__(
+        self, agents=None, review="VEREDITO: APROVADO, sem ressalvas.",
+        fail_research=False, implementation_diff=None,
+    ):
         self.available = agents or ["goose", "codex", "copilot"]
         self.review = review
         self.fail_research = fail_research
+        self.implementation_diff = implementation_diff or (
+            "diff --git a/agent.py b/agent.py\\n+fix"
+        )
         self.submissions = {}
         self.counter = 0
 
@@ -171,6 +178,54 @@ class EvolutionAgentTeamTests(unittest.TestCase):
         team = EvolutionAgentTeam(bridge)
         result = team.run("Corrigir", "Contexto", "Critério verificável")
         self.assertEqual(result["decision"], "review-incomplete")
+
+    def test_specialized_profile_guides_each_role_and_accepts_only_its_allowlist(self):
+        diff = (
+            "diff --git a/ia_suprema/tools.py b/ia_suprema/tools.py\\n"
+            "--- a/ia_suprema/tools.py\\n+++ b/ia_suprema/tools.py\\n"
+        )
+        bridge = FakeBridge(implementation_diff=diff)
+        team = EvolutionAgentTeam(bridge)
+        profile = execution_profile_for_area("tools")
+        result = team.run(
+            "Corrigir roteamento", "Falha nos argumentos da ferramenta",
+            "Adicionar teste de regressão", execution_profile=profile,
+        )
+        self.assertEqual(result["decision"], "review-ready")
+        self.assertEqual(result["execution_profile"], "tool-routing")
+        self.assertTrue(result["scope_check"]["passed"])
+        prompts = [item[0] for item in bridge.submissions.values()]
+        self.assertIn("tool-routing", prompts[0])
+        self.assertIn("ARQUIVOS PERMITIDOS", prompts[1])
+        self.assertIn("roteamento", prompts[1].casefold())
+        self.assertIn("FOCO DA REVISÃO", prompts[2])
+
+    def test_out_of_scope_diff_blocks_review_and_benchmark(self):
+        diff = (
+            "diff --git a/README.md b/README.md\\n"
+            "--- a/README.md\\n+++ b/README.md\\n"
+        )
+        bridge = FakeBridge(implementation_diff=diff)
+        team = EvolutionAgentTeam(bridge)
+        result = team.run(
+            "Corrigir roteamento", "Contexto", "Critério verificável",
+            execution_profile=execution_profile_for_area("tools"),
+        )
+        self.assertEqual(result["decision"], "blocked")
+        self.assertFalse(result["scope_check"]["passed"])
+        self.assertEqual(result["scope_check"]["violations"], ["README.md"])
+        self.assertIsNone(result["review"])
+        self.assertEqual(len(bridge.submissions), 2)
+
+    def test_prompt_only_profile_is_not_accepted_by_agent_team(self):
+        bridge = FakeBridge()
+        team = EvolutionAgentTeam(bridge)
+        with self.assertRaisesRegex(EvolutionBridgeError, "Perfil de execução"):
+            team.run(
+                "Objetivo", "Contexto", "Critério",
+                execution_profile=execution_profile_for_area("conversation"),
+            )
+        self.assertEqual(bridge.submissions, {})
 
 
 if __name__ == "__main__":
