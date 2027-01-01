@@ -133,6 +133,34 @@
           <p id="runnerProgress" class="muted"></p>
         </article>
 
+        <article class="panel diagnostics-panel" id="evolutionDiagnosticsPanel">
+          <div class="panel-heading">
+            <div>
+              <h2>Diagnóstico de prontidão</h2>
+              <p>Confirma a conexão real dos agentes, o teto de memória compartilhado e os requisitos do benchmark de voz.</p>
+            </div>
+            <span id="diagnosticsStateLabel" class="connection-pill">NÃO VERIFICADO</span>
+          </div>
+          <div class="heading-actions diagnostics-actions">
+            <button id="refreshEvolutionDiagnostics" class="button secondary">Verificar agentes e recursos</button>
+          </div>
+          <p id="diagnosticsMessage" class="muted" aria-live="polite">O diagnóstico é executado sob demanda e não envia tarefas de trabalho aos agentes.</p>
+          <div class="diagnostics-grid">
+            <section class="diagnostic-group">
+              <h3>Agentes</h3>
+              <div id="diagnosticsAgents" class="diagnostic-list"><span class="muted">Ainda não verificados.</span></div>
+            </section>
+            <section class="diagnostic-group">
+              <h3>Recursos</h3>
+              <div id="diagnosticsMemory" class="diagnostic-list"><span class="muted">Ainda não verificados.</span></div>
+            </section>
+            <section class="diagnostic-group">
+              <h3>Voz</h3>
+              <div id="diagnosticsVoice" class="diagnostic-list"><span class="muted">Ainda não verificada.</span></div>
+            </section>
+          </div>
+        </article>
+
         <div class="metric-grid overview-metrics">
           <article class="metric-card generation-card">
             <div class="metric-card-top"><span>Total de ciclos concluídos</span><span class="metric-icon">

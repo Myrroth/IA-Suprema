@@ -494,6 +494,51 @@ def create_app(
     async def evolution_page():
         return FileResponse(Path(__file__).parent / "static" / "evolution.html", media_type="text/html")
 
+    @app.get("/api/evolution/diagnostics", dependencies=[Depends(require_login)])
+    async def evolution_diagnostics():
+        from ..evolution_runner import _shared_memory_budget, _voice_benchmark_readiness
+
+        try:
+            agents = await app.state.brain.probe_agents(timeout_seconds=20.0)
+        except Exception as exc:
+            agents = []
+            agent_probe_error = type(exc).__name__
+        else:
+            agent_probe_error = None
+        ready_agents = [item for item in agents if item.get("ready") is True]
+        memory = _shared_memory_budget()
+        voice = _voice_benchmark_readiness()
+        multiagent_ready = len(ready_agents) >= 2 and memory.get("enforced") is True
+        reasons = []
+        if len(ready_agents) < 2:
+            reasons.append(
+                f"São necessários dois agentes com handshake confirmado; encontrados {len(ready_agents)}."
+            )
+        if memory.get("enforced") is not True:
+            reasons.append(str(memory.get("reason") or "Limite de memória não confirmado."))
+        return {
+            "multiagent_ready": multiagent_ready,
+            "message": (
+                "Pronto para um ciclo multiagente."
+                if multiagent_ready else "A equipe multiagente ainda não está pronta."
+            ),
+            "blockers": reasons,
+            "agents": agents,
+            "ready_agent_count": len(ready_agents),
+            "required_agent_count": 2,
+            "memory": memory,
+            "voice": voice,
+            "limits": {
+                "memory_max_mib": 4096,
+                "swap_max_mib": 0,
+                "max_concurrent_agents": 2,
+                "agents_used_per_evolution_stage": 1,
+                "execution": "CPU",
+                "worktrees": "isolados",
+            },
+            "agent_probe_error": agent_probe_error,
+        }
+
     @app.get("/api/evolution/runner", dependencies=[Depends(require_login)])
     async def evolution_runner_status():
         return evolution_runner_snapshot()
@@ -751,6 +796,27 @@ def create_app(
         return {
             "delegatable_agents": available,
             "agent_count": len(available),
+            "performance_rankings": rankings,
+        }
+
+    @app.get("/api/internal/luma/agents/health", dependencies=[Depends(require_internal)])
+    async def internal_luma_agent_health():
+        # This endpoint performs real protocol handshakes, not just executable lookup.
+        statuses = await app.state.brain.probe_agents()
+        available = [item["id"] for item in statuses if item.get("ready") is True]
+        found = app.state.brain._commands()
+        commands = {
+            item["id"]: found.get(item["id"])
+            for item in statuses if item.get("installed")
+        }
+        rankings = {
+            category: app.state.brain._performance_ranking(commands, category)
+            for category in ("research", "coding", "testing")
+        }
+        return {
+            "delegatable_agents": available,
+            "agent_count": len(available),
+            "agents": statuses,
             "performance_rankings": rankings,
         }
 
