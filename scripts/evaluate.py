@@ -662,12 +662,18 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
     baseline_meta = baseline.get("version") if isinstance(baseline.get("version"), dict) else {}
     current_generation = current_meta.get("generation_config") or {}
     baseline_generation = baseline_meta.get("generation_config") or {}
+    if not isinstance(current_generation, dict):
+        current_generation = {}
+    if not isinstance(baseline_generation, dict):
+        baseline_generation = {}
     current_sandbox = bool(current_generation.get("sandbox_execution_enabled", False))
     baseline_sandbox = bool(baseline_generation.get("sandbox_execution_enabled", False))
     current_fingerprint = str(current.get("suite_fingerprint") or "")
     baseline_fingerprint = str(baseline.get("suite_fingerprint") or "")
-    current_case_ids = tuple(str(item) for item in current.get("case_ids", []) if item)
-    baseline_case_ids = tuple(str(item) for item in baseline.get("case_ids", []) if item)
+    current_raw_ids = current.get("case_ids")
+    baseline_raw_ids = baseline.get("case_ids")
+    current_case_ids = tuple(str(item) for item in current_raw_ids if item) if isinstance(current_raw_ids, list) else ()
+    baseline_case_ids = tuple(str(item) for item in baseline_raw_ids if item) if isinstance(baseline_raw_ids, list) else ()
     manifest_required = (
         current_version == "competency-suites-v3"
         or baseline_version == "competency-suites-v3"
@@ -687,12 +693,41 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
             and isinstance(cases_per_cycle, int)
             and not isinstance(cases_per_cycle, bool)
             and cases_per_cycle == len(case_ids)
+            and isinstance(report.get("completed_cycles"), int)
+            and not isinstance(report.get("completed_cycles"), bool)
+            and report.get("completed_cycles", 0) > 0
+            and report.get("completed_cycles") == report.get("repeat_cycles")
+            and report.get("total_cases") == len(case_ids) * report.get("completed_cycles", 0)
+            and isinstance(report.get("results"), list)
+            and len(report["results"]) == report.get("total_cases")
             and report.get("total_cases", 0) > 0
+        ) and _manifest_results_match(report, case_ids)
+    def _manifest_results_match(report: dict[str, Any], case_ids: tuple[str, ...]) -> bool:
+        groups: dict[str, list[str]] = {}
+        for item in report.get("results", []):
+            if not isinstance(item, dict):
+                return False
+            run_id = str(item.get("benchmark_run", item.get("cycle", "")))
+            case_id = str(item.get("case") or "")
+            if not run_id or not case_id:
+                return False
+            groups.setdefault(run_id, []).append(case_id)
+        expected = set(case_ids)
+        return bool(groups) and all(
+            len(values) == len(expected)
+            and len(values) == len(set(values))
+            and set(values) == expected
+            for values in groups.values()
         )
+
     invalid_manifest = manifest_required and (
         not valid_manifest(current, current_fingerprint, current_case_ids)
         or not valid_manifest(baseline, baseline_fingerprint, baseline_case_ids)
     )
+    repeat_mismatch = (
+        current.get("repeat_cycles") != baseline.get("repeat_cycles")
+        or current.get("completed_cycles") != baseline.get("completed_cycles")
+    ) if manifest_required else False
     current_cases_per_cycle = current.get("cases_per_cycle")
     baseline_cases_per_cycle = baseline.get("cases_per_cycle")
     case_count_mismatch = (
@@ -727,6 +762,7 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
         or current_sandbox != baseline_sandbox
         or manifest_missing
         or invalid_manifest
+        or repeat_mismatch
         or thinking_budget_mismatch
         or fingerprint_mismatch
         or case_ids_mismatch
@@ -735,9 +771,9 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
         or generation_mismatches
     ):
         return {
-            "baseline_label": (baseline.get("version") or {}).get("label", ""),
-            "baseline_commit": (baseline.get("version") or {}).get("git_commit"),
-            "current_commit": (current.get("version") or {}).get("git_commit"),
+            "baseline_label": baseline_meta.get("label", ""),
+            "baseline_commit": baseline_meta.get("git_commit"),
+            "current_commit": current_meta.get("git_commit"),
             "verdict": "incomparable",
             "recommendation": "review",
             "automatic_rollback_performed": False,
@@ -754,6 +790,7 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
             "model_mismatch": model_mismatch,
             "thinking_budget_mismatch": thinking_budget_mismatch,
             "invalid_manifest": invalid_manifest,
+            "repeat_mismatch": repeat_mismatch,
             "policy": "Relatórios com suíte, versão, manifesto de casos, modelo ou configuração de geração diferentes não podem ser comparados como melhoria/regressão.",
         }
     metrics = (
