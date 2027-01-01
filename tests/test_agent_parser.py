@@ -54,5 +54,26 @@ class AssistantPayloadTests(unittest.TestCase):
         result = parse_assistant_payload('{"kind":"action","tool":"run_shell","arguments":{"cmd":"whoami"}}')
         self.assertEqual(result["kind"], "message")
 
+    def test_message_with_tool_fields_is_downgraded_to_safe_non_execution(self):
+        raw = '{"kind":"message","text":"Criei o arquivo.","tool":"create_file","arguments":{"path":"/tmp/x","content":"x"},"reason":"Criar"}'
+        result = parse_assistant_payload(raw)
+        self.assertEqual(result["kind"], "message")
+        self.assertIn("Não executei", result["text"])
+        self.assertNotIn("Criei o arquivo", result["text"])
+
+    def test_action_with_user_facing_text_is_not_executable(self):
+        raw = '{"kind":"action","text":"Já criei o arquivo.","tool":"create_file","arguments":{"path":"/tmp/x","content":"x"},"reason":"Criar"}'
+        result = parse_assistant_payload(raw)
+        self.assertEqual(result["kind"], "message")
+        self.assertIn("Não executei", result["text"])
+
+    def test_action_requires_nonempty_tool_and_reason(self):
+        for raw in (
+            '{"kind":"action","text":"","tool":"","arguments":{},"reason":"x"}',
+            '{"kind":"action","text":"","tool":"create_file","arguments":{},"reason":""}',
+        ):
+            self.assertEqual(parse_assistant_payload(raw)["kind"], "message")
+
+
 if __name__ == "__main__":
     unittest.main()
