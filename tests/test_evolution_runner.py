@@ -1063,6 +1063,25 @@ class EvolutionRunnerTests(unittest.TestCase):
             }}
         }))
 
+    def test_v4_conversation_baseline_remains_comparable_after_evaluator_upgrade(self):
+        report = {
+            "complete": True, "suite": "conversation", "suite_version": "competency-suites-v4",
+            "suite_fingerprint": "d" * 64, "case_ids": ["a", "b"],
+            "cases_per_cycle": 2, "completed_cycles": 1, "repeat_cycles": 1,
+            "total_cases": 2, "model_endpoint": "http://127.0.0.1:12345",
+            "accuracy": 0.9, "latency_p50_seconds": 1.0, "latency_p95_seconds": 2.0,
+            "resource_metrics": {
+                "peak_inference_process_rss_mib": 1400.0,
+                "inference_process_cpu_seconds": 90.0,
+            },
+            "version": {"model_ids": ["qwen-local"], "generation_config": {
+                "resource_warmup": "prompt-specific-before-measurement-v1",
+                "evaluation_suite": "conversation",
+                "evaluation_suite_version": "competency-suites-v4",
+            }},
+        }
+        self.assertTrue(_has_comparable_resource_measurement(report))
+
     def test_repeated_strategy_is_detected_across_areas(self):
         previous = [{
             "area": "tools",
@@ -1318,6 +1337,58 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertEqual(
             area_executor_status({"id": "research", "change_type": "research"})["benchmark_suites"],
             ["research"],
+        )
+        control = area_executor_status({"id": "control", "change_type": "prompt"})
+        self.assertEqual(control["executor_profile"], "desktop-android-control-prompt")
+        self.assertEqual(control["execution_mode"], "prompt")
+        self.assertEqual(control["benchmark_suites"], ["control"])
+        self.assertIn("simulador", control["execution_scope"])
+        self.assertIn("suite:control com simulador desktop/Android", control["execution_requirements"])
+        self.assertTrue(any("telefone reais" in item for item in control["execution_invariants"]))
+
+    def test_control_comparison_rejects_a_different_simulator_version(self):
+        base = {
+            "complete": True,
+            "suite": "control",
+            "suite_version": "competency-suites-v4",
+            "suite_fingerprint": "a" * 64,
+            "case_ids": ["desktop-inspect"],
+            "cases_per_cycle": 1,
+            "repeat_cycles": 1,
+            "completed_cycles": 1,
+            "thinking_budget_tokens": 0,
+            "model_endpoint": "http://127.0.0.1:12345",
+            "version": {
+                "model_endpoint": "http://127.0.0.1:12345",
+                "model_ids": ["qwen-local"],
+                "generation_config": {
+                    "response_tokens": 2200,
+                    "reasoning_controls_supported": False,
+                    "reasoning_control_source": "auto",
+                    "tool_count": 57,
+                    "tool_routing": "safe-v1",
+                    "prompt_mode": "production",
+                    "evaluation_suite": "control",
+                    "evaluation_suite_version": "competency-suites-v4",
+                    "sandbox_execution_enabled": True,
+                    "control_sandbox": "desktop-android-sim-v1",
+                },
+            },
+        }
+        candidate = {
+            **base,
+            "version": {
+                **base["version"],
+                "generation_config": {
+                    **base["version"]["generation_config"],
+                    "control_sandbox": "desktop-android-sim-v2",
+                },
+            },
+        }
+        reason = _report_incompatibility_reason(candidate, base)
+        self.assertEqual(
+            reason,
+            "configuração de geração incompatível: control_sandbox",
         )
 
     def test_model_history_warns_against_repeated_tool_routing_prechecks(self):

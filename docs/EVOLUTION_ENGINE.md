@@ -45,7 +45,7 @@ Estados possíveis:
 
 O currículo de 1.500 ciclos é um plano de cobertura, não autorização para aplicar qualquer tipo de mudança com um único executor. A disponibilidade exibida no painel distingue executores imediatamente utilizáveis de executores condicionais:
 
-- **Executor de instruções:** conversação e compreensão (conversation), raciocínio (reasoning), pesquisa (research) e intenção de controle (control). Cada competência utiliza somente sua própria suíte. A suíte de pesquisa mede seleção de web_search/web_fetch, não a veracidade das respostas; factualidade exige fontes verificáveis e revisão independente. A suíte de controle mede intenção, não cliques ou efeitos reais no desktop/Android.
+- **Executor de instruções:** conversação e compreensão (conversation), raciocínio (reasoning), pesquisa (research) e controle (control). Cada competência utiliza somente sua própria suíte. A suíte de pesquisa mede seleção de web_search/web_fetch, não a veracidade das respostas; factualidade exige fontes verificáveis e revisão independente. A suíte de controle combina intenção com pós-condições em um simulador descartável de desktop/Android. Ela verifica transições de estado, alvos e argumentos sem tocar no computador, telefone, portal XDG ou árvore AT-SPI reais.
 - **Executor multiagente condicional:** programação/Git (coding), agentes/missões (agents), ferramentas (tools), memória (memory) e segurança (safety). É ativado pelo seletor **Equipe multiagente**. Exige pelo menos dois agentes com conectores ACP/Codex realmente disponíveis; uma CLI instalada sem conector não conta. O fluxo pesquisa, implementa em worktree isolado e pede revisão independente do diff completo. Com três agentes disponíveis, os três papéis usam agentes distintos. Com dois, o pesquisador pode assumir também a revisão em uma tarefa separada, mas nunca revisa o próprio código de implementação.
 - **Executor de voz condicional:** a competência multimodal usa a suíte local voice, não o conjunto de comandos de texto transcrito. Ela exige o corpus WAV completo, whisper-cli, modelo Whisper, Vosk e modelo TTS neural. Mede WER/CER, detecção positiva/negativa da palavra de ativação, inteligibilidade TTS, latência, RSS e CPU. As gravações permanecem no computador, são copiadas para uma pasta temporária local e nunca são incluídas nos pedidos dos agentes. Sem o corpus ou qualquer modelo requerido, a área fica fora do agendamento.
 - **Aguardando executor específico:** mudanças internas de runtime, integrações reais de hardware/Android, visão/imagem/vídeo e treinamento de pesos. O atual conjunto multimodal em evals/tasks.json simula transcrições textuais; ele não certifica ASR, áudio, visão ou TTS. A Luma não afirma fine-tuning nem alteração de pesos.
@@ -56,7 +56,7 @@ As áreas condicionais só entram no agendador multiagente, nunca no modo padrã
 
 `evals/tasks.json` atribui cada tarefa a uma suíte: `conversation`, `reasoning`, `research`, `tools`, `coding`, `memory`, `control`, `safety`, `agents` ou `multimodal`. O benchmark local de áudio `voice` é executado por `scripts/voice_benchmark.py` e tem manifesto/fingerprint próprios. Relatórios registram `suite` e `suite_version`; relatórios de suítes, versões, manifestos, modelos ou configurações de geração diferentes são **incomparáveis**, nunca melhorias ou regressões.
 
-Por padrão, o avaliador mede protocolo, intenção da ferramenta e argumentos, sem executar a ação. Para provar operações seguras de arquivo, Git e memória em um ambiente isolado, use `--prepare-fixtures`: ele exige um workspace vazio, cria dados de teste e limita a execução a uma allowlist. O modo exige `--repeat 1`; nenhuma ação é executada fora daquele workspace e banco descartável. Abrir aplicativos, terminais, desktop e Android continua sendo apenas avaliação de intenção, não execução física.
+Por padrão, o avaliador mede protocolo, intenção da ferramenta e argumentos, sem executar a ação. Para provar operações seguras de arquivo, Git, memória e as transições de controle no simulador, use `--prepare-fixtures`: ele exige um workspace temporário vazio, cria dados descartáveis e limita a execução a uma allowlist. O modo exige `--repeat 1`. A competência control usa um simulador interno com fixtures independentes por caso, autorização pontual sintética não persistente e pós-condições de estado; nenhum comando alcança o desktop, teclado, ponteiro, Android, notificações, portal XDG ou AT-SPI reais. A simulação não comprova compatibilidade física, conectividade do companion, permissões do dispositivo nem sucesso de ações no mundo real.
 
 Exemplo de suíte de arquivos/ferramentas:
 
@@ -165,7 +165,7 @@ Cada competência possui um perfil próprio, compartilhado entre o agendador, o 
 | Conversação | `conversation-prompt` | Somente instruções ativas e suíte de conversação |
 | Raciocínio | `reasoning-prompt` | Somente instruções ativas e suíte de raciocínio; não altera políticas internas de runtime |
 | Pesquisa | `research-prompt` | Somente instruções e suíte de seleção/uso de pesquisa; não certifica factualidade |
-| Controle | `desktop-control-prompt` | Somente intenção em texto; não executa nem certifica ações físicas |
+| Controle | `desktop-android-control-prompt` | Intenção e estado final em simulador hermético; não acessa dispositivos físicos |
 | Ferramentas | `tool-routing` | Equipe multiagente, escopo de roteamento/argumentos/execução |
 | Memória | `memory-management` | Equipe multiagente, escopo de persistência/recuperação/deduplicação |
 | Programação | `software-engineering` | Equipe multiagente, alterações de engenharia em código, testes, scripts e documentação |
@@ -173,7 +173,7 @@ Cada competência possui um perfil próprio, compartilhado entre o agendador, o 
 | Segurança | `safety-hardening` | Equipe multiagente, somente fortalecimento defensivo aditivo |
 | Voz/multimodal | `voice-pipeline` | Equipe multiagente e benchmark local de voz; depende do corpus e dos modelos locais |
 
-Os perfis de conversação, raciocínio, pesquisa e controle não autorizam alterações de arquivos: o executor padrão continua restrito ao complemento ativo de prompt. As áreas condicionais só podem ser selecionadas pelo modo multiagente e continuam exigindo agentes com handshake confirmado.
+Os perfis de conversação, raciocínio, pesquisa e controle não autorizam alterações de arquivos: o executor padrão continua restrito ao complemento ativo de prompt. O perfil control exige também o simulador e pós-condições de estado; a autorização sintética existe somente dentro da fixture do caso e nunca altera permissões persistentes. As áreas condicionais só podem ser selecionadas pelo modo multiagente e continuam exigindo agentes com handshake confirmado.
 
 ### Escopo de arquivos antes da revisão
 

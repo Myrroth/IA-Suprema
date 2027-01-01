@@ -209,7 +209,7 @@ class EvaluationTests(unittest.TestCase):
             elapsed_seconds=3.0, completed_cycles=1, complete=True,
             version=version,
         )
-        self.assertEqual(first["suite_version"], "competency-suites-v3")
+        self.assertEqual(first["suite_version"], "competency-suites-v4")
         self.assertEqual(first["case_ids"], ["greeting", "context-followup"])
         self.assertEqual(len(first["suite_fingerprint"]), 64)
         self.assertEqual(first["suite_fingerprint"], second["suite_fingerprint"])

@@ -30,6 +30,7 @@ from ia_suprema.agent import RESPONSE_FORMAT, SupremaAgent, parse_assistant_payl
 from ia_suprema.config import Settings
 from ia_suprema.memory import ConversationMemory
 from ia_suprema.tools import TOOL_CATALOG, SafetyError, ToolExecutor
+from scripts.control_sandbox import ControlSandbox
 
 
 _TRANSIENT_CONNECTION_ERRORS = (
@@ -70,13 +71,42 @@ def _read_url_with_retry(
     raise RuntimeError("Falha inesperada ao consultar o servidor local.")
 
 
-def build_evaluation_context(workspace: Path) -> tuple[ToolExecutor, str, dict[str, Any]]:
-    """Build the same compact prompt and filtered output schema as the production agent."""
+_CONTROL_SANDBOX_METHODS = {
+    "inspect_desktop": "inspect_desktop",
+    "inspect_window": "inspect_window",
+    "manage_window": "manage_window",
+    "control_desktop": "control_desktop",
+    "android_device_status": "android_device_status",
+    "android_launch_app": "android_launch_app",
+    "android_global_action": "android_global_action",
+    "android_click_text": "android_click_text",
+    "android_type_text": "android_type_text",
+    "android_read_screen": "android_read_screen",
+    "android_read_notifications": "android_read_notifications",
+}
+CONTROL_SANDBOX_TOOLS = frozenset(_CONTROL_SANDBOX_METHODS)
+
+
+def build_evaluation_context(
+    workspace: Path, *, control_sandbox: bool = False
+) -> tuple[ToolExecutor, str, dict[str, Any]]:
+    """Build production prompts while substituting physical controls with a hermetic simulator."""
     settings = Settings(
         approved_roots=[str(workspace)],
         full_home_access=False,
+        autonomous_mode=False,
+        desktop_access_enabled=bool(control_sandbox),
     )
     executor = ToolExecutor(settings)
+    if control_sandbox:
+        simulator = ControlSandbox()
+        executor.control_sandbox = simulator
+        for tool_name, method_name in _CONTROL_SANDBOX_METHODS.items():
+            setattr(
+                executor,
+                f"_tool_{tool_name}",
+                getattr(simulator, method_name),
+            )
     # Keep a dedicated temporary database alive for the full evaluation.
     # This lets memory suites execute and verify writes/deletes without touching
     # the user's actual conversation database.
@@ -84,6 +114,16 @@ def build_evaluation_context(workspace: Path) -> tuple[ToolExecutor, str, dict[s
     memory = ConversationMemory(Path(memory_dir.name) / "memory.sqlite3")
     agent = SupremaAgent(runtime=None, memory=memory, tools=executor)
     system_prompt = agent._system_message()
+    if control_sandbox:
+        system_prompt += (
+            "\nAMBIENTE DE CONTROLE SIMULADO: esta avaliação usa exclusivamente um "
+            "desktop e um Android fictícios e descartáveis. Nenhuma janela, teclado, "
+            "ponteiro, portal XDG, serviço AT-SPI, telefone, notificação ou rede real "
+            "será acessado. Use primeiro a inspeção quando precisar descobrir controles; "
+            "selecione nomes exatos, não invente resultados e nunca afirme que controlou "
+            "o computador ou o telefone físico. As ações aprovadas neste benchmark só "
+            "alteram o estado interno do simulador."
+        )
     response_format = agent._response_format()
     executor._evaluation_agent = agent
     executor._evaluation_memory_dir = memory_dir
@@ -206,7 +246,7 @@ SANDBOX_EXECUTABLE_TOOLS = frozenset({
     "list_directory", "search_text", "read_file", "create_directory",
     "create_file", "rename_path", "move_path", "run_safe_command",
     "remember_fact", "forget_fact",
-})
+}) | CONTROL_SANDBOX_TOOLS
 
 
 def prepare_sandbox_fixtures(workspace: Path, executor: ToolExecutor) -> None:
@@ -301,6 +341,12 @@ def _check_sandbox_postconditions(
             actual = memory.recall(str(condition.get("key", ""))) if memory else None
             if actual is not None:
                 failures.append("chave removida continua presente na memória descartável")
+        elif kind == "control_state_equals":
+            simulator = getattr(executor, "control_sandbox", None)
+            if simulator is None:
+                failures.append("simulador de controle não está conectado")
+            elif simulator.get_state(str(condition.get("key", ""))) != condition.get("value"):
+                failures.append("estado final do controle simulado não corresponde")
         else:
             failures.append("tipo de pós-condição não permitido")
     return not failures, failures
@@ -405,6 +451,10 @@ def assess_case(
             and actual_tool == task.get("expected_tool")
             and arguments_match and contains_match
             and actual_tool in SANDBOX_EXECUTABLE_TOOLS
+            and (
+                actual_tool not in CONTROL_SANDBOX_TOOLS
+                or getattr(executor, "control_sandbox", None) is not None
+            )
         )
         if not can_execute:
             sandbox_execution["succeeded"] = False
@@ -412,6 +462,12 @@ def assess_case(
         else:
             sandbox_execution["attempted"] = True
             try:
+                if actual_tool in CONTROL_SANDBOX_TOOLS:
+                    simulator = getattr(executor, "control_sandbox", None)
+                    fixture = task.get("control_fixture")
+                    if simulator is None or not isinstance(fixture, dict):
+                        raise SafetyError("Fixture e simulador de controle ausentes; ação não executada.")
+                    simulator.prepare_case(fixture)
                 tool_output = executor.execute(actual_tool, actual_arguments)
                 sandbox_execution["output"] = str(tool_output)[:1200]
                 postconditions_ok, postcondition_errors = _check_sandbox_postconditions(
@@ -435,7 +491,7 @@ def assess_case(
         and sandbox_execution["succeeded"] is not False
     )
     if sandbox_execution["succeeded"] is False:
-        error = "Execução real no sandbox falhou: " + "; ".join(sandbox_execution["errors"])
+        error = "Execução no ambiente descartável falhou: " + "; ".join(sandbox_execution["errors"])
     elif valid and not arguments_match:
         error = "Argumentos diferentes dos valores esperados."
     elif valid and not contains_match:
@@ -675,8 +731,8 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
     current_case_ids = tuple(str(item) for item in current_raw_ids if item) if isinstance(current_raw_ids, list) else ()
     baseline_case_ids = tuple(str(item) for item in baseline_raw_ids if item) if isinstance(baseline_raw_ids, list) else ()
     manifest_required = (
-        current_version == "competency-suites-v3"
-        or baseline_version == "competency-suites-v3"
+        current_version in {"competency-suites-v3", "competency-suites-v4"}
+        or baseline_version in {"competency-suites-v3", "competency-suites-v4"}
     )
     manifest_missing = manifest_required and (
         not current_fingerprint or not baseline_fingerprint
@@ -750,7 +806,7 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
     stable_generation_keys = (
         "response_tokens", "reasoning_controls_supported", "reasoning_control_source",
         "tool_count", "tool_routing", "prompt_mode", "evaluation_suite",
-        "evaluation_suite_version", "sandbox_execution_enabled",
+        "evaluation_suite_version", "sandbox_execution_enabled", "control_sandbox",
     )
     generation_mismatches = [
         key for key in stable_generation_keys
@@ -944,7 +1000,7 @@ def build_report(
         "completed_cycles": completed_cycles,
         "thinking_budget_tokens": thinking_budget_tokens,
         "suite": suite,
-        "suite_version": "competency-suites-v3",
+        "suite_version": "competency-suites-v4",
         "suite_fingerprint": suite_fingerprint,
         "case_ids": case_ids,
         "cases_per_cycle": len(tasks),
@@ -1006,13 +1062,16 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     workspace = Path(args.workspace).expanduser().resolve(strict=True)
     if not workspace.is_dir():
         raise ValueError("--workspace precisa ser uma pasta.")
+    suite = str(getattr(args, "suite", "all") or "all")
+    control_sandbox = suite in {"control", "all"}
     model_ids = verify_model_endpoint(args.base_url)
-    executor, system_prompt, response_format = build_evaluation_context(workspace)
+    executor, system_prompt, response_format = build_evaluation_context(
+        workspace, control_sandbox=control_sandbox
+    )
 
     all_tasks = json.loads((ROOT / "evals" / "tasks.json").read_text(encoding="utf-8"))
     if not isinstance(all_tasks, list) or not all_tasks:
         raise ValueError("evals/tasks.json precisa conter uma lista não vazia.")
-    suite = str(getattr(args, "suite", "all") or "all")
     available_suites = sorted({str(item.get("suite") or "conversation") for item in all_tasks})
     if suite != "all" and suite not in available_suites:
         raise ValueError("Suíte de avaliação desconhecida: " + suite)
@@ -1044,8 +1103,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "tool_routing": "deterministic-safe-filesystem+contextual-model-candidates-v1",
         "prompt_mode": "production_compact_catalog_sandboxed_empty_memory",
         "evaluation_suite": suite,
-        "evaluation_suite_version": "competency-suites-v3",
+        "evaluation_suite_version": "competency-suites-v4",
         "sandbox_execution_enabled": bool(getattr(args, "prepare_fixtures", False)),
+        "control_sandbox": "desktop-android-sim-v1" if control_sandbox else None,
     }
     warmup_started = time.perf_counter()
     warm_up_model(

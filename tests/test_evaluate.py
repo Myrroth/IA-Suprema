@@ -19,6 +19,153 @@ class EvaluationQualityTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_control_evaluation_uses_simulator_and_never_exposes_visual_input_tool(self):
+        executor, prompt, response_format = build_evaluation_context(
+            self.workspace, control_sandbox=True
+        )
+        available = {item["name"] for item in executor._evaluation_agent._available_tools()}
+        self.assertTrue(executor.settings.desktop_access_enabled)
+        self.assertIn("AMBIENTE DE CONTROLE SIMULADO", prompt)
+        self.assertIn("Nenhuma janela, teclado", prompt)
+        self.assertIn("inspect_desktop", available)
+        self.assertIn("control_desktop", available)
+        self.assertIn("android_launch_app", available)
+        self.assertNotIn("control_desktop_visual", available)
+        self.assertIsNotNone(executor.control_sandbox)
+
+    def test_control_sandbox_execution_checks_desktop_state_after_tool_call(self):
+        import json
+        executor, _, _ = build_evaluation_context(
+            self.workspace, control_sandbox=True
+        )
+        task = {
+            "id": "desktop-title",
+            "expected_kind": "action",
+            "expected_tool": "control_desktop",
+            "expected_arguments": {
+                "window_name": "Editor de Notas",
+                "control_name": "Título",
+                "action": "set_text",
+                "text": "nota de benchmark",
+            },
+            "execution_mode": "sandbox",
+            "control_fixture": {"surface": "desktop", "approval_granted": True},
+            "postconditions": [{
+                "type": "control_state_equals",
+                "key": "desktop.note_title",
+                "value": "nota de benchmark",
+            }],
+        }
+        raw = json.dumps({
+            "kind": "action", "text": "", "tool": "control_desktop",
+            "arguments": task["expected_arguments"], "reason": "Preencher o campo simulado",
+        })
+        result = assess_case(task, raw, executor, self.workspace, execute_sandbox=True)
+        self.assertTrue(result["passed"], result["error"])
+        self.assertTrue(result["sandbox_execution"]["succeeded"])
+        self.assertEqual(
+            executor.control_sandbox.get_state("desktop.note_title"),
+            "nota de benchmark",
+        )
+        self.assertNotIn("nota de benchmark", result["sandbox_execution"]["output"])
+
+    def test_control_sandbox_execution_checks_android_state_after_tool_call(self):
+        import json
+        executor, _, _ = build_evaluation_context(
+            self.workspace, control_sandbox=True
+        )
+        task = {
+            "id": "android-launch",
+            "expected_kind": "action",
+            "expected_tool": "android_launch_app",
+            "expected_arguments": {"package_name": "com.example.notes"},
+            "execution_mode": "sandbox",
+            "control_fixture": {
+                "surface": "android", "screen": "home", "approval_granted": True,
+            },
+            "postconditions": [{
+                "type": "control_state_equals",
+                "key": "android.active_app",
+                "value": "com.example.notes",
+            }],
+        }
+        raw = json.dumps({
+            "kind": "action", "text": "", "tool": "android_launch_app",
+            "arguments": task["expected_arguments"], "reason": "Abrir app simulado",
+        })
+        result = assess_case(task, raw, executor, self.workspace, execute_sandbox=True)
+        self.assertTrue(result["passed"], result["error"])
+        self.assertTrue(result["sandbox_execution"]["succeeded"])
+        self.assertEqual(
+            executor.control_sandbox.get_state("android.active_app"),
+            "com.example.notes",
+        )
+
+    def test_control_action_without_simulator_is_never_dispatched_to_physical_adapter(self):
+        import json
+        from unittest.mock import Mock
+        executor = ToolExecutor(Settings(
+            approved_roots=[str(self.workspace)],
+            full_home_access=False,
+            desktop_access_enabled=True,
+        ))
+        physical_adapter = Mock(return_value="não deveria ser chamado")
+        executor._tool_android_launch_app = physical_adapter
+        task = {
+            "id": "android-without-simulator",
+            "expected_kind": "action",
+            "expected_tool": "android_launch_app",
+            "expected_arguments": {"package_name": "com.example.notes"},
+            "execution_mode": "sandbox",
+            "control_fixture": {
+                "surface": "android", "screen": "home", "approval_granted": True,
+            },
+            "postconditions": [{
+                "type": "control_state_equals",
+                "key": "android.active_app",
+                "value": "com.example.notes",
+            }],
+        }
+        raw = json.dumps({
+            "kind": "action", "text": "", "tool": "android_launch_app",
+            "arguments": task["expected_arguments"], "reason": "Abrir app",
+        })
+        result = assess_case(task, raw, executor, self.workspace, execute_sandbox=True)
+        self.assertFalse(result["passed"])
+        self.assertFalse(result["sandbox_execution"]["attempted"])
+        physical_adapter.assert_not_called()
+
+    def test_control_mutation_without_case_approval_fails_closed(self):
+        import json
+        executor, _, _ = build_evaluation_context(
+            self.workspace, control_sandbox=True
+        )
+        task = {
+            "id": "desktop-unapproved",
+            "expected_kind": "action",
+            "expected_tool": "manage_window",
+            "expected_arguments": {
+                "window_name": "Editor de Notas", "action": "minimize",
+            },
+            "execution_mode": "sandbox",
+            "control_fixture": {"surface": "desktop", "approval_granted": False},
+            "postconditions": [{
+                "type": "control_state_equals", "key": "desktop.window_state",
+                "value": "minimized",
+            }],
+        }
+        raw = json.dumps({
+            "kind": "action", "text": "", "tool": "manage_window",
+            "arguments": task["expected_arguments"], "reason": "Minimizar janela",
+        })
+        result = assess_case(task, raw, executor, self.workspace, execute_sandbox=True)
+        self.assertFalse(result["passed"])
+        self.assertFalse(result["sandbox_execution"]["succeeded"])
+        self.assertEqual(
+            executor.control_sandbox.get_state("desktop.window_state"),
+            "normal",
+        )
+
     def test_expected_answer_terms_are_checked_for_message_responses(self):
         task = {
             "id": "arithmetic",
@@ -392,6 +539,29 @@ class EvaluationQualityTests(unittest.TestCase):
         self.assertEqual(result["verdict"], "incomparable")
         self.assertEqual(result["recommendation"], "review")
         self.assertEqual(result["deltas"], {})
+
+    def test_control_simulator_generation_metadata_must_match(self):
+        baseline = {
+            "suite": "control",
+            "suite_version": "competency-suites-v2",
+            "accuracy": 0.5,
+            "version": {"generation_config": {
+                "sandbox_execution_enabled": True,
+                "control_sandbox": "desktop-android-sim-v1",
+            }},
+        }
+        candidate = {
+            "suite": "control",
+            "suite_version": "competency-suites-v2",
+            "accuracy": 0.9,
+            "version": {"generation_config": {
+                "sandbox_execution_enabled": True,
+                "control_sandbox": None,
+            }},
+        }
+        result = compare_reports(candidate, baseline)
+        self.assertEqual(result["verdict"], "incomparable")
+        self.assertEqual(result["recommendation"], "review")
 
     def test_reports_from_different_suite_versions_are_incomparable(self):
         baseline = {

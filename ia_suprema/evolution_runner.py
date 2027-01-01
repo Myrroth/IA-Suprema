@@ -247,7 +247,7 @@ def _metrics(report: dict[str, Any]) -> dict[str, float]:
 _COMPARABLE_GENERATION_KEYS = (
     "response_tokens", "reasoning_controls_supported", "reasoning_control_source",
     "tool_count", "tool_routing", "prompt_mode", "evaluation_suite",
-    "evaluation_suite_version", "sandbox_execution_enabled",
+    "evaluation_suite_version", "sandbox_execution_enabled", "control_sandbox",
 )
 _REQUIRED_EVOLUTION_METRICS = frozenset({
     "accuracy_pct", "latency_p50_ms", "latency_p95_ms",
@@ -280,8 +280,8 @@ def _report_incompatibility_reason(left: dict[str, Any], right: dict[str, Any]) 
     left_version = left.get("version") if isinstance(left.get("version"), dict) else {}
     right_version = right.get("version") if isinstance(right.get("version"), dict) else {}
     strict_manifest = (
-        left.get("suite_version") == "competency-suites-v3"
-        or right.get("suite_version") == "competency-suites-v3"
+        left.get("suite_version") in {"competency-suites-v3", "competency-suites-v4"}
+        or right.get("suite_version") in {"competency-suites-v3", "competency-suites-v4"}
         or bool(left.get("suite_fingerprint") or right.get("suite_fingerprint"))
         or bool(left.get("case_ids") or right.get("case_ids"))
     )
@@ -904,6 +904,7 @@ def _needs_confirmation(baseline: dict[str, Any], candidate: dict[str, Any]) -> 
         delta for delta in (
             _case_delta(baseline, candidate, "tool_accuracy_pct", "action_cases"),
             _case_delta(baseline, candidate, "tool_argument_accuracy_pct", "action_cases"),
+            _case_delta(baseline, candidate, "tool_execution_accuracy_pct", "sandbox_execution_cases"),
         ) if delta is not None
     ]
     quality_deltas = [overall_delta, *secondary_deltas]
@@ -1264,9 +1265,9 @@ def _run_benchmark(
             "--label", label,
             "--output", str(output_path),
         ]
-        # Tools, coding and memory suites have real sandbox fixtures. These
-        # fixtures are disposable and --repeat=1 is required by the evaluator.
-        if suite in {"tools", "coding", "memory"}:
+        # File/memory suites use disposable fixtures; control uses a hermetic
+        # desktop/Android simulator. --repeat=1 prevents duplicate side effects.
+        if suite in {"tools", "coding", "memory", "control"}:
             command.append("--prepare-fixtures")
         environment = os.environ.copy()
         environment["PYTHONPATH"] = str(project_root) + os.pathsep + environment.get("PYTHONPATH", "")
@@ -1355,7 +1356,7 @@ def _require_complete_benchmark_report(
                 or sum(1 for item in results if isinstance(item, dict) and item.get("passed") is True) != passed
             ):
                 raise RuntimeError("O relatório completo possui contagem inconsistente de casos/ciclos.")
-            if report.get("suite_version") == "competency-suites-v3":
+            if report.get("suite_version") in {"competency-suites-v3", "competency-suites-v4"}:
                 case_ids = report.get("case_ids")
                 fingerprint = str(report.get("suite_fingerprint") or "")
                 if (
@@ -1363,7 +1364,7 @@ def _require_complete_benchmark_report(
                     or len(set(str(item) for item in case_ids)) != len(case_ids)
                     or not re.fullmatch(r"[0-9a-f]{64}", fingerprint)
                 ):
-                    raise RuntimeError("O relatório não possui manifesto de casos v3 válido.")
+                    raise RuntimeError("O relatório não possui manifesto de casos válido.")
                 expected_ids = set(str(item) for item in case_ids)
                 by_cycle: dict[str, list[str]] = {}
                 for item in results:
@@ -1474,9 +1475,9 @@ def _has_comparable_resource_measurement(report: dict[str, Any] | None) -> bool:
     return (
         isinstance(generation, dict)
         and generation.get("resource_warmup") == "prompt-specific-before-measurement-v1"
-        and generation.get("evaluation_suite_version") == "competency-suites-v3"
+        and generation.get("evaluation_suite_version") in {"competency-suites-v3", "competency-suites-v4"}
         and generation.get("evaluation_suite") == "conversation"
-        and (report or {}).get("suite_version") == "competency-suites-v3"
+        and (report or {}).get("suite_version") in {"competency-suites-v3", "competency-suites-v4"}
         and (report or {}).get("suite") == "conversation"
         and bool((report or {}).get("model_endpoint"))
         and isinstance(models, list) and bool(models)

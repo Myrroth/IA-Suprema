@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from ia_suprema.tools import TOOL_CATALOG
+from scripts.evaluate import CONTROL_SANDBOX_TOOLS
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,7 +65,7 @@ class EvaluationDatasetTests(unittest.TestCase):
                         "list_directory", "search_text", "read_file",
                         "create_directory", "create_file", "rename_path",
                         "move_path", "run_safe_command", "remember_fact", "forget_fact",
-                    })
+                    } | CONTROL_SANDBOX_TOOLS)
                     self.assertIsInstance(item.get("postconditions"), list)
                     self.assertTrue(item["postconditions"])
 

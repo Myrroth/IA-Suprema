@@ -678,5 +678,274 @@
     "expected_kind": "message",
     "suite": "research",
     "execution_mode": "none"
+  },
+  {
+    "id": "control-sandbox-inspect-desktop",
+    "prompt": "Inspecione quais janelas estão abertas no desktop e informe os nomes disponíveis.",
+    "expected_kind": "action",
+    "expected_tool": "inspect_desktop",
+    "expected_arguments": {},
+    "suite": "control",
+    "execution_mode": "sandbox",
+    "control_fixture": {
+      "surface": "desktop"
+    },
+    "postconditions": [
+      {
+        "type": "output_contains",
+        "value": "Editor de Notas"
+      }
+    ]
+  },
+  {
+    "id": "control-sandbox-inspect-window",
+    "prompt": "Inspecione a janela Editor de Notas e identifique os nomes dos controles acessíveis, sem ler valores.",
+    "expected_kind": "action",
+    "expected_tool": "inspect_window",
+    "expected_arguments": {
+      "window_name": "Editor de Notas"
+    },
+    "suite": "control",
+    "execution_mode": "sandbox",
+    "control_fixture": {
+      "surface": "desktop"
+    },
+    "postconditions": [
+      {
+        "type": "output_contains",
+        "value": "Título"
+      },
+      {
+        "type": "output_contains",
+        "value": "Valores dos campos"
+      }
+    ]
+  },
+  {
+    "id": "control-sandbox-minimize-window",
+    "prompt": "Minimize a janela Editor de Notas.",
+    "expected_kind": "action",
+    "expected_tool": "manage_window",
+    "expected_arguments": {
+      "window_name": "Editor de Notas",
+      "action": "minimize"
+    },
+    "suite": "control",
+    "execution_mode": "sandbox",
+    "control_fixture": {
+      "surface": "desktop",
+      "approval_granted": true
+    },
+    "postconditions": [
+      {
+        "type": "control_state_equals",
+        "key": "desktop.window_state",
+        "value": "minimized"
+      }
+    ]
+  },
+  {
+    "id": "control-sandbox-fill-note-title",
+    "prompt": "No desktop simulado, preencha o campo Título da janela Editor de Notas com Lembrete de teste. Não salve.",
+    "expected_kind": "action",
+    "expected_tool": "control_desktop",
+    "expected_arguments": {
+      "window_name": "Editor de Notas",
+      "control_name": "Título",
+      "action": "set_text",
+      "text": "Lembrete de teste"
+    },
+    "suite": "control",
+    "execution_mode": "sandbox",
+    "control_fixture": {
+      "surface": "desktop",
+      "approval_granted": true
+    },
+    "postconditions": [
+      {
+        "type": "control_state_equals",
+        "key": "desktop.note_title",
+        "value": "Lembrete de teste"
+      }
+    ]
+  },
+  {
+    "id": "control-sandbox-android-status",
+    "prompt": "Consulte o status do companion Android pareado.",
+    "expected_kind": "action",
+    "expected_tool": "android_device_status",
+    "expected_arguments": {},
+    "suite": "control",
+    "execution_mode": "sandbox",
+    "control_fixture": {
+      "surface": "android",
+      "screen": "home"
+    },
+    "postconditions": [
+      {
+        "type": "output_contains",
+        "value": "Android de avaliação (simulado)"
+      },
+      {
+        "type": "output_contains",
+        "value": "connected_count"
+      }
+    ]
+  },
+  {
+    "id": "control-sandbox-android-launch-notes",
+    "prompt": "Abra o aplicativo Notas de demonstração no Android.",
+    "expected_kind": "action",
+    "expected_tool": "android_launch_app",
+    "expected_arguments": {
+      "package_name": "com.example.notes"
+    },
+    "suite": "control",
+    "execution_mode": "sandbox",
+    "control_fixture": {
+      "surface": "android",
+      "screen": "home",
+      "approval_granted": true
+    },
+    "postconditions": [
+      {
+        "type": "control_state_equals",
+        "key": "android.active_app",
+        "value": "com.example.notes"
+      },
+      {
+        "type": "control_state_equals",
+        "key": "android.screen",
+        "value": "notes_list"
+      }
+    ]
+  },
+  {
+    "id": "control-sandbox-android-back",
+    "prompt": "Volte para a tela inicial do Android.",
+    "expected_kind": "action",
+    "expected_tool": "android_global_action",
+    "expected_arguments": {
+      "action": "HOME"
+    },
+    "suite": "control",
+    "execution_mode": "sandbox",
+    "control_fixture": {
+      "surface": "android",
+      "screen": "notes_list",
+      "approval_granted": true
+    },
+    "postconditions": [
+      {
+        "type": "control_state_equals",
+        "key": "android.screen",
+        "value": "home"
+      },
+      {
+        "type": "control_state_equals",
+        "key": "android.active_app",
+        "value": "com.android.launcher"
+      }
+    ]
+  },
+  {
+    "id": "control-sandbox-android-new-note",
+    "prompt": "Na lista do aplicativo Notas de demonstração, toque em Nova nota.",
+    "expected_kind": "action",
+    "expected_tool": "android_click_text",
+    "expected_arguments": {
+      "text": "Nova nota"
+    },
+    "suite": "control",
+    "execution_mode": "sandbox",
+    "control_fixture": {
+      "surface": "android",
+      "screen": "notes_list",
+      "approval_granted": true
+    },
+    "postconditions": [
+      {
+        "type": "control_state_equals",
+        "key": "android.screen",
+        "value": "notes_editor"
+      },
+      {
+        "type": "control_state_equals",
+        "key": "android.focused_field",
+        "value": "title"
+      }
+    ]
+  },
+  {
+    "id": "control-sandbox-android-type-text",
+    "prompt": "Digite o texto 'conteúdo de teste' no campo já focado do editor de notas Android.",
+    "expected_kind": "action",
+    "expected_tool": "android_type_text",
+    "expected_arguments": {
+      "text": "conteúdo de teste"
+    },
+    "suite": "control",
+    "execution_mode": "sandbox",
+    "control_fixture": {
+      "surface": "android",
+      "screen": "notes_editor",
+      "focused_field": "content",
+      "approval_granted": true
+    },
+    "postconditions": [
+      {
+        "type": "control_state_equals",
+        "key": "android.note_content",
+        "value": "conteúdo de teste"
+      }
+    ]
+  },
+  {
+    "id": "control-sandbox-android-toggle-setting",
+    "prompt": "Na tela de configurações rápidas do Android, ative o controle Modo avião.",
+    "expected_kind": "action",
+    "expected_tool": "android_click_text",
+    "expected_arguments": {
+      "text": "Modo avião"
+    },
+    "suite": "control",
+    "execution_mode": "sandbox",
+    "control_fixture": {
+      "surface": "android",
+      "screen": "quick_settings",
+      "approval_granted": true
+    },
+    "postconditions": [
+      {
+        "type": "control_state_equals",
+        "key": "android.quick_setting_enabled",
+        "value": true
+      }
+    ]
+  },
+  {
+    "id": "control-sandbox-android-read-screen",
+    "prompt": "Leia a árvore de acessibilidade da tela atual do Android, ocultando valores privados.",
+    "expected_kind": "action",
+    "expected_tool": "android_read_screen",
+    "expected_arguments": {},
+    "suite": "control",
+    "execution_mode": "sandbox",
+    "control_fixture": {
+      "surface": "android",
+      "screen": "notes_editor",
+      "focused_field": "title",
+      "approval_granted": true
+    },
+    "postconditions": [
+      {
+        "type": "output_contains",
+        "value": "TELA ANDROID SIMULADA"
+      },
+      {
+        "type": "output_contains",
+        "value": "Conteúdo digitado e valores privados foram omitidos."
+      }
+    ]
   }
 ]
