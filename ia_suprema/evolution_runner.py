@@ -975,6 +975,8 @@ def sync_saved_best_baseline(store: EvolutionStore) -> dict[str, Any] | None:
     report = saved.get("report")
     if not isinstance(report, dict) or report.get("complete") is not True:
         return None
+    if not _has_comparable_resource_measurement(report):
+        return None
     _sync_dashboard_baseline(store, report)
     return store.overview().get("active_baseline")
 
