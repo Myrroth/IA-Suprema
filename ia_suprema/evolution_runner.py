@@ -55,6 +55,12 @@ PROPOSAL_FORMAT = {
             "hypothesis": {"type": "string", "maxLength": 500},
             "rules": {"type": "string", "maxLength": 900},
             "rationale": {"type": "string", "maxLength": 700},
+            "target_cases": {
+                "type": "array", "items": {"type": "string", "maxLength": 100},
+                "minItems": 1, "maxItems": 5, "uniqueItems": True,
+            },
+            "change_mechanism": {"type": "string", "minLength": 12, "maxLength": 180},
+            "success_criterion": {"type": "string", "minLength": 12, "maxLength": 180},
         },
         "required": ["hypothesis", "rules", "rationale"],
         "additionalProperties": False,
@@ -225,6 +231,131 @@ def _metrics(report: dict[str, Any]) -> dict[str, float]:
     return metrics
 
 
+_COMPARABLE_GENERATION_KEYS = (
+    "response_tokens", "reasoning_controls_supported", "reasoning_control_source",
+    "tool_count", "tool_routing", "prompt_mode", "evaluation_suite",
+    "evaluation_suite_version", "sandbox_execution_enabled",
+)
+
+
+def _report_incompatibility_reason(left: dict[str, Any], right: dict[str, Any]) -> str | None:
+    """Require the same model, suite, fixture manifest and generation controls."""
+    if left.get("complete") is not True or right.get("complete") is not True:
+        return "um ou ambos os benchmarks estão incompletos"
+    for key in ("suite", "suite_version", "suite_fingerprint", "cases_per_cycle"):
+        if left.get(key) != right.get(key):
+            return f"metadado incompatível: {key}"
+    left_version = left.get("version") if isinstance(left.get("version"), dict) else {}
+    right_version = right.get("version") if isinstance(right.get("version"), dict) else {}
+    left_endpoint = left_version.get("model_endpoint") or left.get("model_endpoint")
+    right_endpoint = right_version.get("model_endpoint") or right.get("model_endpoint")
+    if left_endpoint != right_endpoint:
+        return "endpoint/modelo diferente"
+    left_models = tuple(sorted(str(item) for item in left_version.get("model_ids", [])))
+    right_models = tuple(sorted(str(item) for item in right_version.get("model_ids", [])))
+    if (left_models or right_models) and left_models != right_models:
+        return "modelo carregado diferente"
+    left_generation = left_version.get("generation_config") or {}
+    right_generation = right_version.get("generation_config") or {}
+    for key in _COMPARABLE_GENERATION_KEYS:
+        if left_generation.get(key) != right_generation.get(key):
+            return f"configuração de geração incompatível: {key}"
+
+    strict_manifest = left.get("suite_version") == "competency-suites-v3"
+    left_ids = tuple(str(item) for item in left.get("case_ids", []) if item)
+    right_ids = tuple(str(item) for item in right.get("case_ids", []) if item)
+    if strict_manifest or left_ids or right_ids:
+        if not left.get("suite_fingerprint") or not right.get("suite_fingerprint"):
+            return "manifesto de casos ausente"
+        if not left_ids or not right_ids or left_ids != right_ids:
+            return "lista de casos diferente"
+        if len(set(left_ids)) != len(left_ids):
+            return "manifesto contém IDs duplicados"
+        if int(left.get("cases_per_cycle") or 0) != len(left_ids):
+            return "quantidade de casos não corresponde ao manifesto"
+        for report in (left, right):
+            results = report.get("results")
+            if not isinstance(results, list) or not results:
+                return "resultados individuais ausentes"
+            groups: dict[str, list[str]] = {}
+            for item in results:
+                if not isinstance(item, dict):
+                    return "resultado individual inválido"
+                run_id = str(item.get("benchmark_run", item.get("cycle", 1)))
+                case_id = str(item.get("case") or "")
+                if not case_id:
+                    return "resultado sem ID de caso"
+                groups.setdefault(run_id, []).append(case_id)
+            for run_cases in groups.values():
+                if len(run_cases) != len(set(run_cases)) or tuple(sorted(run_cases)) != tuple(sorted(left_ids)):
+                    return "execução não contém exatamente o manifesto completo"
+    return None
+
+
+def _reports_comparable(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    """Boolean compatibility check; legacy synthetic fixtures remain usable in unit tests."""
+    if (
+        "suite_fingerprint" not in left and "suite_fingerprint" not in right
+        and "case_ids" not in left and "case_ids" not in right
+        and "cases_per_cycle" not in left and "cases_per_cycle" not in right
+    ):
+        return True
+    return _report_incompatibility_reason(left, right) is None
+
+
+def _latency_diagnostics(report: dict[str, Any]) -> dict[str, Any]:
+    """Find per-run p95 outliers without pooling different sample sizes."""
+    results = report.get("results") if isinstance(report.get("results"), list) else []
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for item in results:
+        if not isinstance(item, dict) or not isinstance(item.get("seconds"), (int, float)):
+            continue
+        run_id = str(item.get("benchmark_run", item.get("cycle", 1)))
+        groups.setdefault(run_id, []).append(item)
+    run_summaries = []
+    all_timed = []
+    for run_id, items in sorted(groups.items()):
+        times = sorted(float(item["seconds"]) for item in items)
+        if not times:
+            continue
+        all_timed.extend((float(item["seconds"]), item, run_id) for item in items)
+        p95 = times[max(0, math.ceil(len(times) * 0.95) - 1)]
+        run_summaries.append({
+            "run": run_id,
+            "case_count": len(times),
+            "p50_seconds": round(statistics.median(times), 3),
+            "p95_seconds": round(p95, 3),
+            "slowest_case": str(max(items, key=lambda item: float(item["seconds"])).get("case") or "")[:100],
+        })
+    all_timed.sort(key=lambda item: item[0], reverse=True)
+    slowest = [
+        {
+            "case": str(item.get("case") or "")[:100],
+            "seconds": round(seconds, 3),
+            "passed": bool(item.get("passed")),
+            "run": run_id,
+        }
+        for seconds, item, run_id in all_timed[:5]
+    ]
+    return {"runs": run_summaries, "slowest_cases": slowest, "sample_count": len(all_timed)}
+
+
+def _proposal_target_cases(report: dict[str, Any]) -> list[str]:
+    """Only let a proposal target observed failures or measured slow cases."""
+    results = report.get("results") if isinstance(report.get("results"), list) else []
+    selected: list[str] = []
+    for item in results:
+        if isinstance(item, dict) and item.get("passed") is False and item.get("case"):
+            case_id = str(item["case"])
+            if case_id not in selected:
+                selected.append(case_id)
+    for item in _latency_diagnostics(report).get("slowest_cases", []):
+        case_id = str(item.get("case") or "")
+        if case_id and case_id not in selected:
+            selected.append(case_id)
+    return selected[:8]
+
+
 _SENSITIVE_DIAGNOSTIC_KEY = re.compile(
     r"(?i)(password|passwd|secret|token|credential|api[_-]?key|private[_-]?key)"
 )
@@ -288,6 +419,9 @@ def _failure_summary(report: dict[str, Any]) -> list[dict[str, Any]]:
             categories.append("conteudo_da_resposta")
         summary.append({
             "case": str(item.get("case", ""))[:100],
+            "latency_seconds": round(float(item["seconds"]), 3)
+            if isinstance(item.get("seconds"), (int, float)) else None,
+            "routing_source": str(item.get("routing_source") or "")[:80],
             "failure_categories": categories,
             "expected_tool": item.get("expected_tool"),
             "actual_tool": item.get("actual_tool"),
@@ -347,6 +481,7 @@ def _global_previous_attempts(
                 "area": area,
                 "title": str(cycle.get("title") or "")[:150],
                 "hypothesis": hypothesis[:500],
+                "change_mechanism": str(saved.get("change_mechanism") or "")[:180],
                 "result": str(saved.get("result") or "")[:500],
                 "state": str(cycle.get("state") or "inconclusive"),
             })
@@ -362,6 +497,7 @@ def _global_previous_attempts(
                 "area": area,
                 "title": str(cycle.get("title") or "")[:150],
                 "hypothesis": hypothesis,
+                "change_mechanism": "",
                 "result": str(cycle.get("result_summary") or "")[:850],
                 "state": str(cycle.get("state") or "rejected"),
             })
@@ -389,6 +525,19 @@ _STRATEGY_ALIASES = {
     "priorizacao": "prioritize", "priorizar": "prioritize",
     "prioriza": "prioritize", "priorizando": "prioritize",
     "protocolo": "protocol", "protocols": "protocol",
+    "conversacao": "conversation", "conversacional": "conversation",
+    "conversas": "conversation", "conversational": "conversation",
+    "intencao": "intent", "intencoes": "intent", "intencional": "intent",
+    "deteccao": "detection", "detectar": "detection", "detect": "detection",
+    "prioridade": "priority", "priorizacao": "priority", "priorizando": "priority",
+    "prioriza": "priority", "priorizar": "priority", "antes": "before",
+    "referencia": "reference", "referencias": "reference",
+    "implicita": "implicit", "implicito": "implicit",
+    "contexto": "context", "contextual": "context",
+    "verificacao": "verification", "verificar": "verification",
+    "filtro": "filter", "filtrar": "filter",
+    "resolucao": "resolution", "resolver": "resolution",
+    "inferir": "inference", "inferencia": "inference",
     "json": "json_schema", "schema": "json_schema", "format": "json_schema",
     "formato": "json_schema", "estrutura": "json_schema",
     "estruturado": "json_schema", "estruturada": "json_schema",
@@ -455,6 +604,23 @@ def _strategy_families(tokens: set[str]) -> set[str]:
         families.add("workspace_path_context")
     if tokens.intersection({"terminal", "permission", "shell", "run_safe_command"}):
         families.add("safe_command_execution")
+    conversation = tokens.intersection({"conversation", "informal", "dialogue", "chat"})
+    intent = tokens.intersection({"intent", "detection", "priority", "recognition", "inference"})
+    if conversation and intent and tokens.intersection({
+        "priority", "detection", "recognition", "informal", "before", "focus", "order",
+    }):
+        families.add("conversation_intent_precedence")
+    if (
+        tokens.intersection({"implicit", "reference", "pronoun"})
+        and tokens.intersection({"context", "resolution", "inference", "infer"})
+    ):
+        families.add("implicit_reference_resolution")
+    if (
+        tokens.intersection({"context", "history"})
+        and tokens.intersection({"verification", "filter", "gate", "before", "precondition"})
+        and tokens.intersection({"generation", "response", "intent", "answer"})
+    ):
+        families.add("context_pre_generation_gate")
     return families
 
 
@@ -537,6 +703,12 @@ def _strategy_repeat_reason(
         if (shared >= 7 and jaccard >= 0.55) or (shared >= 10 and containment >= 0.70):
             return "sobreposição conceitual significativa"
         shared_families = _strategy_families(previous) & _strategy_families(proposed)
+        if "conversation_intent_precedence" in shared_families:
+            return "priorização da intenção conversacional antes do contexto"
+        if "implicit_reference_resolution" in shared_families:
+            return "resolução de referências implícitas por contexto"
+        if "context_pre_generation_gate" in shared_families:
+            return "filtro de contexto antes da geração da resposta"
         if (
             {"structured_output", "message_action_dispatch"}.issubset(shared_families)
             and shared_families.intersection({"suppress_free_text", "force_output_format"})
@@ -566,7 +738,10 @@ def _proposal_history_for_model(attempts: list[dict[str, str]]) -> dict[str, Any
         area = str(item.get("area") or "").strip()
         if area:
             areas.add(area[:40])
-        families = _strategy_families(_strategy_tokens(item.get("hypothesis", "")))
+        mechanism = str(item.get("change_mechanism") or "")
+        families = _strategy_families(_strategy_tokens(
+            str(item.get("hypothesis", "")) + " " + mechanism
+        ))
         if {"structured_output", "message_action_dispatch"}.issubset(families):
             mechanisms.add("formato estruturado e despacho message/action")
         if (
@@ -582,6 +757,12 @@ def _proposal_history_for_model(attempts: list[dict[str, str]]) -> dict[str, Any
             mechanisms.add("substituição geral de respostas conversacionais por saídas rígidas")
         if "force_output_format" in families and "structured_output" in families:
             mechanisms.add("imposição de um formato fixo como solução geral")
+        if "conversation_intent_precedence" in families:
+            mechanisms.add("priorização da intenção conversacional antes do contexto")
+        if "implicit_reference_resolution" in families:
+            mechanisms.add("resolução de referências implícitas por contexto")
+        if "context_pre_generation_gate" in families:
+            mechanisms.add("filtro de contexto antes da geração da resposta")
 
     return {
         "rejected_attempt_count": len(attempts),
@@ -640,6 +821,8 @@ def _needs_confirmation(baseline: dict[str, Any], candidate: dict[str, Any]) -> 
         return False
     if not int(baseline.get("total_cases") or 0) or not int(candidate.get("total_cases") or 0):
         return False
+    if not _reports_comparable(baseline, candidate):
+        return False
 
     overall_delta = _case_delta(baseline, candidate, "accuracy_pct", "total_cases")
     if overall_delta is None:
@@ -676,8 +859,14 @@ def _aggregate_confirmation_reports(reports: list[dict[str, Any]]) -> dict[str, 
     """Pool independent candidate runs so a single lucky sample cannot promote a prompt."""
     if len(reports) < 2 or any(report.get("complete") is not True for report in reports):
         raise ValueError("A confirmação exige pelo menos dois relatórios completos.")
+    for report in reports[1:]:
+        incompatibility = _report_incompatibility_reason(reports[0], report)
+        if incompatibility:
+            raise ValueError("Confirmação com benchmarks incompatíveis: " + incompatibility + ".")
     results = [
-        item for report in reports for item in report.get("results", [])
+        {"benchmark_run": run_index, **item}
+        for run_index, report in enumerate(reports, start=1)
+        for item in report.get("results", [])
         if isinstance(item, dict)
     ]
     total = sum(int(report.get("total_cases") or 0) for report in reports)
@@ -689,12 +878,23 @@ def _aggregate_confirmation_reports(reports: list[dict[str, Any]]) -> dict[str, 
         for key, value in (report.get("diagnostics") or {}).items():
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 diagnostics[key] = diagnostics.get(key, 0) + value
-    latencies = sorted(
-        float(item["seconds"]) for item in results
-        if isinstance(item.get("seconds"), (int, float))
-    )
-    p50 = statistics.median(latencies) if latencies else 0.0
-    p95 = latencies[min(len(latencies) - 1, math.ceil(len(latencies) * 0.95) - 1)] if latencies else 0.0
+    run_latencies = [
+        sorted(
+            float(item["seconds"]) for item in report.get("results", [])
+            if isinstance(item, dict) and isinstance(item.get("seconds"), (int, float))
+        )
+        for report in reports
+    ]
+    run_latencies = [values for values in run_latencies if values]
+    run_p50s = [statistics.median(values) for values in run_latencies]
+    run_p95s = [
+        values[max(0, math.ceil(len(values) * 0.95) - 1)]
+        for values in run_latencies
+    ]
+    run_means = [statistics.mean(values) for values in run_latencies]
+    p50 = statistics.median(run_p50s) if run_p50s else 0.0
+    # Conservative: the candidate must not hide one bad run inside a larger pooled sample.
+    p95 = max(run_p95s) if run_p95s else 0.0
     resource_reports = [report.get("resource_metrics") or {} for report in reports]
     resources = dict(resource_reports[0])
     for key in ("peak_inference_process_rss_mib", "peak_cgroup_memory_mib", "evaluator_max_rss_mib"):
@@ -716,9 +916,10 @@ def _aggregate_confirmation_reports(reports: list[dict[str, Any]]) -> dict[str, 
         "accuracy": passed / total,
         "diagnostics": diagnostics,
         "duration_seconds": sum(float(report.get("duration_seconds") or 0) for report in reports),
-        "latency_mean_seconds": statistics.mean(latencies) if latencies else 0.0,
+        "latency_mean_seconds": statistics.mean(run_means) if run_means else 0.0,
         "latency_p50_seconds": p50,
         "latency_p95_seconds": p95,
+        "latency_diagnostics": _latency_diagnostics({"results": results}),
         "complete": True,
         "resource_metrics": resources,
         "baseline_comparison": {},
