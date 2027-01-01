@@ -20,6 +20,19 @@ from typing import Any
 
 from ..config import APP_DATA_DIR, DEFAULT_DB
 
+MAX_READ_ONLY_RESEARCH_BODY_CHARS = 4200
+
+
+def _bound_read_only_research_body(value: str) -> str:
+    text = str(value or "")
+    if len(text) <= MAX_READ_ONLY_RESEARCH_BODY_CHARS:
+        return text
+    marker = "\\n\\n[CONTEXTO INTERMEDIÁRIO OMITIDO PARA CABER NA JANELA DO AGENTE]\\n\\n"
+    tail_size = 700
+    head_size = MAX_READ_ONLY_RESEARCH_BODY_CHARS - len(marker) - tail_size
+    return text[:head_size].rstrip() + marker + text[-tail_size:].lstrip()
+
+
 ACP = {
     "goose": ("goose", "acp"),
     "copilot": ("copilot", "--acp", "--stdio"),
@@ -1583,8 +1596,8 @@ class BrainService:
                 "lacunas de testes e limitações. Até 3.000 caracteres. Não alegue que executou testes."
             )
         if prompt.lstrip().startswith("[EQUIPE DE PESQUISA — SOMENTE LEITURA]"):
-            # Research agents use a deliberately small context. Old shared tasks,
-            # memory and project metadata are unrelated and can exhaust ACP windows.
+            # Keep the complete ACP research request bounded at the Brain boundary too.
+            prompt = _bound_read_only_research_body(prompt)
             return (
                 "Você é um pesquisador delegado da IA-Suprema. Execute somente pesquisa factual. "
                 "Não crie, edite ou exclua arquivos; não execute comandos; não faça commits, "
