@@ -234,11 +234,39 @@ class EvaluationQualityTests(unittest.TestCase):
         self.assertEqual(kwargs["response_tokens"], 512)
         self.assertFalse(kwargs["reasoning_supported"])
 
+    def test_resource_tracker_reports_peak_process_breakdown(self):
+        from unittest.mock import patch
+
+        mib = 1024 * 1024
+        initial = {
+            "100": {"pid": 100, "name": "llama-server", "rss_bytes": 900 * mib, "cpu_ticks": 0}
+        }
+        peak = {
+            "100": {"pid": 100, "name": "llama-server", "rss_bytes": 1500 * mib, "cpu_ticks": 10},
+            "200": {"pid": 200, "name": "ollama_llama_server", "rss_bytes": 1400 * mib, "cpu_ticks": 5},
+        }
+        final = {
+            "100": {"pid": 100, "name": "llama-server", "rss_bytes": 1400 * mib, "cpu_ticks": 20}
+        }
+        with patch("scripts.evaluate._read_cgroup_metrics", return_value={}), patch(
+            "scripts.evaluate._read_model_processes",
+            side_effect=[initial, peak, peak, final],
+        ):
+            tracker = ResourceTracker()
+            report = tracker.report()
+
+        self.assertEqual(report["peak_inference_process_rss_mib"], 2900.0)
+        self.assertEqual(
+            {item["name"] for item in report["peak_inference_processes"]},
+            {"llama-server", "ollama_llama_server"},
+        )
+
     def test_resource_tracker_reports_missing_or_available_counters_explicitly(self):
         tracker = ResourceTracker()
         report = tracker.report()
         self.assertIn("sampling", report)
         self.assertIn("peak_inference_process_rss_mib", report)
+        self.assertIn("peak_inference_processes", report)
         self.assertIn("evaluator_max_rss_mib", report)
         self.assertIn("note", report)
 
