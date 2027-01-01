@@ -10,6 +10,7 @@ No task is merged by this module.
 
 import json
 import os
+import re
 import ssl
 import stat
 import time
@@ -29,6 +30,71 @@ MKCERT_ROOT = Path.home() / ".local" / "share" / "mkcert" / "rootCA.pem"
 DEFAULT_BRAIN_URL = "https://127.0.0.1:8443"
 AGENT_PRIORITY = ("goose", "codex", "copilot", "kiro", "antigravity")
 TERMINAL_STATES = frozenset({"completed", "failed", "cancelled", "merged"})
+MAX_RESEARCH_PROMPT_CHARS = 4800
+RETRY_RESEARCH_PROMPT_CHARS = 3000
+
+
+def _clip_prompt_text(value: Any, limit: int) -> str:
+    text = str(value or "").strip()
+    if len(text) <= limit:
+        return text
+    if limit <= 1:
+        return "…"[:limit]
+    clipped = text[:limit - 1].rsplit(" ", 1)[0].rstrip()
+    return (clipped or text[:limit - 1]) + "…"
+
+
+def _compact_research_prompt(prompt: str, max_chars: int = RETRY_RESEARCH_PROMPT_CHARS) -> str:
+    """Shrink a research handoff while retaining objective, context, criteria and safety header."""
+    text = str(prompt or "")
+    objective_marker = "OBJETIVO:\\n"
+    context_marker = "\\n\\nCONTEXTO:\\n"
+    criteria_marker = "\\n\\nCRITÉRIOS DE SUCESSO:\\n"
+    delivery_marker = "\\nENTREGA:"
+    objective_at = text.find(objective_marker)
+    context_at = text.find(context_marker, objective_at + len(objective_marker)) if objective_at >= 0 else -1
+    criteria_at = text.find(criteria_marker, context_at + len(context_marker)) if context_at >= 0 else -1
+    if min(objective_at, context_at, criteria_at) < 0:
+        marker = "\\n[Pesquisa resumida para caber na janela de contexto.]\\n"
+        tail_size = min(500, max_chars // 4)
+        head_size = max(0, max_chars - len(marker) - tail_size)
+        tail = text[-tail_size:] if tail_size else ""
+        return (text[:head_size] + marker + tail)[:max_chars]
+
+    head = text[:objective_at + len(objective_marker)]
+    objective = text[objective_at + len(objective_marker):context_at]
+    context = text[context_at + len(context_marker):criteria_at]
+    criteria_and_delivery = text[criteria_at + len(criteria_marker):]
+    criteria, found, delivery = criteria_and_delivery.partition(delivery_marker)
+    delivery_text = (delivery_marker + delivery) if found else ""
+    fixed_size = len(head) + len(context_marker) + len(criteria_marker) + len(delivery_text)
+    available = max(0, max_chars - fixed_size)
+    objective_budget = int(available * 0.30)
+    context_budget = int(available * 0.48)
+    criteria_budget = available - objective_budget - context_budget
+    compact = (
+        head + _clip_prompt_text(objective, objective_budget)
+        + context_marker + _clip_prompt_text(context, context_budget)
+        + criteria_marker + _clip_prompt_text(criteria, criteria_budget)
+        + delivery_text
+    )
+    return compact[:max_chars]
+
+
+def _is_context_overflow(result: dict[str, Any]) -> bool:
+    detail = " ".join(
+        str(result.get(key) or "")
+        for key in ("error", "result", "message")
+    )
+    patterns = (
+        r"exceeds? the available context size",
+        r"context (?:size|window|length).{0,80}(?:exceed|limit|maximum|4096)",
+        r"request\\s*\\(\\d+\\s*tokens?\\)",
+        r"too many tokens",
+        r"maximum context length",
+        r"prompt is too long",
+    )
+    return any(re.search(pattern, detail, re.IGNORECASE) for pattern in patterns)
 
 
 class EvolutionBridgeError(RuntimeError):
@@ -304,39 +370,72 @@ class EvolutionAgentTeam:
         prompt: str,
         progress_prefix: str,
     ) -> dict[str, Any]:
-        self._status("delegating", f"Enviando tarefa para {role} ({agent_id}).")
-        submitted = self.bridge.submit(prompt, agent_id)
-        task_id = str(submitted["id"])
-
-        def update(item: dict[str, Any]) -> None:
-            state = str(item.get("state") or "unknown")
-            waiting = int(item.get("pending_permissions") or 0)
-            message = (
-                f"{role}: aguardando autorização do agente ({waiting} solicitação(ões))."
-                if state == "awaiting_permission"
-                else f"{role}: {state}."
-            )
+        active_prompt = prompt
+        retry_history: list[dict[str, Any]] = []
+        max_attempts = 2 if progress_prefix == "research" else 1
+        for attempt_number in range(max_attempts):
             self._status(
-                "agent_permission" if state == "awaiting_permission" else "delegating",
-                message,
-                agent_task_id=task_id,
-                agent_state=state,
+                "delegating",
+                f"Enviando tarefa para {role} ({agent_id})."
+                if attempt_number == 0 else
+                f"Reenviando pesquisa com contexto reduzido para {agent_id}.",
             )
+            submitted = self.bridge.submit(active_prompt, agent_id)
+            task_id = str(submitted["id"])
 
-        result = self.bridge.wait(task_id, on_update=update, timeout_seconds=self.timeout_seconds)
-        return {
-            "role": role,
-            "agent_id": str(result.get("agent_id") or agent_id),
-            "task_id": task_id,
-            "state": str(result.get("state") or "unknown"),
-            "diff_check": str(result.get("diff_check") or ""),
-            "result": str(result.get("result") or "")[:12000],
-            "error": str(result.get("error") or "")[:1500],
-            "diff": str(result.get("diff") or "")[:80000],
-            "branch": str(result.get("branch") or ""),
-            "worktree": str(result.get("worktree") or ""),
-            "pending_permissions": result.get("pending_permissions") or [],
-        }
+            def update(item: dict[str, Any]) -> None:
+                state = str(item.get("state") or "unknown")
+                waiting = int(item.get("pending_permissions") or 0)
+                message = (
+                    f"{role}: aguardando autorização do agente ({waiting} solicitação(ões))."
+                    if state == "awaiting_permission"
+                    else f"{role}: {state}."
+                )
+                self._status(
+                    "agent_permission" if state == "awaiting_permission" else "delegating",
+                    message,
+                    agent_task_id=task_id,
+                    agent_state=state,
+                )
+
+            result = self.bridge.wait(
+                task_id, on_update=update, timeout_seconds=self.timeout_seconds
+            )
+            payload = {
+                "role": role,
+                "agent_id": str(result.get("agent_id") or agent_id),
+                "task_id": task_id,
+                "state": str(result.get("state") or "unknown"),
+                "diff_check": str(result.get("diff_check") or ""),
+                "result": str(result.get("result") or "")[:12000],
+                "error": str(result.get("error") or "")[:1500],
+                "diff": str(result.get("diff") or "")[:80000],
+                "branch": str(result.get("branch") or ""),
+                "worktree": str(result.get("worktree") or ""),
+                "pending_permissions": result.get("pending_permissions") or [],
+            }
+            if (
+                attempt_number == 0
+                and max_attempts > 1
+                and payload["state"] == "failed"
+                and _is_context_overflow(payload)
+            ):
+                compact = _compact_research_prompt(
+                    active_prompt, max_chars=RETRY_RESEARCH_PROMPT_CHARS
+                )
+                if len(compact) < len(active_prompt):
+                    retry_history.append({
+                        "task_id": task_id,
+                        "agent_id": agent_id,
+                        "state": payload["state"],
+                        "error": payload["error"][:500],
+                    })
+                    active_prompt = compact
+                    continue
+            if retry_history:
+                payload["retry_history"] = retry_history
+            return payload
+        raise EvolutionBridgeError("A equipe não conseguiu concluir a tarefa após a recuperação de contexto.")
 
     def run(
         self,
@@ -371,19 +470,21 @@ class EvolutionAgentTeam:
         )
 
         research_prompt = (
-            "[EQUIPE DE PESQUISA — SOMENTE LEITURA]\n"
-            "PAPEL: pesquisador técnico da evolução da Luma.\n"
-            f"PERFIL ESPECIALIZADO: {profile_id or 'genérico'}\n"
-            f"ESCOPO: {str(profile.get('scope') or 'Melhoria limitada ao objetivo e aos critérios.')[:900]}\n"
-            f"FOCO DA PESQUISA: {str(profile.get('research_focus') or 'Investigar causa observável e riscos.')[:1000]}\n"
-            "Investigue a deficiência e as opções de solução no repositório. Priorize código, "
-            "testes e documentação do próprio projeto. Identifique arquivos relevantes, causa "
-            "provável, alternativas e riscos. Não altere arquivos, não faça commits e não "
-            "execute comandos de alteração. Retorne fatos observados separados de hipóteses.\n\n"
-            f"OBJETIVO:\n{objective[:2500]}\n\nCONTEXTO:\n{context[:4500]}\n\n"
-            f"CRITÉRIOS DE SUCESSO:\n{success_criteria[:1200]}\n"
-            "ENTREGA: plano técnico conciso, referências de arquivos/linhas, testes recomendados, "
-            "riscos e limitações. Não alegue que executou algo."
+            "[EQUIPE DE PESQUISA — SOMENTE LEITURA]\\n"
+            "PAPEL: pesquisador técnico da evolução da Luma.\\n"
+            f"PERFIL ESPECIALIZADO: {profile_id or 'genérico'}\\n"
+            f"ESCOPO: {_clip_prompt_text(profile.get('scope') or 'Melhoria limitada ao objetivo e aos critérios.', 360)}\\n"
+            f"FOCO DA PESQUISA: {_clip_prompt_text(profile.get('research_focus') or 'Investigar causa observável e riscos.', 440)}\\n"
+            "Leia somente os arquivos e testes diretamente relacionados ao objetivo. "
+            "Diferencie fatos observados de hipóteses; não modifique arquivos nem execute comandos.\\n\\n"
+            f"OBJETIVO:\\n{_clip_prompt_text(objective, 1050)}\\n\\n"
+            f"CONTEXTO:\\n{_clip_prompt_text(context, 1500)}\\n\\n"
+            f"CRITÉRIOS DE SUCESSO:\\n{_clip_prompt_text(success_criteria, 520)}\\n"
+            "ENTREGA: arquivos/linhas relevantes, causa provável, alternativas, riscos e testes. "
+            "Não alegue verificações não realizadas."
+        )
+        research_prompt = _compact_research_prompt(
+            research_prompt, max_chars=MAX_RESEARCH_PROMPT_CHARS
         )
         research = self._run_role("pesquisador", researcher_id, research_prompt, "research")
         if research["state"] != "completed" or research["diff_check"] != "research-only" or research["diff"].strip():
