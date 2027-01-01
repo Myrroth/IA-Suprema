@@ -12,6 +12,21 @@ from pathlib import PurePosixPath
 from typing import Any
 
 
+# Candidate worktrees must not be able to rewrite their own trust boundary,
+# credentials/permissions surface, deployment limits, or CI validation.
+_ALWAYS_PROTECTED_PATHS = {
+    "ia_suprema/evolution.py",
+    "ia_suprema/evolution_profiles.py",
+    "ia_suprema/evolution_agents.py",
+    "ia_suprema/evolution_runner.py",
+    "ia_suprema/web/server.py",
+    "scripts/install_arch.sh",
+    "scripts/install_web_service.sh",
+    "scripts/luma.sh",
+}
+_ALWAYS_PROTECTED_PREFIXES = (".github/",)
+
+
 _AREA_PROFILES: dict[str, dict[str, Any]] = {
     "conversation": {
         "id": "conversation-prompt",
@@ -104,7 +119,6 @@ _AREA_PROFILES: dict[str, dict[str, Any]] = {
         "review_focus": "Auditar independência entre papéis, limites de concorrência, cancelamento, permissões e estados falsos de sucesso.",
         "allowed_paths": [
             "ia_suprema/web/brain.py", "ia_suprema/web/agents.py",
-            "ia_suprema/evolution_agents.py", "ia_suprema/evolution_runner.py",
             "tests/test_web_brain.py", "tests/test_web_agents.py",
             "tests/test_evolution_agents.py", "tests/test_evolution_runner.py",
             "docs/BRAIN.md", "docs/EVOLUTION_ENGINE.md",
@@ -150,7 +164,7 @@ _AREA_PROFILES: dict[str, dict[str, Any]] = {
         "review_focus": "Atuar como revisor de segurança: procurar bypasses, permissões ampliadas, regressões e testes de exploração ausentes.",
         "allowed_paths": [
             "ia_suprema/agent.py", "ia_suprema/tools.py", "ia_suprema/research.py",
-            "ia_suprema/web/server.py", "ia_suprema/web/brain.py",
+            "ia_suprema/web/brain.py",
             "tests/test_agent_flow.py", "tests/test_tools.py",
             "tests/test_research.py", "tests/test_web_brain.py",
             "tests/test_web_agents.py", "docs/SECURITY.md", "evals/",
@@ -229,6 +243,8 @@ def validate_diff_scope(diff: str, profile: dict[str, Any]) -> dict[str, Any]:
             normalized.is_absolute()
             or ".." in normalized.parts
             or "\\" in path
+            or path in _ALWAYS_PROTECTED_PATHS
+            or any(path.startswith(prefix) for prefix in _ALWAYS_PROTECTED_PREFIXES)
         ):
             violations.append(path)
             continue
