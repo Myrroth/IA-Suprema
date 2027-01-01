@@ -16,6 +16,7 @@ import math
 import os
 import re
 import signal
+import shutil
 import subprocess
 import statistics
 import sys
@@ -1444,16 +1445,22 @@ def _set_status(**changes: Any) -> None:
 def _next_area(
     store: EvolutionStore,
     include_agents: bool = False,
-    executor_filter: str | None = None,
+    executor_filter: str | set[str] | tuple[str, ...] | None = None,
+    allowed_area_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     overview = store.overview()
     counts = {item["id"]: int(item["created"]) for item in overview.get("areas", [])}
+    allowed_executors = (
+        {executor_filter} if isinstance(executor_filter, str)
+        else set(executor_filter) if executor_filter is not None else None
+    )
     eligible = [
         item for item in supported_areas(include_agents=include_agents)
         if counts.get(item["id"], 0) < item["target"]
+        and (allowed_area_ids is None or item["id"] in allowed_area_ids)
         and (
-            executor_filter is None
-            or area_executor_status(item).get("executor") == executor_filter
+            allowed_executors is None
+            or area_executor_status(item).get("executor") in allowed_executors
         )
     ]
     if not eligible:
