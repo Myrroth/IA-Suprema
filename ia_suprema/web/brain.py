@@ -1160,6 +1160,66 @@ class AgentProtocol:
             elif msg.get("method"):
                 await self._notification(msg)
 
+    async def probe(self, timeout_seconds: float = 25.0) -> dict[str, str]:
+        """Verify provider initialization without submitting an agent prompt."""
+        await self._start()
+        deadline = time.monotonic() + max(5.0, min(45.0, float(timeout_seconds)))
+        try:
+            if self.codex:
+                await self._request(
+                    "initialize",
+                    {
+                        "clientInfo": {"name": "ia-suprema", "version": "0.2.0"},
+                        "capabilities": {"experimentalApi": False},
+                    },
+                    deadline,
+                )
+                await self._send({"method": "initialized", "params": {}})
+                thread = await self._request(
+                    "thread/start", {"cwd": str(self.cwd)}, deadline
+                )
+                thread_id = (thread.get("thread") or {}).get("id")
+                if not thread_id:
+                    raise RuntimeError("Codex não abriu uma thread de diagnóstico.")
+                return {"agent_id": self.agent, "protocol": "Codex App Server", "ready": "true"}
+            await self._request(
+                "initialize",
+                {
+                    "protocolVersion": 1,
+                    "clientInfo": {"name": "ia-suprema", "version": "0.2.0"},
+                    "clientCapabilities": {"fs": {}, "terminal": {}},
+                },
+                deadline,
+            )
+            await self._send({
+                "jsonrpc": "2.0", "method": "initialized", "params": {},
+            })
+            session = await self._request(
+                "session/new",
+                {"cwd": str(self.cwd), "mcpServers": []},
+                deadline,
+            )
+            if not session.get("sessionId"):
+                raise RuntimeError("O agente ACP não abriu uma sessão de diagnóstico.")
+            return {"agent_id": self.agent, "protocol": "ACP", "ready": "true"}
+        finally:
+            await self._stop()
+
+    async def _stop(self) -> None:
+        if self.proc is None or self.proc.returncode is not None:
+            return
+        try:
+            if self.proc.stdin is not None and not self.proc.stdin.is_closing():
+                self.proc.stdin.close()
+            await asyncio.wait_for(self.proc.wait(), timeout=3)
+        except asyncio.TimeoutError:
+            self.proc.kill()
+            await self.proc.wait()
+        except (BrokenPipeError, ConnectionError):
+            if self.proc.returncode is None:
+                self.proc.kill()
+                await self.proc.wait()
+
     async def run(self, prompt: str) -> str:
         await self._start()
         deadline = time.monotonic() + TASK_TIMEOUT
@@ -1198,13 +1258,7 @@ class AgentProtocol:
                     "prompt":[{"type":"text","text":prompt}]}, deadline)
             return "".join(self.output).strip() or "O agente concluiu sem emitir resposta textual."
         finally:
-            if self.proc and self.proc.returncode is None:
-                self.proc.stdin.close()
-                try:
-                    await asyncio.wait_for(self.proc.wait(), timeout=3)
-                except asyncio.TimeoutError:
-                    self.proc.kill()
-                    await self.proc.wait()
+            await self._stop()
 
 
 class BrainService:
@@ -1221,6 +1275,64 @@ class BrainService:
         self.running: dict[str,asyncio.Task] = {}
         self.pending: dict[str,tuple[str,asyncio.Future,dict]] = {}
         self.store.recover()
+
+    async def probe_agents(self, timeout_seconds: float = 25.0) -> list[dict[str, Any]]:
+        """Probe installed connectors with at most two child processes at once."""
+        found = self._commands()
+        known = ("codex", "goose", "copilot", "kiro", "antigravity")
+        workspace = Path(self.manager.workspace).expanduser().resolve()
+
+        async def reject_probe_permission(agent: str, method: str, params: dict):
+            if method == "session/request_permission":
+                return {"outcome": "cancelled"}
+            return {"decision": "decline"}
+
+        async def inspect(agent_id: str) -> dict[str, Any]:
+            command = found.get(agent_id)
+            if command is None:
+                return {
+                    "id": agent_id, "installed": False, "ready": False,
+                    "status": "missing",
+                    "protocol": "Codex App Server" if agent_id == "codex" else "ACP",
+                    "detail": "CLI/conector não encontrado neste ambiente.",
+                }
+            async with self.semaphore:
+                protocol = AgentProtocol(
+                    command, workspace, agent_id,
+                    event=lambda *_args, **_kwargs: None,
+                    permission=reject_probe_permission,
+                )
+                try:
+                    await asyncio.wait_for(
+                        protocol.probe(timeout_seconds=timeout_seconds),
+                        timeout=max(8.0, min(50.0, timeout_seconds + 5.0)),
+                    )
+                    return {
+                        "id": agent_id, "installed": True, "ready": True,
+                        "status": "ready",
+                        "protocol": "Codex App Server" if agent_id == "codex" else "ACP",
+                        "detail": "Handshake e abertura de sessão/thread confirmados.",
+                    }
+                except asyncio.TimeoutError:
+                    return {
+                        "id": agent_id, "installed": True, "ready": False,
+                        "status": "timeout",
+                        "protocol": "Codex App Server" if agent_id == "codex" else "ACP",
+                        "detail": "O conector excedeu o prazo de diagnóstico.",
+                    }
+                except Exception as exc:
+                    return {
+                        "id": agent_id, "installed": True, "ready": False,
+                        "status": "unavailable",
+                        "protocol": "Codex App Server" if agent_id == "codex" else "ACP",
+                        "error_type": type(exc).__name__,
+                        "detail": (
+                            "O CLI foi encontrado, mas o handshake falhou. "
+                            "Verifique login, sessão do provedor e versão do conector."
+                        ),
+                    }
+
+        return list(await asyncio.gather(*(inspect(agent) for agent in known)))
 
     def _commands(self):
         found = {}
