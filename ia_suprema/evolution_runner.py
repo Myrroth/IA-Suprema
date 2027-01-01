@@ -220,13 +220,7 @@ def _metrics(report: dict[str, Any]) -> dict[str, float]:
             "value": diagnostics.get("sandbox_execution_matches")
         }, "value", 100.0 / sandbox_cases)
 
-    # The 4 GiB limit applies to inference RSS, not an unrelated web cgroup.
-    # Missing /proc measurements remain unknown and block approval.
-    sandbox_cases = diagnostics.get("sandbox_execution_cases")
-    if isinstance(sandbox_cases, int) and not isinstance(sandbox_cases, bool) and sandbox_cases > 0:
-        add_number("tool_execution_accuracy_pct", {
-            "value": diagnostics.get("sandbox_execution_matches")
-        }, "value", 100.0 / sandbox_cases)
+    # Missing process/cgroup measurements remain unknown and block approval.
 
     # Prefer shared-slice accounting when available: it includes the persistent
     # inference server and agent subprocesses, not only the evaluator process.
@@ -2221,6 +2215,13 @@ def run_agent_evolution(
         except BlockingIOError as exc:
             raise RuntimeError("Já existe um executor autônomo de evolução em execução.") from exc
 
+        bridge = BrainBridgeClient()
+        available_agents = bridge.agents()
+        if len(available_agents) < 2:
+            raise RuntimeError(
+                "A evolução multiagente exige pelo menos dois agentes com conectores ACP/Codex. "
+                "Agentes detectados: " + (", ".join(available_agents) or "nenhum") + "."
+            )
         verify_model_endpoint(base_url)
         store = EvolutionStore(DEFAULT_DB)
         voice_ready = _voice_benchmark_readiness()
@@ -2286,7 +2287,6 @@ def run_agent_evolution(
                 message="Diagnóstico pronto. Iniciando pesquisa, implementação e revisão independentes.",
                 agent_hypothesis=proposal["hypothesis"],
             )
-            bridge = BrainBridgeClient()
             team = EvolutionAgentTeam(
                 bridge, status_callback=_set_status, timeout_seconds=3600
             )
