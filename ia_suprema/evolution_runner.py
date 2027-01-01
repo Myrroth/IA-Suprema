@@ -1290,10 +1290,19 @@ def _run_benchmark(
         )
         stderr_lines: list[str] = []
         deadline = time.monotonic() + 3600
+        cgroup_stop = threading.Event()
+        cgroup_stats: dict[str, float] = {}
+        cgroup_monitor = threading.Thread(
+            target=_monitor_evolution_cgroup,
+            args=(cgroup_stop, cgroup_stats),
+            name="luma-evolution-cgroup-monitor",
+            daemon=True,
+        )
+        cgroup_monitor.start()
         try:
             # Stream evaluator progress instead of hiding it in communicate() until
-            # all ten model calls finish. This keeps the web status useful during
-            # long CPU-only inference runs.
+            # all ten model calls finish. A side monitor samples the shared cgroup
+            # even while the evaluator is waiting for a long model response.
             while True:
                 if time.monotonic() >= deadline:
                     raise subprocess.TimeoutExpired(command, timeout=3600)
@@ -1319,9 +1328,18 @@ def _run_benchmark(
                 child.kill()
                 child.wait(timeout=4)
             raise
+        finally:
+            cgroup_stop.set()
+            cgroup_monitor.join(timeout=2)
     report = _read_json(output_path)
     stderr = "".join(stderr_lines)
-    return _require_complete_benchmark_report(child.returncode, stderr, report)
+    complete_report = _require_complete_benchmark_report(child.returncode, stderr, report)
+    resources = complete_report.get("resource_metrics")
+    if not isinstance(resources, dict):
+        resources = {}
+        complete_report["resource_metrics"] = resources
+    resources.update(cgroup_stats)
+    return complete_report
 
 
 def _require_complete_benchmark_report(
