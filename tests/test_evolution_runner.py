@@ -356,6 +356,29 @@ class EvolutionRunnerTests(unittest.TestCase):
         )
         self.assertTrue(_repeats_previous_strategy(paraphrase, previous))
 
+    def test_failure_summary_omits_raw_response_parser_terms(self):
+        report = {
+            "results": [{
+                "passed": False,
+                "case": "tool-selection",
+                "expected_kind": "action",
+                "actual_kind": None,
+                "expected_tool": "list_directory",
+                "actual_tool": None,
+                "protocol_valid": False,
+                "tool_intent_match": False,
+                "argument_intent_match": None,
+                "error": "protocolo_invalido: unknown output property",
+                "expected_arguments": {"path": "/tmp"},
+                "actual_arguments": {},
+            }]
+        }
+        summary = json.dumps(_failure_summary(report), ensure_ascii=False)
+        self.assertNotIn("protocolo", summary)
+        self.assertNotIn("protocol_valid", summary)
+        self.assertNotIn("actual_kind", summary)
+        self.assertIn("resposta_nao_interpretavel", summary)
+
     def test_model_history_does_not_echo_invalid_output_property_names(self):
         import json
 
