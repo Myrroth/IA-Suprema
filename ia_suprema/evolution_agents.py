@@ -45,12 +45,10 @@ class BrainBridgeClient:
     ) -> None:
         self.base_url = (base_url or os.environ.get("LUMA_BRAIN_URL") or DEFAULT_BRAIN_URL).rstrip("/")
         parsed = urllib.parse.urlsplit(self.base_url)
-        if parsed.scheme not in {"https", "http"} or not parsed.hostname:
-            raise EvolutionBridgeError("URL do Cérebro inválida.")
+        if parsed.scheme != "https" or not parsed.hostname:
+            raise EvolutionBridgeError("A ponte interna exige HTTPS com certificado verificado.")
         if parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
             raise EvolutionBridgeError("A ponte de evolução aceita somente o Cérebro local.")
-        if parsed.scheme != "https" and parsed.hostname not in {"127.0.0.1", "::1", "localhost"}:
-            raise EvolutionBridgeError("A ponte interna exige loopback.")
         self.token_file = Path(token_file or TOKEN_FILE).expanduser()
         self.timeout = max(2.0, min(60.0, float(timeout)))
         self.poll_interval = max(0.25, min(10.0, float(poll_interval)))
