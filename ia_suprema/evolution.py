@@ -405,9 +405,14 @@ class EvolutionStore:
                     "SELECT area,COUNT(*) AS total FROM evolution_cycles GROUP BY area"
                 ).fetchall()
             }
-            eligible = supported_areas()
+            eligible = [
+                item for item in supported_areas()
+                if counts.get(item["id"], 0) < item["target"]
+            ]
             if not eligible:
-                raise ValueError("Nenhuma competência possui executor de evolução disponível.")
+                raise ValueError(
+                    "Nenhuma competência com executor disponível possui ciclos restantes."
+                )
             area = min(eligible, key=lambda item: counts.get(item["id"], 0) / item["target"])
             title = f"Ciclo {number:04d} · diagnóstico de {area['name'].lower()}"
             hypothesis = (
