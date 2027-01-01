@@ -10,7 +10,7 @@ from ia_suprema.config import Settings
 from ia_suprema.tools import ToolExecutor
 from scripts.evaluate import (
     assess_case, expand_expected, build_report, request_model,
-    write_checkpoint,
+    verify_model_endpoint, write_checkpoint,
 )
 
 
@@ -42,6 +42,18 @@ class EvaluationTests(unittest.TestCase):
                 transient_retries=1,
             )
         self.assertEqual(result, "resposta recuperada")
+        self.assertEqual(urlopen.call_count, 2)
+
+    def test_endpoint_verification_retries_remote_disconnect(self):
+        response = io.BytesIO(b'{"data":[{"id":"local"}]}')
+        with patch(
+            "scripts.evaluate.urllib.request.urlopen",
+            side_effect=[
+                http.client.RemoteDisconnected("Remote end closed connection without response"),
+                response,
+            ],
+        ) as urlopen, patch("scripts.evaluate.time.sleep"):
+            verify_model_endpoint("http://127.0.0.1:12345")
         self.assertEqual(urlopen.call_count, 2)
 
     def test_request_model_does_not_retry_http_errors(self):
