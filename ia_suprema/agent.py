@@ -2071,9 +2071,9 @@ Pronto: uma lista simples, sem precisar definir preços."""
         """Recognize explicit Android read requests before generic desktop-screen intents."""
         normalized = unicodedata.normalize("NFKD", text.casefold())
         normalized = "".join(char for char in normalized if not unicodedata.combining(char))
-        if re.search(r"\\bandroid_read_screen\\b", normalized):
+        if re.search(r"\bandroid_read_screen\b", normalized):
             return "android_read_screen"
-        if re.search(r"\\bandroid_read_notifications\\b", normalized):
+        if re.search(r"\bandroid_read_notifications\b", normalized):
             return "android_read_notifications"
         android_context = any(term in normalized for term in ("android", "celular", "telefone"))
         if android_context and any(term in normalized for term in (
