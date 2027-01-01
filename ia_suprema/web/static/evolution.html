@@ -122,10 +122,14 @@
               <option value="5">5 ciclos</option><option value="10">10 ciclos</option>
               <option value="50">50 ciclos</option><option value="100">100 ciclos</option>
             </select>
+            <label class="runner-agent-toggle" for="runnerUseAgents">
+              <input id="runnerUseAgents" type="checkbox">
+              <span>Equipe multiagente</span>
+            </label>
             <button id="runAutonomousButton" class="button primary">Iniciar evolução autônoma</button>
             <button id="stopAutonomousButton" class="button secondary" disabled>Parar</button>
           </div>
-          <p id="runnerMessage" class="muted">Os experimentos rodam um por vez, em sequência. Lotes de 50 ou 100 ciclos podem levar muitas horas no CPU local. Mudanças de prompt são isoladas; o código-fonte e os pesos do modelo não são alterados.</p>
+          <p id="runnerMessage" class="muted">Modo padrão: testa instruções contra a suíte da competência. Ao ativar Equipe multiagente, um pesquisador, um implementador e um revisor trabalham em sequência; a candidata passa por benchmark antes de ficar disponível para integração autorizada. O modo multiagente executa um ciclo por vez.</p>
           <p id="runnerProgress" class="muted"></p>
         </article>
 
