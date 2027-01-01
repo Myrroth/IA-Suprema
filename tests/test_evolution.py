@@ -18,6 +18,17 @@ class EvolutionStoreTests(unittest.TestCase):
         self.database = Path(self.temp.name) / "memory.sqlite3"
         self.store = EvolutionStore(self.database)
 
+    def test_word_and_character_error_rates_may_exceed_one_hundred_percent(self):
+        normalized = normalize_metrics({
+            "accuracy_pct": 0,
+            "wer_pct": 145.5,
+            "cer_pct": 112.0,
+        })
+        self.assertEqual(normalized["wer_pct"], 145.5)
+        self.assertEqual(normalized["cer_pct"], 112.0)
+        with self.assertRaisesRegex(ValueError, "accuracy_pct"):
+            normalize_metrics({"accuracy_pct": 101})
+
     def test_database_starts_empty_without_fabricated_generations_or_scores(self):
         overview = self.store.overview()
         self.assertEqual(overview["target_cycles"], 1500)
