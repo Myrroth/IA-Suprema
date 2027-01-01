@@ -655,7 +655,15 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
     baseline_suite = str(baseline.get("suite") or "all")
     current_version = str(current.get("suite_version") or "")
     baseline_version = str(baseline.get("suite_version") or "")
-    if current_suite != baseline_suite or current_version != baseline_version:
+    current_generation = ((current.get("version") or {}).get("generation_config") or {})
+    baseline_generation = ((baseline.get("version") or {}).get("generation_config") or {})
+    current_sandbox = bool(current_generation.get("sandbox_execution_enabled", False))
+    baseline_sandbox = bool(baseline_generation.get("sandbox_execution_enabled", False))
+    if (
+        current_suite != baseline_suite
+        or current_version != baseline_version
+        or current_sandbox != baseline_sandbox
+    ):
         return {
             "baseline_label": (baseline.get("version") or {}).get("label", ""),
             "baseline_commit": (baseline.get("version") or {}).get("git_commit"),
@@ -668,7 +676,9 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
             "baseline_suite": baseline_suite,
             "current_suite_version": current_version,
             "baseline_suite_version": baseline_version,
-            "policy": "Relatórios de suítes ou versões diferentes não podem ser comparados como melhoria/regressão.",
+            "current_sandbox_execution_enabled": current_sandbox,
+            "baseline_sandbox_execution_enabled": baseline_sandbox,
+            "policy": "Relatórios de suítes, versões ou modos de execução diferentes não podem ser comparados como melhoria/regressão.",
         }
     metrics = (
         "accuracy", "latency_mean_seconds", "latency_p50_seconds",
