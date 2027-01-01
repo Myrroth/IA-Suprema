@@ -1330,6 +1330,7 @@ def _has_comparable_resource_measurement(report: dict[str, Any] | None) -> bool:
     generation = version.get("generation_config") or {}
     case_ids = (report or {}).get("case_ids")
     models = version.get("model_ids")
+    resources = (report or {}).get("resource_metrics")
     fingerprint = str((report or {}).get("suite_fingerprint") or "")
     return (
         isinstance(generation, dict)
@@ -1348,6 +1349,12 @@ def _has_comparable_resource_measurement(report: dict[str, Any] | None) -> bool:
             == len(case_ids) * int((report or {}).get("completed_cycles") or 0)
         and (report or {}).get("completed_cycles") == (report or {}).get("repeat_cycles")
         and re.fullmatch(r"[0-9a-f]{64}", fingerprint) is not None
+        and isinstance(resources, dict)
+        and isinstance(resources.get("peak_inference_process_rss_mib"), (int, float))
+        and isinstance(resources.get("inference_process_cpu_seconds"), (int, float))
+        and isinstance((report or {}).get("accuracy"), (int, float))
+        and isinstance((report or {}).get("latency_p50_seconds"), (int, float))
+        and isinstance((report or {}).get("latency_p95_seconds"), (int, float))
     )
 
 
