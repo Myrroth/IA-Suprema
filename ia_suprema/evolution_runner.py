@@ -21,6 +21,7 @@ import subprocess
 import statistics
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 from datetime import datetime, timezone
@@ -227,8 +228,16 @@ def _metrics(report: dict[str, Any]) -> dict[str, float]:
             "value": diagnostics.get("sandbox_execution_matches")
         }, "value", 100.0 / sandbox_cases)
 
-    add_number("peak_memory_mib", resources, "peak_inference_process_rss_mib")
-    add_number("cpu_seconds", resources, "inference_process_cpu_seconds")
+    # Prefer shared-slice accounting when available: it includes the persistent
+    # inference server and agent subprocesses, not only the evaluator process.
+    if "peak_cgroup_memory_mib" in resources:
+        add_number("peak_memory_mib", resources, "peak_cgroup_memory_mib")
+    else:
+        add_number("peak_memory_mib", resources, "peak_inference_process_rss_mib")
+    if "cgroup_cpu_seconds" in resources:
+        add_number("cpu_seconds", resources, "cgroup_cpu_seconds")
+    else:
+        add_number("cpu_seconds", resources, "inference_process_cpu_seconds")
     # Specialized suites may supply additional measured quality/safety metrics.
     specialized = report.get("metrics")
     specialized = specialized if isinstance(specialized, dict) else {}
@@ -1603,6 +1612,72 @@ def _voice_benchmark_readiness() -> dict[str, Any]:
         "available_samples": len(required),
         "sample_bytes": total_bytes,
     }
+
+
+def _evolution_cgroup_path() -> Path | None:
+    """Locate the shared IA-Suprema cgroup, if systemd placed this process in it."""
+    try:
+        lines = Path("/proc/self/cgroup").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        fields = line.split(":", 2)
+        if len(fields) != 3 or fields[0] != "0":
+            continue
+        parts = [part for part in Path(fields[2]).parts if part not in {"/", ""}]
+        try:
+            index = parts.index("ia-suprema.slice")
+        except ValueError:
+            continue
+        candidate = Path("/sys/fs/cgroup").joinpath(*parts[:index + 1])
+        if (candidate / "memory.current").is_file() and (candidate / "cpu.stat").is_file():
+            return candidate
+    return None
+
+
+def _read_cgroup_snapshot(path: Path | None) -> dict[str, float]:
+    if path is None:
+        return {}
+    snapshot: dict[str, float] = {}
+    try:
+        snapshot["memory_mib"] = int((path / "memory.current").read_text().strip()) / (1024.0 ** 2)
+        cpu_stat = (path / "cpu.stat").read_text(encoding="utf-8").splitlines()
+        usage = next(
+            (int(line.split()[1]) for line in cpu_stat if line.startswith("usage_usec ")),
+            None,
+        )
+        if usage is not None:
+            snapshot["cpu_usage_usec"] = float(usage)
+    except (OSError, ValueError, IndexError):
+        return {}
+    return snapshot
+
+
+def _monitor_evolution_cgroup(stop_event: threading.Event, result: dict[str, float]) -> None:
+    """Sample shared slice memory/CPU while the benchmark process is running."""
+    path = _evolution_cgroup_path()
+    if path is None:
+        return
+    initial = _read_cgroup_snapshot(path)
+    if not initial:
+        return
+    peak = initial.get("memory_mib", 0.0)
+    initial_cpu = initial.get("cpu_usage_usec", 0.0)
+    latest_cpu = initial_cpu
+    while not stop_event.wait(0.10):
+        current = _read_cgroup_snapshot(path)
+        if not current:
+            continue
+        peak = max(peak, current.get("memory_mib", 0.0))
+        latest_cpu = max(latest_cpu, current.get("cpu_usage_usec", latest_cpu))
+    final = _read_cgroup_snapshot(path)
+    if final:
+        peak = max(peak, final.get("memory_mib", 0.0))
+        latest_cpu = max(latest_cpu, final.get("cpu_usage_usec", latest_cpu))
+    if peak > 0:
+        result["peak_cgroup_memory_mib"] = round(peak, 3)
+    if latest_cpu >= initial_cpu:
+        result["cgroup_cpu_seconds"] = round((latest_cpu - initial_cpu) / 1_000_000.0, 3)
 
 
 def _process_tree_snapshot(root_pid: int) -> dict[int, tuple[int, int]]:
