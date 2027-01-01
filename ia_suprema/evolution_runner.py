@@ -1622,6 +1622,47 @@ def _voice_benchmark_readiness() -> dict[str, Any]:
     }
 
 
+def _shared_memory_budget() -> dict[str, Any]:
+    path = _evolution_cgroup_path()
+    if path is None:
+        return {
+            "enforced": False,
+            "limit_mib": None,
+            "swap_limit_mib": None,
+            "reason": "O processo não está dentro do ia-suprema.slice compartilhado.",
+        }
+    try:
+        raw_max = (path / "memory.max").read_text(encoding="utf-8").strip()
+        raw_swap = (path / "memory.swap.max").read_text(encoding="utf-8").strip()
+        limit_bytes = int(raw_max) if raw_max != "max" else None
+        swap_bytes = int(raw_swap) if raw_swap != "max" else None
+    except (OSError, ValueError):
+        return {
+            "enforced": False,
+            "limit_mib": None,
+            "swap_limit_mib": None,
+            "reason": "Não foi possível verificar memory.max e memory.swap.max do slice.",
+        }
+    limit_mib = round(limit_bytes / (1024.0 ** 2), 3) if limit_bytes is not None else None
+    swap_mib = round(swap_bytes / (1024.0 ** 2), 3) if swap_bytes is not None else None
+    enforced = (
+        limit_bytes is not None
+        and limit_bytes <= 4 * 1024 ** 3
+        and swap_bytes == 0
+    )
+    return {
+        "enforced": enforced,
+        "limit_mib": limit_mib,
+        "swap_limit_mib": swap_mib,
+        "slice": path.name,
+        "reason": (
+            "Limite compartilhado de até 4 GiB e swap desativado confirmados."
+            if enforced else
+            "O slice não confirma simultaneamente MemoryMax de até 4 GiB e MemorySwapMax=0."
+        ),
+    }
+
+
 def _evolution_cgroup_path() -> Path | None:
     """Locate the shared IA-Suprema cgroup, if systemd placed this process in it."""
     try:
@@ -2196,12 +2237,25 @@ def run_agent_evolution(
         except BlockingIOError as exc:
             raise RuntimeError("Já existe um executor autônomo de evolução em execução.") from exc
 
-        bridge = BrainBridgeClient()
-        available_agents = bridge.agents()
-        if len(available_agents) < 2:
+        memory_budget = _shared_memory_budget()
+        if not memory_budget.get("enforced"):
             raise RuntimeError(
-                "A evolução multiagente exige pelo menos dois agentes com conectores ACP/Codex. "
-                "Agentes detectados: " + (", ".join(available_agents) or "nenhum") + "."
+                "A evolução multiagente foi bloqueada porque o limite compartilhado de 4 GiB "
+                "com swap desativado não foi confirmado. " + str(memory_budget.get("reason") or "")
+            )
+        bridge = BrainBridgeClient()
+        inventory = bridge.inventory()
+        available_agents = inventory.get("delegatable_agents") or []
+        if len(available_agents) < 2:
+            details = [
+                f"{item.get('id')}: {item.get('detail')}"
+                for item in inventory.get("agent_statuses", [])
+                if isinstance(item, dict)
+            ]
+            raise RuntimeError(
+                "A evolução multiagente exige pelo menos dois agentes com handshake ACP/Codex "
+                "confirmado. Agentes prontos: " + (", ".join(available_agents) or "nenhum")
+                + (". " + " | ".join(details) if details else ".")
             )
         verify_model_endpoint(base_url)
         store = EvolutionStore(DEFAULT_DB)
@@ -2272,7 +2326,8 @@ def run_agent_evolution(
                 bridge, status_callback=_set_status, timeout_seconds=3600
             )
             team_result = team.run(
-                proposal["objective"], proposal["context"], proposal["success_criteria"]
+                proposal["objective"], proposal["context"], proposal["success_criteria"],
+                inventory=inventory,
             )
             implementation = team_result.get("implementation") or {}
             review = team_result.get("review") or {}
