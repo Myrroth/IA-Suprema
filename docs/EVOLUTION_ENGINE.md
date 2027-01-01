@@ -19,7 +19,7 @@ O painel oferece **Iniciar evolução autônoma** e **Parar**. A execução é i
 Para cada ciclo, o executor:
 
 1. Carrega a melhor versão de prompt aprovada e seu relatório de benchmark. Se o relatório não usar o protocolo de aquecimento atual, mede novamente a versão ativa para criar uma baseline comparável.
-2. Seleciona a competência com menor progresso relativo no currículo de dez áreas.
+2. Seleciona a competência com menor progresso relativo entre as áreas que possuem executor habilitado para o modo escolhido.
 3. Extrai hipóteses somente de ciclos rejeitados ou inconclusivos, em ordem decrescente de número. Conhecimento manual e ciclos aprovados não são tratados como estratégias fracassadas.
 4. Analisa diferenças sintéticas entre campos esperados e produzidos, com segredos redigidos; nunca envia respostas brutas do modelo ao gerador.
 5. Solicita ao modelo local uma hipótese e um pequeno complemento de instruções em JSON estruturado. Hipóteses semanticamente repetidas são recusadas; o modelo recebe até três tentativas para propor uma estratégia diferente.
@@ -45,9 +45,10 @@ Estados possíveis:
 
 O currículo de 1.500 ciclos é um plano de cobertura, não autorização para aplicar qualquer tipo de mudança com um único executor. O registro de capacidades é explícito e consultável no painel:
 
-- **Conversação e compreensão:** executor de prompt disponível; pode rodar automaticamente contra a suíte `conversation`.
-- **Raciocínio, ferramentas, programação/Git, memória, pesquisa, agentes, controle, multimodalidade e segurança:** sem executor autônomo de alteração habilitado nesta versão. Essas competências aparecem como **aguardando executor** e não recebem ciclos automáticos de prompt.
-- Suítes de avaliação de ferramentas, Git e memória podem ser executadas separadamente em workspace temporário. A existência de uma suíte de medição não significa que exista um executor capaz de implementar melhorias naquela área.
+- **Executor de instruções:** conversação, raciocínio, ferramentas, memória, controle, multimodalidade textual e segurança. Cada área é comparada somente com sua própria suíte (`conversation`, `reasoning`, `tools`, `memory`, `control`, `multimodal`, `safety`). Ele altera apenas o sufixo de instruções; não altera código, runtime ou pesos.
+- **Executor multiagente condicional:** programação/Git e agentes/missões. É ativado pela opção **Equipe multiagente** e exige pelo menos dois agentes com conectores ACP/Codex detectados pela ponte interna. O agente de pesquisa, o implementador e o revisor trabalham em sequência; com três agentes disponíveis, os três papéis usam identidades distintas. Com somente dois, o pesquisador também executa a revisão em uma tarefa somente leitura separada do implementador.
+- **Aguardando executor especializado:** pesquisa factual, mudanças internas de runtime, integrações reais de hardware/Android, pipeline de voz/ASR/TTS e treinamento de pesos. Suítes de intenção ou texto transcrito não são tratadas como evidência de que essas capacidades foram realmente melhoradas.
+- As suítes de ferramentas, programação e memória usam fixtures descartáveis e `--prepare-fixtures`; os arquivos reais do usuário nunca são usados como fixtures de avaliação.
 
 O agendador escolhe apenas competências com executor registrado. Não altera o tipo real de mudança para fazê-lo coincidir com o rótulo da área. Quando um executor especializado for implementado, deverá declarar sua área, suíte, forma de isolamento, métricas e testes antes de ser habilitado.
 
@@ -126,3 +127,30 @@ Tabelas SQLite:
 - `evolution_baselines`: histórico de linhas de base, com apenas uma ativa.
 
 O motor começa sem ciclos, scores ou avaliações artificiais. Os cartões só passam a mostrar valores após o registro de dados reais.
+
+## Ciclo de evolução multiagente
+
+O seletor **Equipe multiagente** usa o Cérebro local pela rota interna autenticada `/api/internal/luma/agents` e `/api/internal/luma/tasks`. O token é lido de `~/.config/ia-suprema/luma-internal-token`; a comunicação é restrita a loopback e mantém verificação TLS. Não há fallback para CLIs instaladas sem conector ACP/Codex.
+
+Cada execução aceita um ciclo:
+1. Mede a versão-base na suíte da competência (`coding` ou `agents`).
+2. Consulta agentes conectados e o histórico de resultados verificados por categoria. Pesquisa, programação e testes podem usar rankings diferentes; sem histórico suficiente, usa uma ordem de fallback determinística.
+3. Um pesquisador faz inspeção somente leitura. Só após uma tarefa terminar com `research-only` e sem diff é iniciada a implementação.
+4. Um implementador trabalha em worktree isolado. O Cérebro exige `diff_check=passed`, incluindo compilação, validação de scripts e suíte de testes em cópia descartável com Bubblewrap.
+5. Um revisor independente recebe o diff e os resultados em uma tarefa somente leitura; sua saída precisa ser `review-only`, sem alterações, e conter veredito APROVADO sem ressalvas.
+6. A candidata é avaliada pela mesma suíte, modelo e configuração da baseline. Ganhos pequenos/promissores recebem execução pareada de confirmação. Ausência de métricas, divergência de manifesto, regressão, excesso de memória ou reprovação independente bloqueia a promoção.
+
+O executor aceita somente um ciclo multiagente por execução. A equipe é sequencial neste primeiro desenho e, portanto, mantém no máximo um agente ativo ao mesmo tempo (o Cérebro impõe o teto geral de dois). Solicitações ACP/Codex de permissão continuam visíveis no fluxo de autorizações existente; o executor nunca escolhe opções de permissão por conta própria.
+
+Uma candidata aprovada é registrada como **aceita no benchmark**, mas permanece em `.suprema-worktrees` e na branch `ia-suprema/*`. Não há merge, push ou publicação automática. A integração exige a autorização explícita já exigida pelo Cérebro. Depois de integrar ou descartar a candidata, inicie o próximo ciclo para que a nova versão-base seja medida.
+
+O histórico do EvolutionStore preserva hipóteses e conclusões aprovadas/rejeitadas/inconclusivas. O Cérebro registra taxa de conclusão e verificação por agente/categoria; essas métricas alimentam a seleção dos próximos pesquisadores, implementadores e revisores. Isso é aprendizagem de estratégia e roteamento, não treinamento dos pesos do modelo.
+
+## Limites do modo multiagente
+
+- O limite de memória do serviço web continua em `MemoryMax=4G` e `MemorySwapMax=0`; o fluxo multiagente não aumenta esses valores. O Cérebro limita concorrência a dois e o ciclo de evolução usa um agente por vez.
+- O benchmark de código executa novamente `scripts/evaluate.py` dentro do worktree candidato; o avaliador é carregado a partir da própria candidata, não do código-base.
+- A suíte `agents` mede seleção e argumentos de ferramentas de orquestração. Ela não substitui um teste real de handshake/autenticação, que ocorre somente ao iniciar tarefas de agentes.
+- Permissão negada, agente não autenticado, timeout, diff inesperado ou falha de teste deixam o ciclo inconclusivo/recusado. Nenhum desses estados é interpretado como sucesso.
+- Um candidato aceito não está ativo até que sua integração seja autorizada e concluída. Esta separação permite revisar e reverter sem alterar automaticamente o workspace principal.
+
