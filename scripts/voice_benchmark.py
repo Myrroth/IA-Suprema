@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -19,7 +20,12 @@ from pathlib import Path
 from typing import Any
 
 # Allow direct execution as: python scripts/voice_benchmark.py
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+_DEFAULT_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+_EVALUATION_ROOT = os.environ.get("LUMA_EVALUATION_PROJECT_ROOT", "").strip()
+PROJECT_ROOT = (
+    Path(_EVALUATION_ROOT).expanduser().resolve()
+    if _EVALUATION_ROOT else _DEFAULT_PROJECT_ROOT
+)
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
@@ -30,6 +36,11 @@ from ia_suprema.voice import (
     VOICE_MODEL_DIR,
     build_whisper_command,
     is_wake_trigger,
+    LIVE_WHISPER_PROFILE,
+    TTS_VOICE,
+    TTS_SPEED,
+    TTS_SEMITONES,
+    TTS_PITCH_RANGE,
 )
 
 SAMPLE_RATE = 16000
@@ -79,6 +90,7 @@ TTS_TEXT = (
     "e Brave."
 )
 TTS_PRESETS = [
+    ("producao", TTS_SPEED, TTS_SEMITONES, TTS_PITCH_RANGE),
     ("referencia", 1.00, 0.00, 0.96),
     ("clara", 0.95, 0.00, 1.00),
     ("expressiva", 0.98, 0.00, 1.04),
@@ -317,14 +329,14 @@ def evaluate_wake_word(directory: Path) -> dict[str, Any]:
     }
 
 
-def evaluate_asr(directory: Path) -> dict[str, Any]:
+def evaluate_asr(directory: Path, *, production_only: bool = False) -> dict[str, Any]:
     whisper_cli = shutil.which("whisper-cli")
     if not whisper_cli:
         raise RuntimeError("whisper-cli não encontrado. Instale o pacote whisper-cpp.")
     if not ASR_MODEL_PATH.is_file():
         raise RuntimeError(f"Modelo Whisper base não encontrado: {ASR_MODEL_PATH}")
 
-    profiles = ("fast", "quality")
+    profiles = (LIVE_WHISPER_PROFILE,) if production_only else ("fast", "quality")
     samples: dict[str, list[dict[str, Any]]] = {profile: [] for profile in profiles}
     for case_id, reference in COMMAND_CASES:
         path = directory / f"{case_id}.wav"
@@ -374,13 +386,15 @@ def evaluate_asr(directory: Path) -> dict[str, Any]:
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "model": str(ASR_MODEL_PATH),
         "profiles": summaries,
+        "production_profile": LIVE_WHISPER_PROFILE,
+        "production_summary": summaries.get(LIVE_WHISPER_PROFILE),
         "samples": samples,
         "wake_word": evaluate_wake_word(directory),
     }
     return report
 
 
-def write_tts_samples(directory: Path) -> dict[str, Any]:
+def write_tts_samples(directory: Path, *, production_only: bool = False) -> dict[str, Any]:
     model_path = Path.home() / ".local/share/ia-suprema/voice/tiny-voca-ptbr.onnx"
     if not model_path.is_file():
         raise RuntimeError(
@@ -396,11 +410,12 @@ def write_tts_samples(directory: Path) -> dict[str, Any]:
     directory.mkdir(parents=True, exist_ok=True)
     voice = Voice(model_path, threads=1)
     samples = []
-    for name, speed, semitones, pitch_range in TTS_PRESETS:
+    presets = TTS_PRESETS[:1] if production_only else TTS_PRESETS
+    for name, speed, semitones, pitch_range in presets:
         started = time.perf_counter()
         waveform, _ = voice.speak(
             TTS_TEXT,
-            voice="F",
+            voice=TTS_VOICE,
             speed=speed,
             semitones=semitones,
             pitch_range=pitch_range,
@@ -505,6 +520,10 @@ def main() -> int:
         "--directory", type=Path, default=SAMPLES_DIR,
         help="Pasta com WAVs e relatórios.",
     )
+    parser.add_argument(
+        "--production-only", action="store_true",
+        help="Avalia apenas o perfil ASR e os parâmetros TTS usados em produção.",
+    )
     args = parser.parse_args()
     directory = args.directory.expanduser()
 
@@ -512,12 +531,12 @@ def main() -> int:
         if args.mode in {"record", "all"}:
             record_samples(directory, overwrite=args.mode == "record")
         if args.mode in {"evaluate", "all"}:
-            report = evaluate_asr(directory)
+            report = evaluate_asr(directory, production_only=args.production_only)
             print_summary(report)
             path = save_report(directory, "asr-report.json", report)
             print(f"\nRelatório salvo em: {path}")
         if args.mode in {"tts", "all"}:
-            report = write_tts_samples(directory)
+            report = write_tts_samples(directory, production_only=args.production_only)
             path = save_report(directory, "tts-report.json", report)
             print(f"Relatório da voz salvo em: {path}")
     except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as exc:
