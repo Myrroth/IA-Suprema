@@ -16,7 +16,7 @@ class VoiceBenchmarkCompletenessTests(unittest.TestCase):
             output.setnchannels(1)
             output.setsampwidth(2)
             output.setframerate(16000)
-                        output.writeframes(bytes(320))
+            output.writeframes(bytes(320))
 
     def test_reference_manifest_contains_exactly_31_recordings(self):
         self.assertEqual(len(COMMAND_CASES), 19)
