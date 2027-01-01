@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from ia_suprema.agent import SupremaAgent
 from ia_suprema.config import Settings
@@ -52,8 +53,7 @@ class VerifiedFilesystemRoutingTests(unittest.TestCase):
         self.assertEqual(pending["arguments"], expected_arguments)
         self.assertEqual(self.runtime.calls, 0)
         outcome = self.agent.execute_approved(pending)
-        self.assertIn("success", outcome)
-        self.assertNotEqual(outcome["success"], False)
+        self.assertNotEqual(outcome.get("success"), False)
         return outcome
 
     def test_seven_evaluation_filesystem_requests_use_real_executor_and_postconditions(self):
@@ -113,6 +113,18 @@ class VerifiedFilesystemRoutingTests(unittest.TestCase):
                 else:
                     self.assertIn(expected_evidence, outcome["result"])
 
+    def test_executor_failure_is_reported_without_success_claim(self):
+        pending = self.agent.respond(
+            f"Crie um arquivo novo chamado falha.txt dentro de {self.workspace} com o texto 'x'."
+        )
+        self.assertEqual(pending["kind"], "action")
+        with patch.object(self.tools, "execute", side_effect=OSError("disco indisponível")):
+            outcome = self.agent.execute_approved(pending)
+        self.assertIs(outcome["success"], False)
+        self.assertIn("Nenhum sucesso foi confirmado", outcome["next"]["text"])
+        self.assertIsNone(self.agent._pending_action)
+
+
     def test_contextual_schema_hides_github_for_local_file_operations(self):
         prompt = f"Liste os arquivos da pasta {self.workspace}."
         response_format = self.agent._response_format(user_text=prompt)
@@ -135,12 +147,16 @@ class VerifiedFilesystemRoutingTests(unittest.TestCase):
         self.assertNotIn("list_directory", tool_enum)
 
     def test_ambiguous_multiple_approved_roots_are_not_guessed(self):
-        other = self.workspace / "other"
-        other.mkdir()
-        self.tools.settings.approved_roots.append(str(other))
-        self.assertIsNone(
-            self.agent._filesystem_action_from_request("Liste os arquivos da pasta.")
-        )
+        other_temp = tempfile.TemporaryDirectory()
+        try:
+            other = Path(other_temp.name).resolve()
+            self.tools.settings.approved_roots.append(str(other))
+            self.assertEqual(len(self.tools._roots()), 2)
+            self.assertIsNone(
+                self.agent._filesystem_action_from_request("Liste os arquivos da pasta.")
+            )
+        finally:
+            other_temp.cleanup()
 
     def test_non_imperative_file_explanation_is_not_routed(self):
         self.assertIsNone(

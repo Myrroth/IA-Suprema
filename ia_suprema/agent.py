@@ -1156,7 +1156,7 @@ Pronto: uma lista simples, sem precisar definir preços."""
             return None
 
         path_matches = re.findall(
-            r"(?<![A-Za-z0-9])(?:~|/)[^\\s\\"']+",
+            r"""(?<![A-Za-z0-9])(?:~|/)[^\s"']+""",
             user_text,
         )
         raw_path = path_matches[-1].rstrip(".,;:!?)]}") if path_matches else ""
@@ -1174,7 +1174,7 @@ Pronto: uma lista simples, sem precisar definir preços."""
 
         if kind == "read":
             file_match = re.search(
-                r"\\b([A-Za-z0-9_.-]+\\.(?:md|txt|py|json|ya?ml|toml|cfg|ini|csv|log))\\b",
+                r"\b([A-Za-z0-9_.-]+\.(?:md|txt|py|json|ya?ml|toml|cfg|ini|csv|log))\b",
                 user_text,
                 re.IGNORECASE,
             )
@@ -1204,7 +1204,7 @@ Pronto: uma lista simples, sem precisar definir preços."""
             }
         elif kind == "search":
             query_match = re.search(
-                r"\\b(?:palavra|texto|termo)\\s+[\\"'“]?([^\\s\\"'”.,;!?]+)",
+                r"""\b(?:palavra|texto|termo)\s+["'“]?([^\s"'”.,;!?]+)""",
                 user_text,
                 re.IGNORECASE,
             )
@@ -1217,7 +1217,7 @@ Pronto: uma lista simples, sem precisar definir preços."""
             }
         elif kind == "create_directory":
             name_match = re.search(
-                r"\\b(?:pasta|diretorio)\\s+(?:chamada?|nomeada?|com\\s+nome(?:\\s+de)?)\\s+[\\"'“]?([A-Za-z0-9_.-]+)",
+                r"""\b(?:pasta|diretorio)\s+(?:chamada?|nomeada?|com\s+nome(?:\s+de)?)\s+["'“]?([A-Za-z0-9_.-]+)""",
                 user_text,
                 re.IGNORECASE,
             )
@@ -1230,12 +1230,12 @@ Pronto: uma lista simples, sem precisar definir preços."""
             }
         elif kind == "create_file":
             name_match = re.search(
-                r"\\barquivo(?:\\s+novo)?\\s+(?:chamado\\s+|nomeado\\s+|com\\s+nome(?:\\s+de)?\\s+)?[\\"'“]?([A-Za-z0-9_.-]+\\.[A-Za-z0-9_-]+)",
+                r"""\barquivo(?:\s+novo)?\s+(?:chamado\s+|nomeado\s+|com\s+nome(?:\s+de)?\s+)?["'“]?([A-Za-z0-9_.-]+\.[A-Za-z0-9_-]+)""",
                 user_text,
                 re.IGNORECASE,
             )
             content_match = re.search(
-                r"\\b(?:texto|conteudo)\\s+[\\"'“](.*?)[\\"'”]",
+                r"""\b(?:texto|conteudo)\s+["'“](.*?)["'”]""",
                 user_text,
                 re.IGNORECASE,
             )
