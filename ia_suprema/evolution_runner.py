@@ -835,24 +835,6 @@ def _proposal_history_for_model(attempts: list[dict[str, Any]]) -> dict[str, Any
         if "context_pre_generation_gate" in families:
             mechanisms.add("filtro de contexto antes da geração da resposta")
 
-    rejected_proposals = []
-    seen: set[tuple[str, str]] = set()
-    for item in reversed(attempts):
-        hypothesis = str(item.get("hypothesis") or "").strip()
-        mechanism = str(item.get("change_mechanism") or "").strip()
-        key = (hypothesis.casefold(), mechanism.casefold())
-        if not hypothesis or key in seen:
-            continue
-        seen.add(key)
-        rejected_proposals.append({
-            "area": str(item.get("area") or "")[:40],
-            "hypothesis": hypothesis[:220],
-            "mechanism": mechanism[:160],
-            "outcome": str(item.get("result") or item.get("state") or "")[:180],
-        })
-        if len(rejected_proposals) >= 6:
-            break
-    rejected_proposals.reverse()
     return {
         "rejected_attempt_count": len(attempts),
         "areas_with_rejections": sorted(areas)[:8],
