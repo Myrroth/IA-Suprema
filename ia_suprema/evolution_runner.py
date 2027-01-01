@@ -1439,12 +1439,20 @@ def _set_status(**changes: Any) -> None:
     _atomic_json(STATUS_FILE, status)
 
 
-def _next_area(store: EvolutionStore) -> dict[str, Any]:
+def _next_area(
+    store: EvolutionStore,
+    include_agents: bool = False,
+    executor_filter: str | None = None,
+) -> dict[str, Any]:
     overview = store.overview()
     counts = {item["id"]: int(item["created"]) for item in overview.get("areas", [])}
     eligible = [
-        item for item in supported_areas()
+        item for item in supported_areas(include_agents=include_agents)
         if counts.get(item["id"], 0) < item["target"]
+        and (
+            executor_filter is None
+            or area_executor_status(item).get("executor") == executor_filter
+        )
     ]
     if not eligible:
         raise RuntimeError(
@@ -1466,11 +1474,324 @@ def _validate_cycle_count(max_cycles: int) -> int:
     return max_cycles
 
 
-def run(
+_AGENT_IMPROVEMENT_FORMAT = {
+    "type": "json_schema",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "hypothesis": {"type": "string", "maxLength": 500},
+            "objective": {"type": "string", "minLength": 20, "maxLength": 1200},
+            "context": {"type": "string", "maxLength": 3500},
+            "success_criteria": {"type": "string", "minLength": 20, "maxLength": 1200},
+        },
+        "required": ["hypothesis", "objective", "context", "success_criteria"],
+        "additionalProperties": False,
+    },
+}
+
+
+def _propose_agent_improvement(
+    base_url: str,
+    area: dict[str, Any],
+    baseline: dict[str, Any],
+    thinking_budget: int,
+) -> dict[str, str]:
+    system = (
+        "Você é o arquiteto de melhoria técnica da Luma. Analise evidências reais de benchmark "
+        "e produza uma tarefa de engenharia pequena, específica e verificável. Não invente "
+        "falhas, arquivos, medições nem funcionalidades. A tarefa será pesquisada, implementada "
+        "e revisada por agentes distintos em worktrees isolados. Não proponha mudanças em "
+        "autenticação, permissões, sandbox, validações de segurança, proteção de credenciais, "
+        "limites de memória/CPU ou política de integração. Não proponha fine-tuning nem alteração "
+        "de pesos do modelo. Retorne somente o JSON do schema."
+    )
+    user = (
+        f"Competência: {area['name']}\nFoco: {area['focus']}\n"
+        f"Suíte medida: {baseline.get('suite')}\n"
+        "Métricas medidas: " + json.dumps(_metrics(baseline), ensure_ascii=False) + "\n"
+        "Falhas concretas (segredos removidos): "
+        + json.dumps(_failure_summary(baseline), ensure_ascii=False) + "\n"
+        "Casos elegíveis: " + json.dumps(_proposal_target_cases(baseline), ensure_ascii=False) + "\n"
+        "Crie UMA hipótese e UMA mudança de código limitada a esta competência. "
+        "O objetivo deve indicar o comportamento técnico a corrigir; o contexto só pode "
+        "repetir evidências e áreas a investigar; os critérios precisam ser verificáveis "
+        "por testes e pelo benchmark existente. Não invente causa se os dados não a provarem."
+    )
+    raw = request_model(
+        base_url, system, user,
+        thinking_budget_tokens=thinking_budget,
+        response_tokens=1000,
+        response_format=_AGENT_IMPROVEMENT_FORMAT,
+        transient_retries=2,
+    )
+    proposal = json.loads(raw)
+    if not isinstance(proposal, dict):
+        raise ValueError("A proposta multiagente não é um objeto JSON.")
+    result: dict[str, str] = {}
+    for key, limit in (
+        ("hypothesis", 500), ("objective", 1200),
+        ("context", 3500), ("success_criteria", 1200),
+    ):
+        value = proposal.get(key)
+        minimum = 20 if key in {"objective", "success_criteria"} else 1
+        if not isinstance(value, str) or not minimum <= len(value.strip()) <= limit:
+            raise ValueError(f"A proposta multiagente possui {key} vazio ou fora do limite.")
+        value = value.strip()
+        if any(pattern.search(value) for pattern in _SECRET_PATTERNS):
+            raise ValueError("A proposta multiagente parece conter uma credencial.")
+        result[key] = value
+    return result
+
+
+def run_agent_evolution(
     base_url: str = "http://127.0.0.1:12345",
     max_cycles: int = 1,
     thinking_budget: int = 0,
 ) -> dict[str, Any]:
+    """Execute one code-level cycle through research, implementation, review and A/B eval."""
+    max_cycles = _validate_cycle_count(max_cycles)
+    if max_cycles != 1:
+        raise ValueError(
+            "O modo multiagente aceita um ciclo por execução. Integre a candidata aprovada "
+            "antes de iniciar outra, para não criar várias melhorias sobre a mesma versão-base."
+        )
+    if thinking_budget not in {0, 256, 768}:
+        raise ValueError("thinking_budget precisa ser 0, 256 ou 768.")
+    from .evolution_agents import BrainBridgeClient, EvolutionAgentTeam
+
+    EVOLUTION_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(EVOLUTION_DIR, 0o700)
+    with LOCK_FILE.open("a+b") as lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError("Já existe um executor autônomo de evolução em execução.") from exc
+
+        verify_model_endpoint(base_url)
+        store = EvolutionStore(DEFAULT_DB)
+        area = _next_area(store, include_agents=True, executor_filter="orchestration")
+        suite = benchmark_suite_for_area(area)
+        number = 0
+        baseline_report: dict[str, Any] = {}
+        cycle = store.create_cycle(
+            area["id"],
+            f"Evolução multiagente · {area['name']}",
+            (
+                "Diagnóstico com agente pesquisador, implementação isolada e revisão independente; "
+                f"validação pareada pela suíte {suite}. Nenhuma integração automática."
+            ),
+            change_type=area["change_type"],
+        )
+        number = int(cycle["cycle_number"])
+        store.start_cycle(number)
+        baseline_path = EVOLUTION_DIR / "reports" / f"agent-cycle-{number:04d}-baseline.json"
+        candidate_path = EVOLUTION_DIR / "reports" / f"agent-cycle-{number:04d}-candidate.json"
+        active_prompt = _read_active_prompt()
+        started = time.monotonic()
+        try:
+            _set_status(
+                state="running", stage="baseline", current_cycle=number,
+                area=area["name"], message=f"Medindo a versão-base na suíte {suite}.",
+                cycles_completed=0, cycles_requested=1,
+            )
+            baseline_report = _run_benchmark(
+                base_url, ACTIVE_PROMPT if ACTIVE_PROMPT.exists() else None,
+                f"Luma-agent-baseline-{number:04d}", thinking_budget,
+                baseline_path, suite=suite, project_root=ROOT,
+            )
+            proposal = _propose_agent_improvement(
+                base_url, area, baseline_report, min(768, max(256, thinking_budget or 256))
+            )
+            _set_status(
+                stage="delegating", current_cycle=number,
+                message="Diagnóstico pronto. Iniciando pesquisa, implementação e revisão independentes.",
+                agent_hypothesis=proposal["hypothesis"],
+            )
+            bridge = BrainBridgeClient()
+            team = EvolutionAgentTeam(
+                bridge, status_callback=_set_status, timeout_seconds=3600
+            )
+            team_result = team.run(
+                proposal["objective"], proposal["context"], proposal["success_criteria"]
+            )
+            implementation = team_result.get("implementation") or {}
+            review = team_result.get("review") or {}
+            evidence = [
+                "Hipótese: " + proposal["hypothesis"][:450],
+                "Pesquisador: " + str((team_result.get("research") or {}).get("agent_id") or "indisponível"),
+                "Implementador: " + str(implementation.get("agent_id") or "indisponível"),
+                "Revisor independente: " + str(review.get("agent_id") or "indisponível"),
+                "Agentes/tarefas: " + json.dumps({
+                    "research": (team_result.get("research") or {}).get("task_id"),
+                    "implementation": implementation.get("task_id"),
+                    "review": review.get("task_id"),
+                }, ensure_ascii=False),
+            ]
+            if team_result.get("decision") != "review-ready":
+                summary = (
+                    "Equipe multiagente não concluiu pesquisa, implementação e revisão limpa. "
+                    "Nenhuma candidata foi promovida. " + str(team_result.get("message") or "")
+                )[:1900]
+                store.finish_cycle(
+                    number, "inconclusive", _metrics(baseline_report), {},
+                    summary, evidence[:8],
+                )
+                _set_status(
+                    state="running", stage="cycle_complete", current_cycle=number,
+                    last_decision="inconclusive",
+                    message="Ciclo multiagente inconclusivo; nenhuma alteração foi integrada.",
+                    cycles_completed=1, cycles_requested=1,
+                )
+                return {
+                    "completed_cycles": 1, "last_decision": "inconclusive",
+                    "cycle_number": number, "team": team_result,
+                }
+
+            worktree_value = implementation.get("worktree")
+            if not isinstance(worktree_value, str) or not worktree_value:
+                raise RuntimeError("O implementador não informou o worktree candidato.")
+            candidate_root = Path(worktree_value).expanduser().resolve(strict=True)
+            allowed_root = (ROOT / ".suprema-worktrees").resolve(strict=True)
+            try:
+                candidate_root.relative_to(allowed_root)
+            except ValueError as exc:
+                raise RuntimeError("O worktree candidato está fora da pasta isolada permitida.") from exc
+            if not (candidate_root / "scripts" / "evaluate.py").is_file():
+                raise RuntimeError("A candidata não contém scripts/evaluate.py; benchmark bloqueado.")
+            evidence.extend([
+                "Branch candidata: " + str(implementation.get("branch") or "")[:160],
+                "Worktree isolado: " + str(candidate_root),
+                "Tarefa de implementação: " + str(implementation.get("task_id") or ""),
+                "Revisão: " + str(review.get("result") or "")[:900],
+                "Critério: " + proposal["success_criteria"][:350],
+            ])
+            _set_status(
+                stage="evaluating", current_cycle=number,
+                message=f"Executando a suíte {suite} na candidata revisada.",
+                candidate_branch=str(implementation.get("branch") or ""),
+            )
+            candidate_report = _run_benchmark(
+                base_url, ACTIVE_PROMPT if ACTIVE_PROMPT.exists() else None,
+                f"Luma-agent-candidate-{number:04d}", thinking_budget,
+                candidate_path, suite=suite, project_root=candidate_root,
+            )
+            baseline_for_assessment = baseline_report
+            candidate_for_assessment = candidate_report
+            confirmation_used = False
+            incompatibility = _report_incompatibility_reason(
+                baseline_for_assessment, candidate_for_assessment
+            )
+            if incompatibility:
+                assessment = {
+                    "suggested_state": "inconclusive",
+                    "reasons": ["Benchmarks incomparáveis: " + incompatibility + "."],
+                }
+            else:
+                if _needs_confirmation(baseline_report, candidate_report):
+                    confirmation_used = True
+                    _set_status(
+                        stage="confirming", current_cycle=number,
+                        message="Ganho promissor; repetindo baseline e candidata com a mesma suíte.",
+                    )
+                    baseline_confirmation = _run_benchmark(
+                        base_url, ACTIVE_PROMPT if ACTIVE_PROMPT.exists() else None,
+                        f"Luma-agent-baseline-confirmation-{number:04d}", thinking_budget,
+                        EVOLUTION_DIR / "reports" / f"agent-cycle-{number:04d}-baseline-confirmation.json",
+                        suite=suite, project_root=ROOT,
+                    )
+                    candidate_confirmation = _run_benchmark(
+                        base_url, ACTIVE_PROMPT if ACTIVE_PROMPT.exists() else None,
+                        f"Luma-agent-candidate-confirmation-{number:04d}", thinking_budget,
+                        EVOLUTION_DIR / "reports" / f"agent-cycle-{number:04d}-candidate-confirmation.json",
+                        suite=suite, project_root=candidate_root,
+                    )
+                    baseline_for_assessment = _aggregate_confirmation_reports(
+                        [baseline_report, baseline_confirmation]
+                    )
+                    candidate_for_assessment = _aggregate_confirmation_reports(
+                        [candidate_report, candidate_confirmation]
+                    )
+                baseline_metrics = _metrics(baseline_for_assessment)
+                candidate_metrics = _metrics(candidate_for_assessment)
+                missing = _missing_required_metrics(baseline_metrics, candidate_metrics)
+                if missing:
+                    assessment = {
+                        "suggested_state": "inconclusive",
+                        "reasons": [
+                            "Métricas obrigatórias ausentes: " + ", ".join(missing)
+                            + ". Promoção bloqueada."
+                        ],
+                    }
+                else:
+                    assessment = assess_candidate(baseline_metrics, candidate_metrics)
+            baseline_metrics = _metrics(baseline_for_assessment)
+            candidate_metrics = _metrics(candidate_for_assessment)
+            decision = str(assessment["suggested_state"])
+            evidence.extend([
+                f"Relatório base: {baseline_path}",
+                f"Relatório candidato: {candidate_path}",
+                "Métricas base: " + json.dumps(baseline_metrics, ensure_ascii=False),
+                "Métricas candidatas: " + json.dumps(candidate_metrics, ensure_ascii=False),
+                "Confirmação pareada: " + ("sim" if confirmation_used else "não necessária"),
+                "Veredito: " + " ".join(assessment.get("reasons") or [])[:700],
+                "A candidata permanece em worktree isolado; nenhum merge foi realizado.",
+            ])
+            summary = (
+                f"Hipótese: {proposal['hypothesis']} "
+                f"Resultado: {decision}. {' '.join(assessment.get('reasons') or [])} "
+                "Pesquisa, implementação e revisão independente concluídas. "
+                "Mesmo aprovada no benchmark, a candidata permanece isolada e exige integração autorizada."
+            )[:1950]
+            store.finish_cycle(
+                number, decision, baseline_metrics, candidate_metrics,
+                summary, evidence[:8],
+            )
+            _set_status(
+                state="running", stage="cycle_complete", current_cycle=number,
+                last_decision=decision,
+                message=(
+                    "Candidata aprovada em benchmark e aguardando integração autorizada."
+                    if decision == "accepted" else
+                    "Candidata não demonstrou melhoria suficiente; versão-base preservada."
+                ),
+                cycles_completed=1, cycles_requested=1,
+                candidate_branch=str(implementation.get("branch") or ""),
+                candidate_task_id=str(implementation.get("task_id") or ""),
+                duration_seconds=round(time.monotonic() - started, 2),
+            )
+            return {
+                "completed_cycles": 1, "last_decision": decision,
+                "cycle_number": number, "team": team_result,
+                "baseline_metrics": baseline_metrics, "candidate_metrics": candidate_metrics,
+            }
+        except KeyboardInterrupt:
+            raise
+        except Exception as exc:
+            summary = ("Ciclo multiagente inconclusivo: " + str(exc))[:1900]
+            try:
+                store.finish_cycle(
+                    number, "inconclusive", _metrics(baseline_report), {},
+                    summary, [str(baseline_path)],
+                )
+            except Exception:
+                pass
+            _set_status(
+                state="failed", stage="error", current_cycle=number,
+                last_error=str(exc)[:1000],
+                message="O ciclo multiagente foi interrompido sem integrar nenhuma alteração.",
+            )
+            raise
+
+
+def run(
+    base_url: str = "http://127.0.0.1:12345",
+    max_cycles: int = 1,
+    thinking_budget: int = 0,
+,
+    use_agents: bool = False,
+) -> dict[str, Any]:
+    if use_agents:
+        return run_agent_evolution(base_url, max_cycles, thinking_budget)
     max_cycles = _validate_cycle_count(max_cycles)
     if thinking_budget not in {0, 256, 768}:
         raise ValueError("thinking_budget precisa ser 0, 256 ou 768.")
