@@ -27,7 +27,7 @@ def _bound_read_only_research_body(value: str) -> str:
     text = str(value or "")
     if len(text) <= MAX_READ_ONLY_RESEARCH_BODY_CHARS:
         return text
-    marker = "\\n\\n[CONTEXTO INTERMEDIÁRIO OMITIDO PARA CABER NA JANELA DO AGENTE]\\n\\n"
+    marker = "\n\n[CONTEXTO INTERMEDIÁRIO OMITIDO PARA CABER NA JANELA DO AGENTE]\n\n"
     tail_size = 700
     head_size = MAX_READ_ONLY_RESEARCH_BODY_CHARS - len(marker) - tail_size
     return text[:head_size].rstrip() + marker + text[-tail_size:].lstrip()
