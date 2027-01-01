@@ -717,7 +717,8 @@ class EvolutionRunnerTests(unittest.TestCase):
             "rules": "Antes de tarefas com várias etapas, registre o objetivo solicitado e confira cada resultado antes de avançar.",
             "rationale": "A proposta trata de planejamento, não do formato do protocolo.",
         }
-        area = {"id": "reasoning", "name": "Raciocínio", "focus": "Planejamento e verificação."}
+        area = {"id": "conversation", "name": "Conversação e compreensão", "focus": "Compreender pedidos e responder com clareza."}
+        previous[0]["area"] = "conversation"
         with patch(
             "ia_suprema.evolution_runner.request_model",
             side_effect=[json.dumps(repeated), json.dumps(distinct)],
