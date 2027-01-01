@@ -47,15 +47,15 @@ def _clip_prompt_text(value: Any, limit: int) -> str:
 def _compact_research_prompt(prompt: str, max_chars: int = RETRY_RESEARCH_PROMPT_CHARS) -> str:
     """Shrink a research handoff while retaining objective, context, criteria and safety header."""
     text = str(prompt or "")
-    objective_marker = "OBJETIVO:\\n"
-    context_marker = "\\n\\nCONTEXTO:\\n"
-    criteria_marker = "\\n\\nCRITÉRIOS DE SUCESSO:\\n"
-    delivery_marker = "\\nENTREGA:"
+    objective_marker = "OBJETIVO:\n"
+    context_marker = "\n\nCONTEXTO:\n"
+    criteria_marker = "\n\nCRITÉRIOS DE SUCESSO:\n"
+    delivery_marker = "\nENTREGA:"
     objective_at = text.find(objective_marker)
     context_at = text.find(context_marker, objective_at + len(objective_marker)) if objective_at >= 0 else -1
     criteria_at = text.find(criteria_marker, context_at + len(context_marker)) if context_at >= 0 else -1
     if min(objective_at, context_at, criteria_at) < 0:
-        marker = "\\n[Pesquisa resumida para caber na janela de contexto.]\\n"
+        marker = "\n[Pesquisa resumida para caber na janela de contexto.]\n"
         tail_size = min(500, max_chars // 4)
         head_size = max(0, max_chars - len(marker) - tail_size)
         tail = text[-tail_size:] if tail_size else ""
@@ -470,16 +470,16 @@ class EvolutionAgentTeam:
         )
 
         research_prompt = (
-            "[EQUIPE DE PESQUISA — SOMENTE LEITURA]\\n"
-            "PAPEL: pesquisador técnico da evolução da Luma.\\n"
-            f"PERFIL ESPECIALIZADO: {profile_id or 'genérico'}\\n"
-            f"ESCOPO: {_clip_prompt_text(profile.get('scope') or 'Melhoria limitada ao objetivo e aos critérios.', 360)}\\n"
-            f"FOCO DA PESQUISA: {_clip_prompt_text(profile.get('research_focus') or 'Investigar causa observável e riscos.', 440)}\\n"
+            "[EQUIPE DE PESQUISA — SOMENTE LEITURA]\n"
+            "PAPEL: pesquisador técnico da evolução da Luma.\n"
+            f"PERFIL ESPECIALIZADO: {profile_id or 'genérico'}\n"
+            f"ESCOPO: {_clip_prompt_text(profile.get('scope') or 'Melhoria limitada ao objetivo e aos critérios.', 360)}\n"
+            f"FOCO DA PESQUISA: {_clip_prompt_text(profile.get('research_focus') or 'Investigar causa observável e riscos.', 440)}\n"
             "Leia somente os arquivos e testes diretamente relacionados ao objetivo. "
-            "Diferencie fatos observados de hipóteses; não modifique arquivos nem execute comandos.\\n\\n"
-            f"OBJETIVO:\\n{_clip_prompt_text(objective, 1050)}\\n\\n"
-            f"CONTEXTO:\\n{_clip_prompt_text(context, 1500)}\\n\\n"
-            f"CRITÉRIOS DE SUCESSO:\\n{_clip_prompt_text(success_criteria, 520)}\\n"
+            "Diferencie fatos observados de hipóteses; não modifique arquivos nem execute comandos.\n\n"
+            f"OBJETIVO:\n{_clip_prompt_text(objective, 1050)}\n\n"
+            f"CONTEXTO:\n{_clip_prompt_text(context, 1500)}\n\n"
+            f"CRITÉRIOS DE SUCESSO:\n{_clip_prompt_text(success_criteria, 520)}\n"
             "ENTREGA: arquivos/linhas relevantes, causa provável, alternativas, riscos e testes. "
             "Não alegue verificações não realizadas."
         )
