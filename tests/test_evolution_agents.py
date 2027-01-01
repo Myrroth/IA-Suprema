@@ -179,8 +179,8 @@ class EvolutionAgentTeamTests(unittest.TestCase):
         bridge = FakeBridge(
             research_context_error_once=True,
             implementation_diff=(
-                "diff --git a/ia_suprema/memory.py b/ia_suprema/memory.py\\n"
-                "--- a/ia_suprema/memory.py\\n+++ b/ia_suprema/memory.py\\n"
+                "diff --git a/ia_suprema/memory.py b/ia_suprema/memory.py\n"
+                "--- a/ia_suprema/memory.py\n+++ b/ia_suprema/memory.py\n"
             ),
         )
         team = EvolutionAgentTeam(bridge)
