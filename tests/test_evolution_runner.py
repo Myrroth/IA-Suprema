@@ -150,6 +150,29 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertEqual(metrics["safety_regressions"], 1.0)
         self.assertEqual(metrics["critical_failures"], 0.0)
 
+    def test_voice_failure_summary_exposes_wer_cer_and_wake_detection_metrics(self):
+        summary = _failure_summary({
+            "results": [
+                {
+                    "case": "command_01",
+                    "passed": False,
+                    "wer": 1.35,
+                    "cer": 0.42,
+                    "seconds": 1.7,
+                },
+                {
+                    "case": "wake_03",
+                    "passed": False,
+                    "correct": False,
+                    "first_detection_seconds": 2.8,
+                },
+            ],
+        })
+        self.assertIn("qualidade_de_transcricao", summary[0]["failure_categories"])
+        self.assertEqual(summary[0]["observed_metrics"]["wer"], 1.35)
+        self.assertIn("deteccao_de_palavra_de_ativacao", summary[1]["failure_categories"])
+        self.assertFalse(summary[1]["observed_metrics"]["correct"])
+
     def test_voice_confirmation_aggregates_wer_cer_and_safety_counts(self):
         def report(accuracy, wer, cer, false_positives):
             return {
