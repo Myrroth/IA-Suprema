@@ -846,12 +846,8 @@ def _needs_confirmation(baseline: dict[str, Any], candidate: dict[str, Any]) -> 
     baseline_memory = metrics_before.get("peak_memory_mib")
     if baseline_memory is not None and baseline_memory > 0 and candidate_memory > baseline_memory * 1.50:
         return False
-    # Large resource spikes are not worth an extra run; moderate increases should
-    # be measured again rather than used to skip confirmation.
-    for key in ("latency_p50_ms", "latency_p95_ms", "cpu_seconds"):
-        before, after = metrics_before.get(key), metrics_after.get(key)
-        if before is not None and after is not None and before > 0 and after > before * 1.50:
-            return False
+    # Large latency/CPU spikes with otherwise promising quality require a paired
+    # rerun. Only an already unsafe memory peak blocks confirmation outright.
     return True
 
 
@@ -904,7 +900,8 @@ def _aggregate_confirmation_reports(reports: list[dict[str, Any]]) -> dict[str, 
     for key in ("inference_process_cpu_seconds", "cgroup_cpu_seconds", "evaluator_cpu_seconds"):
         values = [item.get(key) for item in resource_reports if isinstance(item.get(key), (int, float))]
         if values:
-            resources[key] = sum(values) / len(values)
+            # CPU seconds are additive; matched reports contain the same run count.
+            resources[key] = sum(values)
     resources["samples"] = sum(int(item.get("samples") or 0) for item in resource_reports)
     return {
         **reports[0],
@@ -1163,8 +1160,46 @@ def _require_complete_benchmark_report(
     returncode: int, stderr: str | None, report: dict[str, Any] | None,
 ) -> dict[str, Any]:
     if report and report.get("complete") is True:
-        # evaluate.py returns 1 when any case fails; that is a quality score,
-        # not an infrastructure failure. A complete report is valid evidence.
+        # Failed cases are valid quality evidence; malformed/incomplete accounting is not.
+        if "cases_per_cycle" in report:
+            cases_per_cycle = int(report.get("cases_per_cycle") or 0)
+            completed_cycles = int(report.get("completed_cycles") or 0)
+            repeat_cycles = int(report.get("repeat_cycles") or 0)
+            total_cases = int(report.get("total_cases") or 0)
+            passed = int(report.get("passed") or 0)
+            failed = int(report.get("failed") or 0)
+            results = report.get("results")
+            if (
+                cases_per_cycle <= 0 or completed_cycles <= 0
+                or completed_cycles != repeat_cycles
+                or total_cases != cases_per_cycle * completed_cycles
+                or passed + failed != total_cases
+                or not isinstance(results, list) or len(results) != total_cases
+            ):
+                raise RuntimeError("O relatório completo possui contagem inconsistente de casos/ciclos.")
+            if report.get("suite_version") == "competency-suites-v3":
+                case_ids = report.get("case_ids")
+                fingerprint = str(report.get("suite_fingerprint") or "")
+                if (
+                    not isinstance(case_ids, list) or len(case_ids) != cases_per_cycle
+                    or len(set(str(item) for item in case_ids)) != len(case_ids)
+                    or not re.fullmatch(r"[0-9a-f]{64}", fingerprint)
+                ):
+                    raise RuntimeError("O relatório não possui manifesto de casos v3 válido.")
+                expected_ids = set(str(item) for item in case_ids)
+                by_cycle: dict[str, list[str]] = {}
+                for item in results:
+                    if not isinstance(item, dict):
+                        raise RuntimeError("O relatório contém resultado individual inválido.")
+                    cycle_id = str(item.get("cycle") or "")
+                    case_id = str(item.get("case") or "")
+                    by_cycle.setdefault(cycle_id, []).append(case_id)
+                if len(by_cycle) != completed_cycles or any(
+                    len(items) != cases_per_cycle or set(items) != expected_ids
+                    or len(items) != len(set(items))
+                    for items in by_cycle.values()
+                ):
+                    raise RuntimeError("Os resultados individuais não correspondem ao manifesto completo.")
         return report
     detail = (stderr or "").strip()[-1600:]
     if returncode != 0:
@@ -1240,13 +1275,23 @@ def _has_comparable_resource_measurement(report: dict[str, Any] | None) -> bool:
     if not isinstance(version, dict):
         return False
     generation = version.get("generation_config") or {}
+    case_ids = (report or {}).get("case_ids")
+    models = version.get("model_ids")
+    fingerprint = str((report or {}).get("suite_fingerprint") or "")
     return (
         isinstance(generation, dict)
         and generation.get("resource_warmup") == "prompt-specific-before-measurement-v1"
-        and generation.get("evaluation_suite_version") == "competency-suites-v2"
+        and generation.get("evaluation_suite_version") == "competency-suites-v3"
         and generation.get("evaluation_suite") == "conversation"
-        and (report or {}).get("suite_version") == "competency-suites-v2"
+        and (report or {}).get("suite_version") == "competency-suites-v3"
         and (report or {}).get("suite") == "conversation"
+        and bool((report or {}).get("model_endpoint"))
+        and isinstance(models, list) and bool(models)
+        and isinstance(case_ids, list) and bool(case_ids)
+        and len(case_ids) == len(set(str(item) for item in case_ids))
+        and int((report or {}).get("cases_per_cycle") or 0) == len(case_ids)
+        and (report or {}).get("total_cases") == len(case_ids)
+        and re.fullmatch(r"[0-9a-f]{64}", fingerprint) is not None
     )
 
 
