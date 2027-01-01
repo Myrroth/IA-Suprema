@@ -1986,8 +1986,22 @@ def run_agent_evolution(
 
         verify_model_endpoint(base_url)
         store = EvolutionStore(DEFAULT_DB)
-        area = _next_area(store, include_agents=True, executor_filter="orchestration")
+        voice_ready = _voice_benchmark_readiness()
+        allowed_area_ids = {
+            item["id"] for item in supported_areas(include_agents=True)
+            if area_executor_status(item).get("executor") != "voice"
+            or voice_ready.get("ready") is True
+        }
+        area = _next_area(
+            store,
+            include_agents=True,
+            executor_filter={"orchestration", "voice"},
+            allowed_area_ids=allowed_area_ids,
+        )
         suite = benchmark_suite_for_area(area)
+        benchmark_runner = (
+            _run_voice_benchmark if suite == "voice" else _run_benchmark
+        )
         number = 0
         baseline_report: dict[str, Any] = {}
         cycle = store.create_cycle(
@@ -2011,11 +2025,17 @@ def run_agent_evolution(
                 area=area["name"], message=f"Medindo a versão-base na suíte {suite}.",
                 cycles_completed=0, cycles_requested=1,
             )
-            baseline_report = _run_benchmark(
-                base_url, ACTIVE_PROMPT if ACTIVE_PROMPT.exists() else None,
-                f"Luma-agent-baseline-{number:04d}", thinking_budget,
-                baseline_path, suite=suite, project_root=ROOT,
-            )
+            if suite == "voice":
+                baseline_report = benchmark_runner(
+                    f"Luma-agent-baseline-{number:04d}", baseline_path,
+                    project_root=ROOT,
+                )
+            else:
+                baseline_report = benchmark_runner(
+                    base_url, ACTIVE_PROMPT if ACTIVE_PROMPT.exists() else None,
+                    f"Luma-agent-baseline-{number:04d}", thinking_budget,
+                    baseline_path, suite=suite, project_root=ROOT,
+                )
             proposal = _propose_agent_improvement(
                 base_url, area, baseline_report, min(768, max(256, thinking_budget or 256))
             )
@@ -2073,8 +2093,10 @@ def run_agent_evolution(
                 candidate_root.relative_to(allowed_root)
             except ValueError as exc:
                 raise RuntimeError("O worktree candidato está fora da pasta isolada permitida.") from exc
-            if not (candidate_root / "scripts" / "evaluate.py").is_file():
-                raise RuntimeError("A candidata não contém scripts/evaluate.py; benchmark bloqueado.")
+            if not (candidate_root / "pyproject.toml").is_file() or not (candidate_root / "ia_suprema").is_dir():
+                raise RuntimeError("A candidata não contém o pacote IA-Suprema esperado; benchmark bloqueado.")
+            if suite == "voice" and not (candidate_root / "ia_suprema" / "voice.py").is_file():
+                raise RuntimeError("A candidata não contém ia_suprema/voice.py; benchmark de voz bloqueado.")
             evidence.extend([
                 "Branch candidata: " + str(implementation.get("branch") or "")[:160],
                 "Worktree isolado: " + str(candidate_root),
@@ -2087,11 +2109,17 @@ def run_agent_evolution(
                 message=f"Executando a suíte {suite} na candidata revisada.",
                 candidate_branch=str(implementation.get("branch") or ""),
             )
-            candidate_report = _run_benchmark(
-                base_url, ACTIVE_PROMPT if ACTIVE_PROMPT.exists() else None,
-                f"Luma-agent-candidate-{number:04d}", thinking_budget,
-                candidate_path, suite=suite, project_root=candidate_root,
-            )
+            if suite == "voice":
+                candidate_report = benchmark_runner(
+                    f"Luma-agent-candidate-{number:04d}", candidate_path,
+                    project_root=candidate_root,
+                )
+            else:
+                candidate_report = benchmark_runner(
+                    base_url, ACTIVE_PROMPT if ACTIVE_PROMPT.exists() else None,
+                    f"Luma-agent-candidate-{number:04d}", thinking_budget,
+                    candidate_path, suite=suite, project_root=candidate_root,
+                )
             baseline_for_assessment = baseline_report
             candidate_for_assessment = candidate_report
             confirmation_used = False
@@ -2110,18 +2138,32 @@ def run_agent_evolution(
                         stage="confirming", current_cycle=number,
                         message="Ganho promissor; repetindo baseline e candidata com a mesma suíte.",
                     )
-                    baseline_confirmation = _run_benchmark(
-                        base_url, ACTIVE_PROMPT if ACTIVE_PROMPT.exists() else None,
-                        f"Luma-agent-baseline-confirmation-{number:04d}", thinking_budget,
-                        EVOLUTION_DIR / "reports" / f"agent-cycle-{number:04d}-baseline-confirmation.json",
-                        suite=suite, project_root=ROOT,
+                    baseline_confirmation_path = (
+                        EVOLUTION_DIR / "reports" / f"agent-cycle-{number:04d}-baseline-confirmation.json"
                     )
-                    candidate_confirmation = _run_benchmark(
-                        base_url, ACTIVE_PROMPT if ACTIVE_PROMPT.exists() else None,
-                        f"Luma-agent-candidate-confirmation-{number:04d}", thinking_budget,
-                        EVOLUTION_DIR / "reports" / f"agent-cycle-{number:04d}-candidate-confirmation.json",
-                        suite=suite, project_root=candidate_root,
+                    candidate_confirmation_path = (
+                        EVOLUTION_DIR / "reports" / f"agent-cycle-{number:04d}-candidate-confirmation.json"
                     )
+                    if suite == "voice":
+                        baseline_confirmation = benchmark_runner(
+                            f"Luma-agent-baseline-confirmation-{number:04d}",
+                            baseline_confirmation_path, project_root=ROOT,
+                        )
+                        candidate_confirmation = benchmark_runner(
+                            f"Luma-agent-candidate-confirmation-{number:04d}",
+                            candidate_confirmation_path, project_root=candidate_root,
+                        )
+                    else:
+                        baseline_confirmation = benchmark_runner(
+                            base_url, ACTIVE_PROMPT if ACTIVE_PROMPT.exists() else None,
+                            f"Luma-agent-baseline-confirmation-{number:04d}", thinking_budget,
+                            baseline_confirmation_path, suite=suite, project_root=ROOT,
+                        )
+                        candidate_confirmation = benchmark_runner(
+                            base_url, ACTIVE_PROMPT if ACTIVE_PROMPT.exists() else None,
+                            f"Luma-agent-candidate-confirmation-{number:04d}", thinking_budget,
+                            candidate_confirmation_path, suite=suite, project_root=candidate_root,
+                        )
                     baseline_for_assessment = _aggregate_confirmation_reports(
                         [baseline_report, baseline_confirmation]
                     )
