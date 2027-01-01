@@ -125,29 +125,29 @@ def _validate_prompt(content: str) -> None:
 
 
 _OUT_OF_SCOPE_VOICE_COMPONENT = re.compile(
-    r"(?i)\\b(?:pipeline|processador(?:a)?|pre[- ]?processamento|"
-    r"pre[- ]?processador|asr|reconhecimento\\s+de\\s+fala|speech\\s+recognition)\\b"
+    r"(?i)\b(?:pipeline|processador(?:a)?|pre[- ]?processamento|"
+    r"pre[- ]?processador|asr|reconhecimento\s+de\s+fala|speech\s+recognition)\b"
 )
 _OUT_OF_SCOPE_VOICE_INPUT = re.compile(
-    r"(?i)\\b(?:voz|vozes|audio|fala|speech|transcri[cç][aã]o|transcription)\\b"
+    r"(?i)\b(?:voz|vozes|audio|fala|speech|transcri[cç][aã]o|transcription)\b"
 )
 _OUT_OF_SCOPE_CHANGE = re.compile(
-    r"(?i)\\b(?:implementar|implemente|implementa|implementar|criar|crie|"
+    r"(?i)\b(?:implementar|implemente|implementa|implementar|criar|crie|"
     r"construir|construa|desenvolver|desenvolva|integrar|integre|adicionar|adicione|"
     r"alterar|altere|modificar|modifique|instalar|instale|treinar|treine|"
-    r"exige|exigir|requer|requerer|necessita|necessitar)\\b"
+    r"exige|exigir|requer|requerer|necessita|necessitar)\b"
 )
 _OUT_OF_SCOPE_NEGATED_CHANGE = re.compile(
-    r"(?i)\\b(?:nao|não|never|do\\s+not)\\s+"
+    r"(?i)\b(?:nao|não|never|do\s+not)\s+"
     r"(?:implementar|implemente|criar|crie|construir|desenvolver|integrar|"
-    r"adicionar|alterar|modificar|instalar|treinar)\\b"
+    r"adicionar|alterar|modificar|instalar|treinar)\b"
 )
 
 
 def _validate_proposal_scope(hypothesis: str, rules: str, rationale: str = "") -> None:
     """Keep prompt-only evolution from proposing ASR or voice-pipeline implementation."""
     source = " ".join(str(value or "") for value in (hypothesis, rules, rationale))
-    for sentence in re.split(r"(?<=[.!?;])\\s+|\\n+", source):
+    for sentence in re.split(r"(?<=[.!?;])\s+|\n+", source):
         if _OUT_OF_SCOPE_NEGATED_CHANGE.search(sentence):
             continue
         if (
