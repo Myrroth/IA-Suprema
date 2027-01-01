@@ -6,7 +6,7 @@ from unittest.mock import patch
 from pathlib import Path
 
 from ia_suprema.memory import ConversationMemory
-from ia_suprema.web.brain import BrainService, SharedMemoryStore
+from ia_suprema.web.brain import AgentProtocol, BrainService, SharedMemoryStore
 
 
 class FakeManager:
@@ -468,7 +468,135 @@ class TaskVerificationTests(unittest.TestCase):
             self.assertIsNone(service._run_ia_suprema_checks(Path(tmp)))
 
 
+class AgentProtocolProbeTests(unittest.TestCase):
+    def test_acp_probe_initializes_and_opens_session_without_submitting_prompt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            async def exercise():
+                protocol = AgentProtocol(
+                    ("fake-goose",), Path(tmp), "goose",
+                    event=lambda *_args: None,
+                    permission=AsyncPermissionRejector(),
+                )
+                protocol._start = AsyncMock()
+                protocol._request = AsyncMock(side_effect=[{}, {"sessionId": "session-id"}])
+                protocol._send = AsyncMock()
+                protocol._stop = AsyncMock()
+                result = await protocol.probe(timeout_seconds=8)
+                return protocol, result
+
+            protocol, result = asyncio.run(exercise())
+        self.assertEqual(result, {"agent_id": "goose", "protocol": "ACP", "ready": "true"})
+        calls = [call.args[0] for call in protocol._request.await_args_list]
+        self.assertEqual([item[0] for item in calls], ["initialize", "session/new"])
+        self.assertNotIn("session/prompt", [item[0] for item in calls])
+        protocol._stop.assert_awaited_once()
+
+    def test_codex_probe_initializes_and_opens_thread_without_turn(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            async def exercise():
+                protocol = AgentProtocol(
+                    ("fake-codex", "app-server"), Path(tmp), "codex",
+                    event=lambda *_args: None,
+                    permission=AsyncPermissionRejector(),
+                )
+                protocol._start = AsyncMock()
+                protocol._request = AsyncMock(side_effect=[{}, {"thread": {"id": "thread-id"}}])
+                protocol._send = AsyncMock()
+                protocol._stop = AsyncMock()
+                result = await protocol.probe(timeout_seconds=8)
+                return protocol, result
+
+            protocol, result = asyncio.run(exercise())
+        self.assertEqual(result, {
+            "agent_id": "codex", "protocol": "Codex App Server", "ready": "true",
+        })
+        calls = [call.args[0] for call in protocol._request.await_args_list]
+        self.assertEqual([item[0] for item in calls], ["initialize", "thread/start"])
+        self.assertNotIn("turn/start", [item[0] for item in calls])
+        protocol._stop.assert_awaited_once()
+
+    def test_probe_cleanup_runs_when_provider_handshake_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            async def exercise():
+                protocol = AgentProtocol(
+                    ("fake-goose",), Path(tmp), "goose",
+                    event=lambda *_args: None,
+                    permission=AsyncPermissionRejector(),
+                )
+                protocol._start = AsyncMock()
+                protocol._request = AsyncMock(side_effect=RuntimeError("login required"))
+                protocol._send = AsyncMock()
+                protocol._stop = AsyncMock()
+                with self.assertRaisesRegex(RuntimeError, "login required"):
+                    await protocol.probe(timeout_seconds=8)
+                protocol._stop.assert_awaited_once()
+
+            asyncio.run(exercise())
+
+
+class AsyncPermissionRejector:
+    async def __call__(self, _agent, method, _params):
+        if method == "session/request_permission":
+            return {"outcome": "cancelled"}
+        return {"decision": "decline"}
+
+
 class RoutingTests(unittest.TestCase):
+    def test_probe_agents_distinguishes_installed_from_handshake_ready(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            service = BrainService(FakeManager(tmp), database=Path(tmp) / "brain.sqlite3")
+            service._commands = lambda: {"goose": ("goose",), "codex": ("codex",)}
+
+            class FakeProtocol:
+                def __init__(self, command, cwd, agent, event, permission):
+                    self.agent = agent
+
+                async def probe(self, timeout_seconds=25):
+                    if self.agent == "codex":
+                        raise RuntimeError("provider login missing")
+                    return {"ready": "true"}
+
+            async def exercise():
+                with patch("ia_suprema.web.brain.AgentProtocol", FakeProtocol):
+                    return await service.probe_agents(timeout_seconds=5)
+
+            rows = {item["id"]: item for item in asyncio.run(exercise())}
+        self.assertTrue(rows["goose"]["installed"])
+        self.assertTrue(rows["goose"]["ready"])
+        self.assertEqual(rows["goose"]["status"], "ready")
+        self.assertTrue(rows["codex"]["installed"])
+        self.assertFalse(rows["codex"]["ready"])
+        self.assertEqual(rows["codex"]["status"], "unavailable")
+        self.assertFalse(rows["copilot"]["installed"])
+        self.assertFalse(rows["copilot"]["ready"])
+
+    def test_probe_agents_obeys_two_process_concurrency_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            service = BrainService(FakeManager(tmp), database=Path(tmp) / "brain.sqlite3")
+            service._commands = lambda: {
+                name: (name,) for name in ("goose", "codex", "copilot", "kiro", "antigravity")
+            }
+            tracker = {"active": 0, "maximum": 0}
+
+            class FakeProtocol:
+                def __init__(self, command, cwd, agent, event, permission):
+                    pass
+
+                async def probe(self, timeout_seconds=25):
+                    tracker["active"] += 1
+                    tracker["maximum"] = max(tracker["maximum"], tracker["active"])
+                    await asyncio.sleep(0.01)
+                    tracker["active"] -= 1
+                    return {"ready": "true"}
+
+            async def exercise():
+                with patch("ia_suprema.web.brain.AgentProtocol", FakeProtocol):
+                    return await service.probe_agents(timeout_seconds=5)
+
+            rows = asyncio.run(exercise())
+        self.assertEqual(len(rows), 5)
+        self.assertEqual(tracker["maximum"], 2)
+
     def test_default_service_runs_at_most_two_agents_concurrently(self):
         with tempfile.TemporaryDirectory() as tmp:
             service = BrainService(FakeManager(tmp), database=Path(tmp) / "brain.sqlite3")
