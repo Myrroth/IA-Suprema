@@ -1183,14 +1183,19 @@ def _run_benchmark(
     thinking_budget: int,
     output_path: Path,
     suite: str = "conversation",
+    project_root: Path = ROOT,
 ) -> dict[str, Any]:
+    project_root = Path(project_root).expanduser().resolve(strict=True)
+    evaluator = project_root / "scripts" / "evaluate.py"
+    if not evaluator.is_file():
+        raise RuntimeError(f"A candidata não contém o avaliador esperado: {evaluator}")
     with tempfile.TemporaryDirectory(prefix="luma-evolution-eval-") as workspace_name:
         workspace = Path(workspace_name)
         # Never accept a stale complete report after a failed/aborted subprocess.
         output_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         output_path.unlink(missing_ok=True)
         command = [
-            sys.executable, str(ROOT / "scripts" / "evaluate.py"),
+            sys.executable, str(evaluator),
             "--base-url", base_url,
             "--workspace", str(workspace),
             "--thinking-budget", str(thinking_budget),
@@ -1201,13 +1206,18 @@ def _run_benchmark(
             "--label", label,
             "--output", str(output_path),
         ]
+        # Tools, coding and memory suites have real sandbox fixtures. These
+        # fixtures are disposable and --repeat=1 is required by the evaluator.
+        if suite in {"tools", "coding", "memory"}:
+            command.append("--prepare-fixtures")
         environment = os.environ.copy()
+        environment["PYTHONPATH"] = str(project_root) + os.pathsep + environment.get("PYTHONPATH", "")
         if prompt_file is None:
             environment.pop("LUMA_EVOLUTION_PROMPT_FILE", None)
         else:
             environment["LUMA_EVOLUTION_PROMPT_FILE"] = str(prompt_file.resolve())
         child = subprocess.Popen(
-            command, cwd=ROOT, env=environment,
+            command, cwd=project_root, env=environment,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE, text=True,
         )
