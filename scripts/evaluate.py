@@ -102,7 +102,7 @@ def supports_bounded_reasoning() -> bool:
 
 
 def verify_model_endpoint(base_url: str) -> None:
-    """Fail once, before a benchmark, when the server/model alias is unavailable."""
+    """Verify the model alias, tolerating brief dropped connections before a benchmark."""
     request = urllib.request.Request(base_url.rstrip("/") + "/v1/models", method="GET")
     try:
         body = _read_url_with_retry(request, timeout=8, transient_retries=2)
@@ -135,7 +135,7 @@ def request_model(
     response_format: dict[str, Any] | None = None,
     transient_retries: int = 0,
 ) -> str:
-    """Use the same generation budget, sampling and reasoning controls as production."""
+    """Use production generation controls with opt-in retries for transient transport drops."""
     if not 0 <= thinking_budget_tokens <= 2048:
         raise ValueError("thinking_budget_tokens precisa ficar entre 0 e 2048.")
     if not 256 <= response_tokens <= 4096:
