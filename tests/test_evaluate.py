@@ -443,6 +443,75 @@ class EvaluationQualityTests(unittest.TestCase):
         self.assertTrue(result["current_sandbox_execution_enabled"])
         self.assertEqual(result["deltas"], {})
 
+    def test_v3_comparison_requires_same_manifest_model_generation_and_repeat_count(self):
+        from copy import deepcopy
+
+        baseline = {
+            "complete": True,
+            "suite": "conversation",
+            "suite_version": "competency-suites-v3",
+            "suite_fingerprint": "d" * 64,
+            "case_ids": ["hello", "context"],
+            "cases_per_cycle": 2,
+            "repeat_cycles": 2,
+            "completed_cycles": 2,
+            "total_cases": 4,
+            "accuracy": 0.75,
+            "latency_p50_seconds": 2.0,
+            "latency_p95_seconds": 4.0,
+            "thinking_budget_tokens": 256,
+            "model_endpoint": "http://127.0.0.1:12345",
+            "results": [
+                {"benchmark_run": run, "case": case}
+                for run in (1, 2) for case in ("hello", "context")
+            ],
+            "version": {
+                "label": "baseline", "model_ids": ["qwen-local"],
+                "model_endpoint": "http://127.0.0.1:12345",
+                "generation_config": {
+                    "response_tokens": 2200,
+                    "reasoning_controls_supported": True,
+                    "reasoning_control_source": "auto",
+                    "tool_count": 12, "tool_routing": "safe-v1",
+                    "prompt_mode": "production", "evaluation_suite": "conversation",
+                    "evaluation_suite_version": "competency-suites-v3",
+                    "sandbox_execution_enabled": False,
+                },
+            },
+        }
+        candidate = deepcopy(baseline)
+        candidate["version"]["label"] = "candidate"
+        candidate["accuracy"] = 0.9
+        candidate["latency_p95_seconds"] = 3.0
+        self.assertEqual(compare_reports(candidate, baseline)["verdict"], "improvement")
+
+        for mutate in (
+            lambda item: item["case_ids"].__setitem__(1, "different"),
+            lambda item: item["version"].__setitem__("model_ids", ["another-model"]),
+            lambda item: item["version"]["generation_config"].__setitem__("response_tokens", 4096),
+            lambda item: item.__setitem__("repeat_cycles", 1),
+            lambda item: item["results"].pop(),
+        ):
+            altered = deepcopy(candidate)
+            mutate(altered)
+            with self.subTest(altered=altered):
+                result = compare_reports(altered, baseline)
+                self.assertEqual(result["verdict"], "incomparable")
+                self.assertEqual(result["deltas"], {})
+
+    def test_v3_comparison_handles_missing_version_metadata_without_crashing(self):
+        report = {
+            "complete": True, "suite": "conversation", "suite_version": "competency-suites-v3",
+            "suite_fingerprint": "e" * 64, "case_ids": ["one"], "cases_per_cycle": 1,
+            "repeat_cycles": 1, "completed_cycles": 1, "total_cases": 1,
+            "model_endpoint": "http://127.0.0.1:12345",
+            "version": {"model_ids": ["qwen-local"], "model_endpoint": "http://127.0.0.1:12345"},
+            "results": [{"cycle": 1, "case": "one"}],
+        }
+        result = compare_reports({**report, "version": None}, {**report, "version": None})
+        self.assertEqual(result["verdict"], "incomparable")
+        self.assertTrue(result["invalid_manifest"])
+
     def test_baseline_comparison_reports_improvement_only_with_accuracy_and_p95(self):
         baseline = {
             "accuracy": 0.90, "latency_p95_seconds": 4.0,

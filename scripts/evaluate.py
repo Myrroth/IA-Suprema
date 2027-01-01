@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import http.client
+import hashlib
 import json
 import math
 import os
@@ -106,7 +107,7 @@ def supports_bounded_reasoning() -> bool:
     return "--reasoning" in help_text and "--reasoning-budget" in help_text
 
 
-def verify_model_endpoint(base_url: str) -> None:
+def verify_model_endpoint(base_url: str) -> list[str]:
     """Verify the model alias, tolerating brief dropped connections before a benchmark."""
     request = urllib.request.Request(base_url.rstrip("/") + "/v1/models", method="GET")
     try:
@@ -129,6 +130,7 @@ def verify_model_endpoint(base_url: str) -> None:
     # "local" is the evaluator's logical label. llama.cpp may announce the
     # loaded GGUF path as its API model id; the server still serves its sole
     # loaded model for chat completions, so do not require a synthetic alias.
+    return announced
 
 
 def request_model(
@@ -656,19 +658,131 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
     baseline_suite = str(baseline.get("suite") or "all")
     current_version = str(current.get("suite_version") or "")
     baseline_version = str(baseline.get("suite_version") or "")
-    current_generation = ((current.get("version") or {}).get("generation_config") or {})
-    baseline_generation = ((baseline.get("version") or {}).get("generation_config") or {})
+    current_meta = current.get("version") if isinstance(current.get("version"), dict) else {}
+    baseline_meta = baseline.get("version") if isinstance(baseline.get("version"), dict) else {}
+    current_generation = current_meta.get("generation_config") or {}
+    baseline_generation = baseline_meta.get("generation_config") or {}
+    if not isinstance(current_generation, dict):
+        current_generation = {}
+    if not isinstance(baseline_generation, dict):
+        baseline_generation = {}
     current_sandbox = bool(current_generation.get("sandbox_execution_enabled", False))
     baseline_sandbox = bool(baseline_generation.get("sandbox_execution_enabled", False))
+    current_fingerprint = str(current.get("suite_fingerprint") or "")
+    baseline_fingerprint = str(baseline.get("suite_fingerprint") or "")
+    current_raw_ids = current.get("case_ids")
+    baseline_raw_ids = baseline.get("case_ids")
+    current_case_ids = tuple(str(item) for item in current_raw_ids if item) if isinstance(current_raw_ids, list) else ()
+    baseline_case_ids = tuple(str(item) for item in baseline_raw_ids if item) if isinstance(baseline_raw_ids, list) else ()
+    manifest_required = (
+        current_version == "competency-suites-v3"
+        or baseline_version == "competency-suites-v3"
+    )
+    manifest_missing = manifest_required and (
+        not current_fingerprint or not baseline_fingerprint
+        or not current_case_ids or not baseline_case_ids
+    )
+    def valid_manifest(report: dict[str, Any], fingerprint: str, case_ids: tuple[str, ...]) -> bool:
+        cases_per_cycle = report.get("cases_per_cycle")
+        meta = report.get("version") if isinstance(report.get("version"), dict) else {}
+        model_ids = meta.get("model_ids")
+        model_endpoint = meta.get("model_endpoint") or report.get("model_endpoint")
+        return (
+            report.get("complete") is True
+            and len(fingerprint) == 64
+            and all(character in "0123456789abcdef" for character in fingerprint)
+            and bool(case_ids)
+            and len(case_ids) == len(set(case_ids))
+            and isinstance(cases_per_cycle, int)
+            and not isinstance(cases_per_cycle, bool)
+            and cases_per_cycle == len(case_ids)
+            and isinstance(report.get("completed_cycles"), int)
+            and not isinstance(report.get("completed_cycles"), bool)
+            and report.get("completed_cycles", 0) > 0
+            and report.get("completed_cycles") == report.get("repeat_cycles")
+            and report.get("total_cases") == len(case_ids) * report.get("completed_cycles", 0)
+            and isinstance(report.get("results"), list)
+            and len(report["results"]) == report.get("total_cases")
+            and report.get("total_cases", 0) > 0
+            and isinstance(model_ids, list) and bool(model_ids)
+            and isinstance(model_endpoint, str) and bool(model_endpoint.strip())
+        ) and _manifest_results_match(report, case_ids)
+    def _manifest_results_match(report: dict[str, Any], case_ids: tuple[str, ...]) -> bool:
+        groups: dict[str, list[str]] = {}
+        for item in report.get("results", []):
+            if not isinstance(item, dict):
+                return False
+            run_id = str(item.get("benchmark_run", item.get("cycle", "")))
+            case_id = str(item.get("case") or "")
+            if not run_id or not case_id:
+                return False
+            groups.setdefault(run_id, []).append(case_id)
+        expected = set(case_ids)
+        return bool(groups) and all(
+            len(values) == len(expected)
+            and len(values) == len(set(values))
+            and set(values) == expected
+            for values in groups.values()
+        )
+
+    invalid_manifest = manifest_required and (
+        not valid_manifest(current, current_fingerprint, current_case_ids)
+        or not valid_manifest(baseline, baseline_fingerprint, baseline_case_ids)
+    )
+    repeat_mismatch = (
+        current.get("repeat_cycles") != baseline.get("repeat_cycles")
+        or current.get("completed_cycles") != baseline.get("completed_cycles")
+    ) if manifest_required else False
+    current_cases_per_cycle = current.get("cases_per_cycle")
+    baseline_cases_per_cycle = baseline.get("cases_per_cycle")
+    case_count_mismatch = (
+        current_cases_per_cycle is not None and baseline_cases_per_cycle is not None
+        and current_cases_per_cycle != baseline_cases_per_cycle
+    )
+    fingerprint_mismatch = (
+        bool(current_fingerprint or baseline_fingerprint)
+        and current_fingerprint != baseline_fingerprint
+    )
+    case_ids_mismatch = (
+        bool(current_case_ids or baseline_case_ids)
+        and current_case_ids != baseline_case_ids
+    )
+    stable_generation_keys = (
+        "response_tokens", "reasoning_controls_supported", "reasoning_control_source",
+        "tool_count", "tool_routing", "prompt_mode", "evaluation_suite",
+        "evaluation_suite_version", "sandbox_execution_enabled",
+    )
+    generation_mismatches = [
+        key for key in stable_generation_keys
+        if current_generation.get(key) != baseline_generation.get(key)
+        and (key in current_generation or key in baseline_generation)
+    ]
+    current_model_ids = tuple(sorted(str(item) for item in current_meta.get("model_ids", [])))
+    baseline_model_ids = tuple(sorted(str(item) for item in baseline_meta.get("model_ids", [])))
+    thinking_budget_mismatch = current.get("thinking_budget_tokens") != baseline.get("thinking_budget_tokens")
+    model_mismatch = bool(current_model_ids or baseline_model_ids) and current_model_ids != baseline_model_ids
+    current_endpoint = current_meta.get("model_endpoint") or current.get("model_endpoint")
+    baseline_endpoint = baseline_meta.get("model_endpoint") or baseline.get("model_endpoint")
+    endpoint_mismatch = current_endpoint != baseline_endpoint
     if (
         current_suite != baseline_suite
         or current_version != baseline_version
         or current_sandbox != baseline_sandbox
+        or manifest_missing
+        or invalid_manifest
+        or repeat_mismatch
+        or thinking_budget_mismatch
+        or fingerprint_mismatch
+        or case_ids_mismatch
+        or case_count_mismatch
+        or model_mismatch
+        or endpoint_mismatch
+        or generation_mismatches
     ):
         return {
-            "baseline_label": (baseline.get("version") or {}).get("label", ""),
-            "baseline_commit": (baseline.get("version") or {}).get("git_commit"),
-            "current_commit": (current.get("version") or {}).get("git_commit"),
+            "baseline_label": baseline_meta.get("label", ""),
+            "baseline_commit": baseline_meta.get("git_commit"),
+            "current_commit": current_meta.get("git_commit"),
             "verdict": "incomparable",
             "recommendation": "review",
             "automatic_rollback_performed": False,
@@ -679,7 +793,15 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
             "baseline_suite_version": baseline_version,
             "current_sandbox_execution_enabled": current_sandbox,
             "baseline_sandbox_execution_enabled": baseline_sandbox,
-            "policy": "Relatórios de suítes, versões ou modos de execução diferentes não podem ser comparados como melhoria/regressão.",
+            "current_suite_fingerprint": current_fingerprint or None,
+            "baseline_suite_fingerprint": baseline_fingerprint or None,
+            "generation_mismatches": generation_mismatches,
+            "model_mismatch": model_mismatch,
+            "endpoint_mismatch": endpoint_mismatch,
+            "thinking_budget_mismatch": thinking_budget_mismatch,
+            "invalid_manifest": invalid_manifest,
+            "repeat_mismatch": repeat_mismatch,
+            "policy": "Relatórios com suíte, versão, manifesto de casos, modelo ou configuração de geração diferentes não podem ser comparados como melhoria/regressão.",
         }
     metrics = (
         "accuracy", "latency_mean_seconds", "latency_p50_seconds",
@@ -798,6 +920,23 @@ def build_report(
         "sandbox_execution_cases": sum(1 for item in results if item.get("sandbox_execution", {}).get("requested")),
         "sandbox_execution_matches": sum(1 for item in results if item.get("sandbox_execution", {}).get("requested") and item.get("sandbox_execution", {}).get("succeeded") is True),
     }
+    case_ids = [str(item.get("id") or "") for item in tasks]
+    suite_fingerprint = hashlib.sha256(
+        json.dumps(tasks, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    slowest_cases = [
+        {
+            "cycle": item.get("cycle"),
+            "case": str(item.get("case") or "")[:100],
+            "seconds": round(float(item["seconds"]), 3),
+            "passed": bool(item.get("passed")),
+            "routing_source": str(item.get("routing_source") or "")[:80],
+        }
+        for item in sorted(
+            (item for item in results if isinstance(item.get("seconds"), (int, float))),
+            key=lambda item: float(item["seconds"]), reverse=True,
+        )[:5]
+    ]
     return {
         "model_endpoint": base_url,
         "workspace": str(workspace),
@@ -805,7 +944,9 @@ def build_report(
         "completed_cycles": completed_cycles,
         "thinking_budget_tokens": thinking_budget_tokens,
         "suite": suite,
-        "suite_version": "competency-suites-v2",
+        "suite_version": "competency-suites-v3",
+        "suite_fingerprint": suite_fingerprint,
+        "case_ids": case_ids,
         "cases_per_cycle": len(tasks),
         "total_cases": total,
         "passed": passed,
@@ -816,6 +957,11 @@ def build_report(
         "latency_mean_seconds": round(statistics.mean(latencies), 3) if latencies else 0.0,
         "latency_p50_seconds": round(p50, 3),
         "latency_p95_seconds": round(p95, 3),
+        "latency_diagnostics": {
+            "slowest_cases": slowest_cases,
+            "sample_count": len(latencies),
+            "p95_method": "nearest-rank-per-report",
+        },
         "complete": complete,
         "version": version or {},
         "resource_metrics": resource_metrics or {},
@@ -860,7 +1006,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     workspace = Path(args.workspace).expanduser().resolve(strict=True)
     if not workspace.is_dir():
         raise ValueError("--workspace precisa ser uma pasta.")
-    verify_model_endpoint(args.base_url)
+    model_ids = verify_model_endpoint(args.base_url)
     executor, system_prompt, response_format = build_evaluation_context(workspace)
 
     all_tasks = json.loads((ROOT / "evals" / "tasks.json").read_text(encoding="utf-8"))
@@ -882,6 +1028,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     results: list[dict[str, Any]] = []
     completed_cycles = 0
     version = version_metadata(args.base_url, workspace, getattr(args, "label", ""))
+    version["model_ids"] = model_ids
     reasoning_mode = getattr(args, "reasoning_support", "auto")
     reasoning_supported = (
         True if reasoning_mode == "yes"
@@ -897,7 +1044,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "tool_routing": "deterministic-safe-filesystem+contextual-model-candidates-v1",
         "prompt_mode": "production_compact_catalog_sandboxed_empty_memory",
         "evaluation_suite": suite,
-        "evaluation_suite_version": "competency-suites-v2",
+        "evaluation_suite_version": "competency-suites-v3",
         "sandbox_execution_enabled": bool(getattr(args, "prepare_fixtures", False)),
     }
     warmup_started = time.perf_counter()

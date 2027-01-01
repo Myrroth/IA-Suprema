@@ -12,6 +12,7 @@ from ia_suprema.evolution_runner import (
     _has_comparable_resource_measurement,
     _global_previous_attempts,
     _metrics,
+    _missing_required_metrics,
     _needs_confirmation,
     _next_area,
     _repeats_previous_strategy,
@@ -21,6 +22,10 @@ from ia_suprema.evolution_runner import (
     _prompt_hash,
     _propose,
     _proposal_history_for_model,
+    _report_incompatibility_reason,
+    _reports_comparable,
+    _latency_diagnostics,
+    _proposal_target_cases,
     PROPOSAL_FORMAT,
     _set_status,
     _sync_dashboard_baseline,
@@ -166,20 +171,30 @@ class EvolutionRunnerTests(unittest.TestCase):
             report = {
                 "complete": True,
                 "suite": "conversation",
-                "suite_version": "competency-suites-v2",
+                "suite_version": "competency-suites-v3",
+                "suite_fingerprint": "a" * 64,
+                "case_ids": [f"conversation-{index}" for index in range(10)],
+                "cases_per_cycle": 10,
+                "completed_cycles": 1,
+                "repeat_cycles": 1,
+                "model_endpoint": "http://127.0.0.1:12345",
                 "accuracy": 0.8,
                 "total_cases": 10,
                 "latency_p50_seconds": 1.1,
                 "latency_p95_seconds": 2.2,
                 "diagnostics": {"action_cases": 0},
-                "resource_metrics": {"peak_inference_process_rss_mib": 1400.0},
+                "resource_metrics": {
+                    "peak_inference_process_rss_mib": 1400.0,
+                    "inference_process_cpu_seconds": 90.0,
+                },
                 "version": {
                     "label": "Luma saved best",
                     "git_commit": "deadbeef",
+                    "model_ids": ["qwen-local"],
                     "generation_config": {
                         "resource_warmup": "prompt-specific-before-measurement-v1",
                         "evaluation_suite": "conversation",
-                        "evaluation_suite_version": "competency-suites-v2",
+                        "evaluation_suite_version": "competency-suites-v3",
                     },
                 },
             }
@@ -767,7 +782,7 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertFalse(_has_comparable_resource_measurement({
             "complete": True, "version": {"generation_config": {"response_tokens": 2200}}
         }))
-        self.assertTrue(_has_comparable_resource_measurement({
+        self.assertFalse(_has_comparable_resource_measurement({
             "complete": True,
             "suite": "conversation",
             "suite_version": "competency-suites-v2",
@@ -775,6 +790,22 @@ class EvolutionRunnerTests(unittest.TestCase):
                 "resource_warmup": "prompt-specific-before-measurement-v1",
                 "evaluation_suite": "conversation",
                 "evaluation_suite_version": "competency-suites-v2",
+            }}
+        }))
+        self.assertTrue(_has_comparable_resource_measurement({
+            "complete": True, "suite": "conversation", "suite_version": "competency-suites-v3",
+            "suite_fingerprint": "b" * 64, "case_ids": ["a", "b"], "cases_per_cycle": 2,
+            "completed_cycles": 1, "repeat_cycles": 1, "total_cases": 2,
+            "model_endpoint": "http://127.0.0.1:12345",
+            "accuracy": 0.9, "latency_p50_seconds": 1.0, "latency_p95_seconds": 2.0,
+            "resource_metrics": {
+                "peak_inference_process_rss_mib": 1400.0,
+                "inference_process_cpu_seconds": 90.0,
+            },
+            "version": {"model_ids": ["qwen-local"], "generation_config": {
+                "resource_warmup": "prompt-specific-before-measurement-v1",
+                "evaluation_suite": "conversation",
+                "evaluation_suite_version": "competency-suites-v3",
             }}
         }))
 
@@ -826,6 +857,119 @@ class EvolutionRunnerTests(unittest.TestCase):
                 )
             with self.assertRaisesRegex(RuntimeError, "ciclos restantes"):
                 _next_area(store)
+
+    def test_conversation_cycles_100_to_106_are_detected_as_repeated_mechanisms(self):
+        previous = [
+            {"area": "conversation", "hypothesis": (
+                "Para conversas informais, priorizar a exploração da linguagem natural e o uso "
+                "do contexto e da intenção antes de responder."
+            )},
+            {"area": "conversation", "hypothesis": (
+                "Verificar referências implícitas em conversas informais e inferir o contexto "
+                "dos pronomes antes de gerar a resposta."
+            )},
+            {"area": "conversation", "hypothesis": (
+                "Adicionar um filtro de verificação do contexto antes da geração da resposta."
+            )},
+        ]
+        cycle_106 = (
+            "Para melhorar a interpretação de conversações informais, o modelo deve priorizar "
+            "a detecção de sintaxe conversacional antes de qualquer análise de contexto."
+        )
+        cycle_105 = (
+            "Aumentar a janela para análise de contexto e priorizar a verificação de referências "
+            "implícitas em conversas informais."
+        )
+        cycle_103 = (
+            "Introduzir um filtro de verificação de contexto antes da geração da resposta."
+        )
+        self.assertTrue(_repeats_previous_strategy(cycle_106, previous))
+        self.assertTrue(_repeats_previous_strategy(cycle_105, previous))
+        self.assertTrue(_repeats_previous_strategy(cycle_103, previous))
+
+    def test_distinct_conversational_strategy_is_not_blocked_by_reference_dedup(self):
+        previous = [{
+            "area": "conversation",
+            "hypothesis": (
+                "Priorizar a detecção de intenção conversacional antes da análise de contexto "
+                "em mensagens informais."
+            ),
+        }]
+        distinct = (
+            "Resolver elipses em pedidos com múltiplos objetos usando concordância verbal "
+            "e posição sintática, sem alterar prioridade de contexto ou intenção."
+        )
+        self.assertFalse(_repeats_previous_strategy(distinct, previous))
+
+    def test_latency_diagnostics_identify_per_run_outliers_and_target_cases(self):
+        report = {"results": [
+            {"cycle": 1, "case": "fast", "seconds": 1.0, "passed": True},
+            {"cycle": 1, "case": "slow-a", "seconds": 4.0, "passed": False},
+            {"cycle": 1, "case": "slow-b", "seconds": 3.0, "passed": True},
+        ]}
+        diagnostic = _latency_diagnostics(report)
+        self.assertEqual(diagnostic["runs"][0]["case_count"], 3)
+        self.assertEqual(diagnostic["runs"][0]["slowest_case"], "slow-a")
+        self.assertEqual(diagnostic["slowest_cases"][0]["case"], "slow-a")
+        self.assertEqual(_proposal_target_cases(report)[:1], ["slow-a"])
+
+    def test_strict_benchmark_comparison_rejects_different_model_or_manifest(self):
+        from copy import deepcopy
+
+        base = {
+            "complete": True, "suite": "conversation", "suite_version": "competency-suites-v3",
+            "suite_fingerprint": "c" * 64, "case_ids": ["one", "two"], "cases_per_cycle": 2,
+            "model_endpoint": "http://127.0.0.1:12345",
+            "version": {
+                "model_ids": ["qwen-local"], "model_endpoint": "http://127.0.0.1:12345",
+                "generation_config": {
+                    "response_tokens": 2200, "reasoning_controls_supported": False,
+                    "reasoning_control_source": "auto", "tool_count": 12,
+                    "tool_routing": "safe-v1", "prompt_mode": "production",
+                    "evaluation_suite": "conversation", "evaluation_suite_version": "competency-suites-v3",
+                    "sandbox_execution_enabled": False,
+                },
+            },
+            "results": [
+                {"cycle": 1, "case": "one"}, {"cycle": 1, "case": "two"},
+            ],
+        }
+        same = deepcopy(base)
+        self.assertTrue(_reports_comparable(base, same))
+        wrong_model = deepcopy(base)
+        wrong_model["version"]["model_ids"] = ["other-model"]
+        self.assertFalse(_reports_comparable(base, wrong_model))
+        wrong_cases = deepcopy(base)
+        wrong_cases["case_ids"] = ["one", "three"]
+        self.assertFalse(_reports_comparable(base, wrong_cases))
+        wrong_config = deepcopy(base)
+        wrong_config["version"]["generation_config"]["response_tokens"] = 4096
+        self.assertFalse(_reports_comparable(base, wrong_config))
+        incomplete = deepcopy(base)
+        incomplete["results"] = [{"cycle": 1, "case": "one"}]
+        self.assertFalse(_reports_comparable(base, incomplete))
+
+    def test_missing_required_resource_metrics_block_promotion(self):
+        self.assertEqual(
+            _missing_required_metrics(
+                {"accuracy_pct": 90, "latency_p50_ms": 1000, "latency_p95_ms": 1500,
+                 "peak_memory_mib": 1000, "cpu_seconds": 30, "evaluations": 10},
+                {"accuracy_pct": 90, "latency_p50_ms": 1000, "latency_p95_ms": 1500,
+                 "peak_memory_mib": 1000, "evaluations": 10},
+            ),
+            ["candidato.cpu_seconds"],
+        )
+
+    def test_report_validator_rejects_inconsistent_complete_accounting(self):
+        from ia_suprema.evolution_runner import _require_complete_benchmark_report
+
+        report = {
+            "complete": True, "cases_per_cycle": 2, "completed_cycles": 1,
+            "repeat_cycles": 1, "total_cases": 2, "passed": 2, "failed": 0,
+            "results": [{"cycle": 1, "case": "one"}],
+        }
+        with self.assertRaisesRegex(RuntimeError, "contagem inconsistente"):
+            _require_complete_benchmark_report(0, "", report)
 
     def test_metrics_include_real_tool_execution_only_when_measured(self):
         report = {
@@ -991,11 +1135,30 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertFalse(_needs_confirmation(baseline, over_memory_cap))
 
     def test_confirmation_reports_are_pooled_and_resource_peaks_are_conservative(self):
+        common = {
+            "complete": True, "suite": "conversation", "suite_version": "competency-suites-v3",
+            "suite_fingerprint": "f" * 64, "case_ids": ["case-a", "case-b"],
+            "cases_per_cycle": 2, "repeat_cycles": 1, "completed_cycles": 1,
+            "total_cases": 2, "thinking_budget_tokens": 0,
+            "model_endpoint": "http://127.0.0.1:12345",
+            "version": {
+                "model_endpoint": "http://127.0.0.1:12345", "model_ids": ["qwen-local"],
+                "generation_config": {
+                    "response_tokens": 2200, "reasoning_controls_supported": False,
+                    "reasoning_control_source": "auto", "tool_count": 12,
+                    "tool_routing": "safe-v1", "prompt_mode": "production",
+                    "evaluation_suite": "conversation", "evaluation_suite_version": "competency-suites-v3",
+                    "sandbox_execution_enabled": False,
+                },
+            },
+        }
         first = {
-            "complete": True, "repeat_cycles": 1, "completed_cycles": 1,
-            "total_cases": 2, "passed": 1, "accuracy": 0.5,
+            **common, "passed": 1, "accuracy": 0.5,
             "diagnostics": {"action_cases": 1, "action_tool_intent_matches": 1},
-            "results": [{"seconds": 1.0}, {"seconds": 2.0}],
+            "results": [
+                {"case": "case-a", "cycle": 1, "passed": True, "seconds": 1.0},
+                {"case": "case-b", "cycle": 1, "passed": False, "seconds": 2.0},
+            ],
             "resource_metrics": {
                 "peak_inference_process_rss_mib": 1800,
                 "inference_process_cpu_seconds": 100,
@@ -1003,9 +1166,12 @@ class EvolutionRunnerTests(unittest.TestCase):
             },
         }
         second = {
-            **first, "passed": 2, "accuracy": 1.0,
+            **common, "passed": 2, "accuracy": 1.0,
             "diagnostics": {"action_cases": 1, "action_tool_intent_matches": 0},
-            "results": [{"seconds": 3.0}, {"seconds": 4.0}],
+            "results": [
+                {"case": "case-a", "cycle": 1, "passed": True, "seconds": 3.0},
+                {"case": "case-b", "cycle": 1, "passed": True, "seconds": 4.0},
+            ],
             "resource_metrics": {
                 "peak_inference_process_rss_mib": 2100,
                 "inference_process_cpu_seconds": 120,
@@ -1019,7 +1185,10 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertEqual(combined["diagnostics"]["action_cases"], 2)
         self.assertEqual(combined["diagnostics"]["action_tool_intent_matches"], 1)
         self.assertEqual(combined["resource_metrics"]["peak_inference_process_rss_mib"], 2100)
-        self.assertEqual(combined["resource_metrics"]["inference_process_cpu_seconds"], 110)
+        self.assertEqual(combined["resource_metrics"]["inference_process_cpu_seconds"], 220)
+        self.assertEqual(combined["latency_p95_seconds"], 4.0)
+        self.assertEqual(combined["results"][0]["benchmark_run"], 1)
+        self.assertEqual(combined["results"][2]["benchmark_run"], 2)
 
     def test_cycle_start_clears_previous_decision_from_runner_status(self):
         import json
