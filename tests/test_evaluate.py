@@ -106,22 +106,26 @@ class EvaluationQualityTests(unittest.TestCase):
         self.assertEqual(sum(item.get("argument_intent_match") is True for item in action_results), 1)
         self.assertEqual(sum(item.get("protocol_valid") is True for item in message_results), 0)
 
-    def test_endpoint_preflight_requires_local_model_alias(self):
+    def test_endpoint_preflight_accepts_any_announced_model_id(self):
         import io
         from unittest.mock import patch
         from scripts.evaluate import verify_model_endpoint
 
-        response = io.BytesIO(json.dumps({
-            "data": [{"id": "local", "object": "model"}]
-        }).encode("utf-8"))
-        with patch("scripts.evaluate.urllib.request.urlopen", return_value=response):
-            verify_model_endpoint("http://127.0.0.1:12345")
+        model_ids = (
+            "local",
+            "qwen",
+            "/home/myrroth/.local/share/ia-suprema/models/Qwen3.5-2B-Q4_K_M.gguf",
+        )
+        for model_id in model_ids:
+            response = io.BytesIO(json.dumps({
+                "data": [{"id": model_id, "object": "model"}]
+            }).encode("utf-8"))
+            with patch("scripts.evaluate.urllib.request.urlopen", return_value=response):
+                verify_model_endpoint("http://127.0.0.1:12345")
 
-        wrong_response = io.BytesIO(json.dumps({
-            "data": [{"id": "qwen"}]
-        }).encode("utf-8"))
-        with patch("scripts.evaluate.urllib.request.urlopen", return_value=wrong_response):
-            with self.assertRaisesRegex(RuntimeError, "não anuncia esse alias"):
+        empty_response = io.BytesIO(json.dumps({"data": []}).encode("utf-8"))
+        with patch("scripts.evaluate.urllib.request.urlopen", return_value=empty_response):
+            with self.assertRaisesRegex(RuntimeError, "nenhum modelo"):
                 verify_model_endpoint("http://127.0.0.1:12345")
 
     def test_non_json_output_is_rejected_even_for_message_case(self):

@@ -56,6 +56,19 @@ class EvaluationTests(unittest.TestCase):
             verify_model_endpoint("http://127.0.0.1:12345")
         self.assertEqual(urlopen.call_count, 2)
 
+    def test_endpoint_accepts_announced_gguf_path_without_local_alias(self):
+        response = io.BytesIO(
+            b'{"data":[{"id":"/home/myrroth/.local/share/ia-suprema/models/Qwen3.5-2B-Q4_K_M.gguf"}]}'
+        )
+        with patch("scripts.evaluate.urllib.request.urlopen", return_value=response):
+            verify_model_endpoint("http://127.0.0.1:12345")
+
+    def test_endpoint_rejects_empty_model_list(self):
+        response = io.BytesIO(b'{"data":[]}')
+        with patch("scripts.evaluate.urllib.request.urlopen", return_value=response):
+            with self.assertRaisesRegex(RuntimeError, "nenhum modelo"):
+                verify_model_endpoint("http://127.0.0.1:12345")
+
     def test_request_model_does_not_retry_http_errors(self):
         error = urllib.error.HTTPError(
             "http://127.0.0.1:12345/v1/chat/completions",
