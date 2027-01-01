@@ -67,6 +67,24 @@ class BrainBridgeClientTests(unittest.TestCase):
                     token_file=token,
                 )
 
+    def test_inventory_uses_handshake_confirmed_agent_health_endpoint(self):
+        client = object.__new__(BrainBridgeClient)
+        client._request = Mock(return_value={
+            "delegatable_agents": ["GOOSE", "codex", "unknown"],
+            "performance_rankings": {"coding": [{"agent_id": "codex", "score": 0.9}]},
+            "agents": [
+                {"id": "goose", "installed": True, "ready": True},
+                {"id": "codex", "installed": True, "ready": True},
+            ],
+        })
+        inventory = client.inventory()
+        client._request.assert_called_once_with(
+            "GET", "/api/internal/luma/agents/health"
+        )
+        self.assertEqual(inventory["delegatable_agents"], ["goose", "codex"])
+        self.assertEqual(inventory["performance_rankings"]["coding"][0]["agent_id"], "codex")
+        self.assertEqual(len(inventory["agent_statuses"]), 2)
+
     def test_cancel_uses_only_the_selected_internal_task_route(self):
         client = object.__new__(BrainBridgeClient)
         client._request = Mock(return_value={"task": {"id": "0123456789ab", "state": "cancelled"}})
