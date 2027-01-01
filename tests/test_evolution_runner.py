@@ -6,6 +6,7 @@ from unittest.mock import patch
 from ia_suprema.agent import load_evolution_prompt_suffix
 from ia_suprema.evolution_runner import (
     MAX_PROMPT_CHARS,
+    AgentProposalError,
     _aggregate_confirmation_reports,
     _failure_summary,
     _extract_hypothesis,
@@ -22,8 +23,10 @@ from ia_suprema.evolution_runner import (
     _strategy_tokens,
     _prompt_hash,
     _propose,
+    _propose_agent_improvement,
     _proposal_history_for_model,
     _report_incompatibility_reason,
+    _read_cgroup_snapshot,
     _reports_comparable,
     _latency_diagnostics,
     _proposal_target_cases,
@@ -40,6 +43,198 @@ from ia_suprema.evolution_runner import (
 
 
 class EvolutionRunnerTests(unittest.TestCase):
+    def test_agent_proposal_receives_rejected_strategies_as_data(self):
+        previous = [{
+            "area": "coding",
+            "hypothesis": "Reutilizar o roteador existente para evitar selecionar ferramentas incompatíveis.",
+            "change_mechanism": "Verificar o catálogo de ferramentas antes de delegar.",
+            "result": "Rejeitada: não reduziu as falhas medidas.",
+            "state": "rejected",
+        }]
+        proposal = {
+            "hypothesis": "Validar o retorno do executor contra o estado persistido da tarefa.",
+            "objective": "Adicionar uma verificação de consistência entre o retorno do agente e o registro da missão.",
+            "context": "O benchmark identificou divergência entre o estado retornado e o estado armazenado.",
+            "success_criteria": "Adicionar testes de regressão para estados divergentes e manter a suíte existente aprovada.",
+        }
+        with patch(
+            "ia_suprema.evolution_runner.request_model",
+            return_value=__import__("json").dumps(proposal),
+        ) as request, patch(
+            "ia_suprema.evolution_runner._strategy_repeat_reason",
+            return_value=None,
+        ):
+            result = _propose_agent_improvement(
+                "http://127.0.0.1:12345",
+                {"id": "coding", "name": "Programação", "focus": "Corrigir falhas técnicas."},
+                {"suite": "coding", "accuracy": 0.5, "results": []},
+                256,
+                previous_attempts=previous,
+            )
+        self.assertIn("Validar o retorno", result["hypothesis"])
+        prompt = request.call_args.args[2]
+        self.assertIn("mechanisms_to_avoid", prompt)
+        self.assertIn("seleção por intenção combinada com verificação de pré-condições", prompt)
+        self.assertNotIn("Reutilizar o roteador", prompt)
+        self.assertIn("dado de experimentos anteriores", prompt)
+
+    def test_agent_proposal_retries_and_records_repeated_mechanisms(self):
+        proposal = {
+            "hypothesis": "Reutilizar o roteador existente para evitar selecionar ferramentas incompatíveis.",
+            "objective": "Verificar o catálogo de ferramentas antes de delegar a execução.",
+            "context": "Os casos falhos usam nomes de ferramentas que não pertencem ao catálogo.",
+            "success_criteria": "Adicionar testes para nomes de ferramenta ausentes e conservar a suíte atual.",
+        }
+        with patch(
+            "ia_suprema.evolution_runner.request_model",
+            return_value=__import__("json").dumps(proposal),
+        ) as request, patch(
+            "ia_suprema.evolution_runner._strategy_repeat_reason",
+            return_value="sobreposição conceitual significativa",
+        ):
+            with self.assertRaises(AgentProposalError) as raised:
+                _propose_agent_improvement(
+                    "http://127.0.0.1:12345",
+                    {"id": "coding", "name": "Programação", "focus": "Corrigir falhas técnicas."},
+                    {"suite": "coding", "accuracy": 0.5, "results": []},
+                    256,
+                    previous_attempts=[],
+                )
+        self.assertEqual(request.call_count, 3)
+        self.assertEqual(len(raised.exception.attempts), 3)
+        self.assertTrue(all(item["state"] == "rejected" for item in raised.exception.attempts))
+
+    def test_cgroup_snapshot_reads_shared_slice_memory_and_cpu(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            (path / "memory.current").write_text(str(1536 * 1024 * 1024), encoding="utf-8")
+            (path / "cpu.stat").write_text("usage_usec 2500000\nuser_usec 1000000\n", encoding="utf-8")
+            snapshot = _read_cgroup_snapshot(path)
+        self.assertAlmostEqual(snapshot["memory_mib"], 1536.0)
+        self.assertEqual(snapshot["cpu_usage_usec"], 2500000.0)
+
+    def test_generic_gate_prefers_shared_cgroup_resources_to_process_only_rss(self):
+        metrics = _metrics({
+            "accuracy": 0.9,
+            "total_cases": 10,
+            "latency_p50_seconds": 0.1,
+            "latency_p95_seconds": 0.2,
+            "resource_metrics": {
+                "peak_inference_process_rss_mib": 600,
+                "inference_process_cpu_seconds": 5,
+                "peak_cgroup_memory_mib": 3200,
+                "cgroup_cpu_seconds": 20,
+            },
+        })
+        self.assertEqual(metrics["peak_memory_mib"], 3200.0)
+        self.assertEqual(metrics["cpu_seconds"], 20.0)
+
+    def test_voice_metrics_are_preserved_by_generic_evolution_gate(self):
+        metrics = _metrics({
+            "accuracy": 0.91,
+            "total_cases": 32,
+            "latency_p50_seconds": 0.8,
+            "latency_p95_seconds": 2.1,
+            "resource_metrics": {
+                "peak_inference_process_rss_mib": 1200,
+                "inference_process_cpu_seconds": 45,
+            },
+            "metrics": {
+                "wer_pct": 8.0,
+                "cer_pct": 3.5,
+                "safety_regressions": 1,
+                "critical_failures": 0,
+            },
+        })
+        self.assertEqual(metrics["wer_pct"], 8.0)
+        self.assertEqual(metrics["cer_pct"], 3.5)
+        self.assertEqual(metrics["safety_regressions"], 1.0)
+        self.assertEqual(metrics["critical_failures"], 0.0)
+
+    def test_voice_failure_summary_exposes_wer_cer_and_wake_detection_metrics(self):
+        summary = _failure_summary({
+            "results": [
+                {
+                    "case": "command_01",
+                    "passed": False,
+                    "wer": 1.35,
+                    "cer": 0.42,
+                    "seconds": 1.7,
+                },
+                {
+                    "case": "wake_03",
+                    "passed": False,
+                    "correct": False,
+                    "first_detection_seconds": 2.8,
+                },
+            ],
+        })
+        self.assertIn("qualidade_de_transcricao", summary[0]["failure_categories"])
+        self.assertEqual(summary[0]["observed_metrics"]["wer"], 1.35)
+        self.assertIn("deteccao_de_palavra_de_ativacao", summary[1]["failure_categories"])
+        self.assertFalse(summary[1]["observed_metrics"]["correct"])
+
+    def test_voice_confirmation_aggregates_wer_cer_and_safety_counts(self):
+        def report(accuracy, wer, cer, false_positives):
+            return {
+                "complete": True,
+                "suite": "voice",
+                "suite_version": "voice-pipeline-v1",
+                "suite_fingerprint": "a" * 64,
+                "case_ids": ["command-1", "wake-1"],
+                "cases_per_cycle": 2,
+                "repeat_cycles": 1,
+                "completed_cycles": 1,
+                "total_cases": 2,
+                "passed": 2,
+                "failed": 0,
+                "accuracy": accuracy,
+                "model_endpoint": "local-voice-pipeline",
+                "version": {
+                    "model_endpoint": "local-voice-pipeline",
+                    "model_ids": ["whisper:test", "vosk:test", "tts:test"],
+                    "generation_config": {
+                        "response_tokens": 0,
+                        "reasoning_controls_supported": False,
+                        "reasoning_control_source": "not_applicable",
+                        "tool_count": 0,
+                        "tool_routing": "not_applicable",
+                        "prompt_mode": "not_applicable",
+                        "evaluation_suite": "voice",
+                        "evaluation_suite_version": "voice-pipeline-v1",
+                        "sandbox_execution_enabled": False,
+                    },
+                },
+                "metrics": {
+                    "wer_pct": wer,
+                    "cer_pct": cer,
+                    "safety_regressions": false_positives,
+                    "critical_failures": 0,
+                },
+                "resource_metrics": {
+                    "peak_inference_process_rss_mib": 1200,
+                    "inference_process_cpu_seconds": 45,
+                },
+                "diagnostics": {"wake_false_positives": false_positives},
+                "results": [
+                    {"case": "command-1", "passed": True, "seconds": 0.8},
+                    {"case": "wake-1", "passed": True, "seconds": 0.5},
+                ],
+            }
+
+        combined = _aggregate_confirmation_reports([
+            report(0.90, 10.0, 4.0, 1),
+            report(0.92, 8.0, 3.0, 0),
+        ])
+        metrics = _metrics(combined)
+        self.assertAlmostEqual(metrics["accuracy_pct"], 91.0)
+        self.assertEqual(metrics["wer_pct"], 9.0)
+        self.assertEqual(metrics["cer_pct"], 3.5)
+        self.assertEqual(metrics["safety_regressions"], 1.0)
+        self.assertEqual(metrics["critical_failures"], 0.0)
+        self.assertEqual(combined["total_cases"], 4)
+        self.assertEqual(combined["repeat_cycles"], 2)
+
     def test_runner_accepts_only_supported_batch_sizes_through_100(self):
         for count in (1, 2, 3, 4, 5, 10, 50, 100):
             with self.subTest(count=count):
@@ -848,16 +1043,18 @@ class EvolutionRunnerTests(unittest.TestCase):
         )
         self.assertTrue(_repeats_previous_strategy(cycle_86, previous))
 
-    def test_runner_area_selector_exhausts_only_enabled_competencies(self):
-        from ia_suprema.evolution import EvolutionStore
+    def test_runner_area_selector_exhausts_only_enabled_prompt_competencies(self):
+        from ia_suprema.evolution import EvolutionStore, supported_areas
         with tempfile.TemporaryDirectory() as directory:
             store = EvolutionStore(Path(directory) / "memory.sqlite3")
-            for number in range(120):
-                store.create_cycle(
-                    "conversation", f"Conversation {number}", "Diagnostic cycle", "prompt"
-                )
+            for area in supported_areas():
+                for number in range(area["target"]):
+                    store.create_cycle(
+                        area["id"], f"{area['id']} {number}",
+                        "Diagnostic cycle", area["change_type"],
+                    )
             with self.assertRaisesRegex(RuntimeError, "ciclos restantes"):
-                _next_area(store)
+                _next_area(store, executor_filter="prompt")
 
     def test_conversation_cycles_100_to_106_are_detected_as_repeated_mechanisms(self):
         previous = [
@@ -1051,11 +1248,19 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertEqual(coding[0]["hypothesis"], saved["hypothesis"])
         self.assertEqual(tools, [])
 
-    def test_only_implemented_prompt_competencies_are_eligible_for_autonomous_prompt_cycles(self):
-        from ia_suprema.evolution import supported_areas, EXECUTOR_REGISTRY
-        self.assertEqual([item["id"] for item in supported_areas()], ["conversation"])
+    def test_prompt_executor_uses_distinct_competency_suites_and_code_areas_are_conditional(self):
+        from ia_suprema.evolution import supported_areas, EXECUTOR_REGISTRY, area_executor_status
+        self.assertEqual(
+            [item["id"] for item in supported_areas()],
+            ["conversation", "reasoning", "research", "control"],
+        )
         self.assertEqual(EXECUTOR_REGISTRY["prompt"]["status"], "available")
-        self.assertEqual(EXECUTOR_REGISTRY["tool"]["status"], "blocked")
+        self.assertEqual(EXECUTOR_REGISTRY["tool"]["status"], "conditional")
+        self.assertTrue(area_executor_status({"id": "coding", "change_type": "tool"})["executor_conditional"])
+        self.assertEqual(
+            area_executor_status({"id": "research", "change_type": "research"})["benchmark_suites"],
+            ["research"],
+        )
 
     def test_model_history_warns_against_repeated_tool_routing_prechecks(self):
         import json

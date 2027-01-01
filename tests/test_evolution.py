@@ -7,6 +7,7 @@ from ia_suprema.evolution import (
     EvolutionStore,
     assess_candidate,
     normalize_metrics,
+    supported_areas,
 )
 
 
@@ -16,6 +17,17 @@ class EvolutionStoreTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.database = Path(self.temp.name) / "memory.sqlite3"
         self.store = EvolutionStore(self.database)
+
+    def test_word_and_character_error_rates_may_exceed_one_hundred_percent(self):
+        normalized = normalize_metrics({
+            "accuracy_pct": 0,
+            "wer_pct": 145.5,
+            "cer_pct": 112.0,
+        })
+        self.assertEqual(normalized["wer_pct"], 145.5)
+        self.assertEqual(normalized["cer_pct"], 112.0)
+        with self.assertRaisesRegex(ValueError, "accuracy_pct"):
+            normalize_metrics({"accuracy_pct": 101})
 
     def test_database_starts_empty_without_fabricated_generations_or_scores(self):
         overview = self.store.overview()
@@ -32,24 +44,41 @@ class EvolutionStoreTests(unittest.TestCase):
         self.assertEqual(first["cycle_number"], 1)
         self.assertEqual(second["cycle_number"], 2)
         self.assertEqual(first["area"], "conversation")
-        self.assertEqual(second["area"], "conversation")
+        self.assertEqual(second["area"], "reasoning")
         reopened = EvolutionStore(self.database)
         self.assertEqual(len(reopened.cycles(limit=10)), 2)
         self.assertEqual(reopened.overview()["reserved_cycles"], 2)
 
-    def test_overview_marks_competencies_without_executors_as_blocked(self):
+    def test_overview_distinguishes_prompt_and_conditional_multiagent_executors(self):
         areas = {item["id"]: item for item in self.store.overview()["areas"]}
         self.assertEqual(areas["conversation"]["executor_status"], "available")
         self.assertTrue(areas["conversation"]["executor_available"])
-        self.assertEqual(areas["coding"]["executor_status"], "blocked")
-        self.assertFalse(areas["coding"]["executor_available"])
+        self.assertEqual(areas["reasoning"]["benchmark_suites"], ["reasoning"])
+        self.assertEqual(areas["research"]["executor_status"], "available")
+        self.assertEqual(areas["research"]["benchmark_suites"], ["research"])
+        self.assertEqual(areas["tools"]["benchmark_suites"], ["tools"])
+        for area in ("tools", "memory", "safety", "coding", "agents", "multimodal"):
+            self.assertEqual(areas[area]["executor_status"], "conditional")
+            self.assertFalse(areas[area]["executor_available"])
+            self.assertTrue(areas[area]["executor_conditional"])
+        self.assertEqual(areas["multimodal"]["benchmark_suites"], ["voice"])
         self.assertIn("executor_registry", self.store.overview())
 
-    def test_next_cycle_stops_when_the_only_enabled_competency_reaches_its_target(self):
-        for number in range(AREAS[0]["target"]):
-            self.store.create_cycle(
-                "conversation", f"Conversation {number}", "Diagnostic cycle", "prompt"
-            )
+    def test_code_and_voice_areas_are_only_scheduled_in_multiagent_mode(self):
+        normal = {item["id"] for item in supported_areas()}
+        with_agents = {item["id"] for item in supported_areas(include_agents=True)}
+        for area in ("tools", "memory", "safety", "coding", "agents", "multimodal"):
+            self.assertNotIn(area, normal)
+            self.assertIn(area, with_agents)
+        self.assertIn("research", normal)
+
+    def test_next_cycle_stops_when_all_prompt_competencies_reach_their_targets(self):
+        for area in supported_areas():
+            for number in range(area["target"]):
+                self.store.create_cycle(
+                    area["id"], f"{area['id']} {number}", "Diagnostic cycle",
+                    area["change_type"],
+                )
         with self.assertRaisesRegex(ValueError, "ciclos restantes"):
             self.store.create_next_cycle()
 

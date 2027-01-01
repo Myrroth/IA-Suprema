@@ -1214,7 +1214,7 @@ def main() -> int:
     parser.add_argument("--label", default="", help="Rótulo da versão/modelo avaliado.")
     parser.add_argument(
         "--suite", default="all",
-        help="Competência avaliada: all, conversation, reasoning, tools, coding, memory, control, safety ou multimodal.",
+        help="Competência avaliada: all, conversation, reasoning, research, tools, coding, memory, control, safety, multimodal ou agents.",
     )
     parser.add_argument(
         "--prepare-fixtures", action="store_true",

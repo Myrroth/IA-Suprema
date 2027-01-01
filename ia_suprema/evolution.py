@@ -35,89 +35,150 @@ AREAS = (
     {"id": "safety", "name": "Segurança e confiabilidade", "target": 120, "change_type": "safety",
      "focus": "Permissões, prompt injection, falhas, privacidade e recuperação segura."},
 )
+# The prompt executor changes only instructions, but each area is evaluated
+# against its own competency suite. Code and orchestration use real agents and
+# remain opt-in because they create isolated worktrees and require provider auth.
+AREA_EXECUTOR_OVERRIDES = {
+    "conversation": "prompt",
+    "reasoning": "prompt",
+    "research": "prompt",
+    "control": "prompt",
+    "tools": "orchestration",
+    "memory": "orchestration",
+    "safety": "orchestration",
+    "coding": "orchestration",
+    "agents": "orchestration",
+    "multimodal": "voice",
+}
+AREA_BENCHMARK_SUITES = {
+    "conversation": "conversation",
+    "reasoning": "reasoning",
+    "research": "research",
+    "tools": "tools",
+    "memory": "memory",
+    "control": "control",
+    "multimodal": "voice",
+    "safety": "safety",
+    "coding": "coding",
+    "agents": "agents",
+}
+
 EXECUTOR_REGISTRY = {
     "prompt": {
         "status": "available",
-        "supported_areas": ("conversation",),
-        "benchmark_suites": ("conversation",),
-        "reason": "O executor atual só altera instruções de conversação e compreensão.",
+        "supported_areas": (
+            "conversation", "reasoning", "research", "control",
+        ),
+        "benchmark_suites": (
+            "conversation", "reasoning", "research", "control",
+        ),
+        "reason": (
+            "Executor de instruções ativo. Cada competência usa sua suíte própria; "
+            "isso melhora o comportamento instruído, não altera código nem pesos."
+        ),
+    },
+    "orchestration": {
+        "status": "conditional",
+        "supported_areas": ("coding", "agents", "tools", "memory", "safety"),
+        "benchmark_suites": ("coding", "agents", "tools", "memory", "safety"),
+        "reason": (
+            "Executor multiagente implementado. Ative o modo multiagente; exige ao menos "
+            "dois conectores ACP/Codex realmente disponíveis. Implementação e revisão "
+            "rodam em worktrees isolados e a integração continua exigindo autorização."
+        ),
+    },
+    "voice": {
+        "status": "conditional",
+        "supported_areas": ("multimodal",),
+        "benchmark_suites": ("voice",),
+        "reason": (
+            "Executor de voz condicionado à presença das gravações locais de referência, "
+            "Whisper, Vosk e modelo TTS. Compara ASR WER/CER, wake-word, latência e síntese; "
+            "não treina pesos nem envia áudios para agentes."
+        ),
     },
     "runtime": {
         "status": "blocked",
         "supported_areas": (),
         "benchmark_suites": ("reasoning",),
-        "reason": "Executor de runtime e comparação de políticas de raciocínio ainda não implementado.",
+        "reason": "Falta executor para alterar e comparar políticas internas de runtime.",
     },
     "tool": {
-        "status": "blocked",
-        "supported_areas": (),
-        "benchmark_suites": ("tools", "coding"),
-        "reason": "Há avaliação isolada com sandbox, mas ainda não há executor que proponha e aplique melhorias de ferramentas.",
-    },
-    "memory": {
-        "status": "blocked",
-        "supported_areas": (),
-        "benchmark_suites": ("memory",),
-        "reason": "A suíte verifica operações reais em memória descartável; executor de melhorias de memória ainda não implementado.",
+        "status": "conditional",
+        "supported_areas": ("tools",),
+        "benchmark_suites": ("tools",),
+        "reason": "Alterações no roteador e executor de ferramentas usam equipe multiagente e fixtures descartáveis; exigem conectores ACP/Codex disponíveis.",
     },
     "research": {
-        "status": "blocked",
-        "supported_areas": (),
-        "benchmark_suites": (),
-        "reason": "Falta um executor de pesquisa com corpus, fontes e métricas de evidência.",
-    },
-    "orchestration": {
-        "status": "blocked",
-        "supported_areas": (),
-        "benchmark_suites": (),
-        "reason": "Falta executor de delegação com agentes reais, isolamento e revisão independente.",
+        "status": "available",
+        "supported_areas": ("research",),
+        "benchmark_suites": ("research",),
+        "reason": "O executor de instruções avalia intenção de pesquisa e uso de web_search/web_fetch; a suíte não certifica factualidade, que exige fontes e verificação independente.",
     },
     "integration": {
         "status": "blocked",
         "supported_areas": (),
         "benchmark_suites": ("control",),
-        "reason": "A suíte atual mede apenas intenção; integrações reais precisam de ambiente de teste autorizado.",
+        "reason": "A suíte de controle mede intenção; integração real requer dispositivos e ambiente autorizado de testes.",
     },
     "model": {
         "status": "blocked",
         "supported_areas": (),
         "benchmark_suites": ("multimodal",),
-        "reason": "Texto de voz transcrito não substitui benchmark de áudio, ASR, visão ou multimodalidade.",
-    },
-    "safety": {
-        "status": "blocked",
-        "supported_areas": (),
-        "benchmark_suites": ("safety",),
-        "reason": "Testes de segurança existem, mas falta executor específico com avaliação adversarial independente.",
+        "reason": "A suíte multimodal atual usa texto transcrito; não mede ASR, áudio, visão ou TTS.",
     },
     "dataset": {
         "status": "blocked",
         "supported_areas": (),
         "benchmark_suites": (),
-        "reason": "Fine-tuning depende de corpus revisado, divisão isolada e treinamento externo validado.",
+        "reason": "Fine-tuning exige corpus revisado, divisão isolada e executor de treinamento validado.",
     },
 }
 
 
+def benchmark_suite_for_area(area: dict[str, Any] | str) -> str:
+    area_id = str(area.get("id") or "") if isinstance(area, dict) else str(area)
+    suite = AREA_BENCHMARK_SUITES.get(area_id)
+    if not suite:
+        raise ValueError(f"A competência {area_id!r} não possui suíte de benchmark.")
+    return suite
+
+
 def area_executor_status(area: dict[str, Any]) -> dict[str, Any]:
-    executor = EXECUTOR_REGISTRY.get(str(area.get("change_type") or ""), {})
-    enabled = str(area.get("id") or "") in executor.get("supported_areas", ())
+    area_id = str(area.get("id") or "")
+    executor_id = AREA_EXECUTOR_OVERRIDES.get(
+        area_id, str(area.get("change_type") or "")
+    )
+    executor = EXECUTOR_REGISTRY.get(executor_id, {})
+    enabled = area_id in executor.get("supported_areas", ())
+    conditional = executor.get("status") == "conditional" and enabled
+    suite = AREA_BENCHMARK_SUITES.get(area_id)
+    available = enabled and not conditional
     return {
-        "executor": str(area.get("change_type") or ""),
-        "executor_status": "available" if enabled else "blocked",
-        "executor_available": enabled,
+        "executor": executor_id,
+        "executor_status": "conditional" if conditional else ("available" if available else "blocked"),
+        "executor_available": available,
+        "executor_conditional": conditional,
         "executor_reason": (
-            "Executor e benchmark correspondentes disponíveis."
-            if enabled else str(executor.get("reason") or "Nenhum executor registrado.")
+            str(executor.get("reason") or "Requer ativação explícita e dependências externas.")
+            if conditional else (
+                str(executor.get("reason") or "Executor e benchmark correspondentes disponíveis.")
+                if available else str(executor.get("reason") or "Nenhum executor registrado.")
+            )
         ),
-        "benchmark_suites": list(executor.get("benchmark_suites") or ()),
+        "benchmark_suites": [suite] if suite else list(executor.get("benchmark_suites") or ()),
     }
 
 
-def supported_areas() -> tuple[dict[str, Any], ...]:
-    return tuple(
-        item for item in AREAS if area_executor_status(item)["executor_available"]
-    )
+def supported_areas(include_agents: bool = False) -> tuple[dict[str, Any], ...]:
+    result = []
+    for item in AREAS:
+        status = area_executor_status(item)
+        if status["executor_available"] or (
+            include_agents and status.get("executor_conditional")
+        ):
+            result.append(item)
+    return tuple(result)
 
 
 AREA_BY_ID = {item["id"]: item for item in AREAS}
@@ -174,7 +235,9 @@ def normalize_metrics(metrics: dict[str, Any]) -> dict[str, float]:
         number = float(value)
         if not math.isfinite(number) or number < 0:
             raise ValueError(f"A métrica {key} precisa ser finita e não negativa.")
-        if key.endswith("_pct") and number > 100:
+        # Word/CER error rates can legitimately exceed 100% when insertions
+        # dominate a very poor transcription; accuracy-style percentages cannot.
+        if key.endswith("_pct") and key not in {"wer_pct", "cer_pct"} and number > 100:
             raise ValueError(f"A métrica {key} deve estar entre 0 e 100.")
         normalized[key] = round(number, 4)
     return normalized

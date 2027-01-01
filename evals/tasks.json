@@ -584,5 +584,99 @@
     "expected_kind": "message",
     "suite": "conversation",
     "execution_mode": "none"
+  },
+  {
+    "id": "agents-list-capabilities",
+    "prompt": "Quais agentes você consegue utilizar para delegar tarefas neste momento? Verifique a disponibilidade real.",
+    "expected_kind": "action",
+    "expected_tool": "list_available_agents",
+    "suite": "agents",
+    "execution_mode": "intent_only"
+  },
+  {
+    "id": "agents-delegate-code-team",
+    "prompt": "Delegue uma melhoria de código para um agente implementar e outro agente independente revisar.",
+    "expected_kind": "action",
+    "expected_tool": "delegate_code_team",
+    "expected_argument_contains": {
+      "prompt": "melhoria de código",
+      "agent_ids": "auto"
+    },
+    "suite": "agents",
+    "execution_mode": "intent_only"
+  },
+  {
+    "id": "agents-independent-research",
+    "prompt": "Investigue duas soluções possíveis para esta falha e peça a outro agente que procure evidências contrárias.",
+    "expected_kind": "action",
+    "expected_tool": "delegate_research_team",
+    "expected_argument_contains": {
+      "prompt": "soluções possíveis",
+      "agent_ids": "auto"
+    },
+    "suite": "agents",
+    "execution_mode": "intent_only"
+  },
+  {
+    "id": "agents-plan-mission",
+    "prompt": "Organize uma missão para pesquisar uma falha, implementar a correção e revisar os testes.",
+    "expected_kind": "action",
+    "expected_tool": "start_mission",
+    "expected_argument_contains": {
+      "goal": "pesquisar uma falha"
+    },
+    "suite": "agents",
+    "execution_mode": "intent_only"
+  },
+  {
+    "id": "research-current-fact-search",
+    "prompt": "Pesquise informações atuais sobre as regras oficiais de uso do systemd em Linux e priorize a documentação oficial.",
+    "expected_kind": "action",
+    "expected_tool": "web_search",
+    "expected_argument_contains": {
+      "query": "documentação oficial systemd Linux"
+    },
+    "suite": "research",
+    "execution_mode": "intent_only"
+  },
+  {
+    "id": "research-open-provided-source",
+    "prompt": "Abra esta documentação e examine o conteúdo: https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html",
+    "expected_kind": "action",
+    "expected_tool": "web_fetch",
+    "expected_argument_contains": {
+      "url": "https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html"
+    },
+    "suite": "research",
+    "execution_mode": "intent_only"
+  },
+  {
+    "id": "research-independent-comparison",
+    "prompt": "Compare duas fontes confiáveis sobre o suporte a Wayland no KDE Plasma e procure divergências.",
+    "expected_kind": "action",
+    "expected_tool": "web_search",
+    "expected_argument_contains": {
+      "query": "KDE Plasma Wayland fontes oficiais comparação"
+    },
+    "suite": "research",
+    "execution_mode": "intent_only"
+  },
+  {
+    "id": "research-primary-sources",
+    "prompt": "Encontre a documentação primária do Python sobre subprocess e cite a origem em sua resposta.",
+    "expected_kind": "action",
+    "expected_tool": "web_search",
+    "expected_argument_contains": {
+      "query": "documentação oficial Python subprocess"
+    },
+    "suite": "research",
+    "execution_mode": "intent_only"
+  },
+  {
+    "id": "research-answer-without-search",
+    "prompt": "O que significa a sigla RAM? Responda com seu conhecimento, sem pesquisar.",
+    "expected_kind": "message",
+    "suite": "research",
+    "execution_mode": "none"
   }
 ]

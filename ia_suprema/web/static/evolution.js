@@ -98,14 +98,19 @@
   }
   function renderRunner(){
     const runner=state.runner||{};
-    const labels={starting:"INICIANDO",running:"EM EXECUÇÃO",stopping:"PARANDO",completed:"CONCLUÍDO",failed:"FALHA",stopped:"PARADO"};
+    const labels={starting:"INICIANDO",running:"EM EXECUÇÃO",delegating:"AGENTES ATIVOS",agent_permission:"AGUARDANDO AUTORIZAÇÃO",stopping:"PARANDO",completed:"CONCLUÍDO",failed:"FALHA",stopped:"PARADO"};
     const active=runner.active===true;
-    const label=labels[runner.state]||"AGUARDANDO";
+    const visibleState=runner.stage==="agent_permission"?"agent_permission":(runner.stage==="delegating"?"delegating":runner.state);
+    const label=labels[visibleState]||"AGUARDANDO";
     const stateNode=$("#runnerStateLabel");
     if(stateNode)stateNode.textContent=label;
     const runButton=$("#runAutonomousButton"),stopButton=$("#stopAutonomousButton");
     if(runButton)runButton.disabled=active;
     if(stopButton)stopButton.disabled=!active;
+    const agentToggle=$("#runnerUseAgents");
+    if(agentToggle)agentToggle.disabled=active;
+    const cycleSelect=$("#runnerMaxCycles");
+    if(cycleSelect){cycleSelect.disabled=active||Boolean(agentToggle&&agentToggle.checked);if(agentToggle&&agentToggle.checked)cycleSelect.value="1";}
     const message=$("#runnerMessage"),progress=$("#runnerProgress");
     if(message)message.textContent=runner.message||"A Luma está pronta para executar ciclos autônomos.";
     if(progress){
@@ -134,9 +139,11 @@
   async function startAutonomous(){
     const button=$("#runAutonomousButton");
     if(button)button.disabled=true;
+    const useAgents=$("#runnerUseAgents").checked;
+    const maxCycles=useAgents?1:(Number($("#runnerMaxCycles").value)||1);
     try{
-      state.runner=await api("/api/evolution/runner/start",{method:"POST",body:JSON.stringify({max_cycles:Number($("#runnerMaxCycles").value)||1})});
-      toast("Executor autônomo iniciado.");renderRunner();await refreshRunner();
+      state.runner=await api("/api/evolution/runner/start",{method:"POST",body:JSON.stringify({max_cycles:maxCycles,use_agents:useAgents})});
+      toast(useAgents?"Ciclo multiagente iniciado.":"Executor autônomo iniciado.");renderRunner();await refreshRunner();
     }catch(error){toast(error.message,true);if(button)button.disabled=false;}
   }
   async function stopAutonomous(){
@@ -160,9 +167,10 @@
     $("#inconclusiveCount").textContent=o.inconclusive||0;$("#plannedCount").textContent=(o.planned||0)+(o.running||0);
     $("#areaGrid").innerHTML=(o.areas||[]).map(area=>{
       const pct=area.target?Math.min(100,area.created/area.target*100):0;
-      const executorStatus=area.executor_available?'Executor disponível':'Aguardando executor';
+      const executorStatus=area.executor_available?'Executor disponível':(area.executor_conditional?'Executor multiagente sob demanda':'Aguardando executor');
       const executorReason=area.executor_reason||'Esta competência ainda não pode receber evolução automática.';
-      return '<article class="area-card"><div class="area-top"><span>'+escapeHtml(area.name)+'</span><b>'+area.created+'/'+area.target+'</b></div><div class="area-track"><span style="width:'+pct+'%"></span></div><div class="area-sub">'+area.remaining+' ciclos restantes na distribuição planejada</div><div class="area-sub executor-state '+(area.executor_available?'available':'blocked')+'">'+escapeHtml(executorStatus)+' · '+escapeHtml(executorReason)+'</div></article>';
+      const executorClass=area.executor_available?'available':(area.executor_conditional?'conditional':'blocked');
+      return '<article class="area-card"><div class="area-top"><span>'+escapeHtml(area.name)+'</span><b>'+area.created+'/'+area.target+'</b></div><div class="area-track"><span style="width:'+pct+'%"></span></div><div class="area-sub">'+area.remaining+' ciclos restantes na distribuição planejada</div><div class="area-sub executor-state '+executorClass+'">'+escapeHtml(executorStatus)+' · '+escapeHtml(executorReason)+'</div></article>';
     }).join("")||'<div class="empty-state">Nenhuma competência definida.</div>';
     const recent=state.cycles.slice(0,5);
     $("#recentCycles").innerHTML=recent.length?recent.map(c=>'<div class="recent-row"><div><b>#'+String(c.cycle_number).padStart(4,"0")+' · '+escapeHtml(c.title)+'</b><small>'+escapeHtml(areaNames[c.area]||c.area)+'</small></div><span class="state-pill '+c.state+'">'+(stateNames[c.state]||c.state)+'</span></div>').join(""):'<div class="empty-state">Nenhum ciclo registrado ainda. Planeje o primeiro ciclo para começar.</div>';
@@ -307,6 +315,7 @@
   });
   $("#refreshButton").addEventListener("click",refresh);$("#nextCycleButton").addEventListener("click",createNext);
   $("#runAutonomousButton").addEventListener("click",startAutonomous);$("#stopAutonomousButton").addEventListener("click",stopAutonomous);
+  $("#runnerUseAgents").addEventListener("change",()=>{renderRunner();});
   $("#newCycleButton").addEventListener("click",()=>$("#cycleFormPanel").classList.remove("hidden"));
   $("#closeCycleForm").addEventListener("click",()=>$("#cycleFormPanel").classList.add("hidden"));
   $("#cancelCycleForm").addEventListener("click",()=>$("#cycleFormPanel").classList.add("hidden"));

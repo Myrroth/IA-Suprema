@@ -124,6 +124,7 @@ class EvolutionBaselinePayload(BaseModel):
 
 class EvolutionRunnerPayload(BaseModel):
     max_cycles: Literal[1, 2, 3, 4, 5, 10, 50, 100] = 1
+    use_agents: bool = False
 
 
 class LoginPayload(BaseModel):
@@ -499,6 +500,11 @@ def create_app(
 
     @app.post("/api/evolution/runner/start", dependencies=[Depends(require_login)])
     async def evolution_runner_start(payload: EvolutionRunnerPayload):
+        if payload.use_agents and payload.max_cycles != 1:
+            raise HTTPException(
+                status_code=400,
+                detail="O modo multiagente executa um ciclo por vez; integre ou descarte a candidata antes do próximo.",
+            )
         evolution_dir = APP_DATA_DIR / "evolution"
         evolution_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(evolution_dir, 0o700)
@@ -518,9 +524,15 @@ def create_app(
                     raise HTTPException(status_code=503, detail="Executor autônomo não encontrado nesta instalação. Atualize o repositório.")
                 log_path = evolution_dir / "runner.log"
                 log_handle = log_path.open("ab")
+                command = [
+                    sys.executable, str(runner_script),
+                    "--max-cycles", str(payload.max_cycles),
+                ]
+                if payload.use_agents:
+                    command.append("--use-agents")
                 try:
                     process = subprocess.Popen(
-                        [sys.executable, str(runner_script), "--max-cycles", str(payload.max_cycles)],
+                        command,
                         cwd=repository_root, stdin=subprocess.DEVNULL,
                         stdout=log_handle, stderr=subprocess.STDOUT,
                         close_fds=True, start_new_session=True,
@@ -723,6 +735,25 @@ def create_app(
             "task_service": True,
         }
 
+    @app.get("/api/internal/luma/agents", dependencies=[Depends(require_internal)])
+    async def internal_luma_agents():
+        # Expose only connector-backed agent IDs; a standalone CLI is not enough.
+        catalog = app.state.brain.catalog()
+        available = [
+            str(item["id"]) for item in catalog
+            if item.get("installed") and item.get("id")
+        ]
+        commands = app.state.brain._commands()
+        rankings = {
+            category: app.state.brain._performance_ranking(commands, category)
+            for category in ("research", "coding", "testing")
+        }
+        return {
+            "delegatable_agents": available,
+            "agent_count": len(available),
+            "performance_rankings": rankings,
+        }
+
     @app.get("/api/internal/luma/pending-action", dependencies=[Depends(require_internal)])
     async def internal_luma_pending_action():
         action = await asyncio.to_thread(app.state.luma.pending_action)
@@ -762,6 +793,14 @@ def create_app(
         task["diff"] = task["diff"][:16000]
         task["result"] = task["result"][:10000]
         return {"task": task}
+
+    @app.post("/api/internal/luma/tasks/{task_id}/cancel", dependencies=[Depends(require_internal)])
+    async def internal_luma_cancel(task_id: str):
+        try:
+            task = await app.state.brain.cancel_task(task_id)
+            return {"task": task}
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.post("/api/internal/luma/tasks/{task_id}/merge", dependencies=[Depends(require_internal)])
     async def internal_luma_merge(task_id: str):
