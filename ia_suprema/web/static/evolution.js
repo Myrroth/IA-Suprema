@@ -176,6 +176,7 @@
       const accessStatus=accessibility.ready_for_opt_in_inspection?"PRONTO PARA TESTE":(accessibility.opt_in_enabled?"DEPENDÊNCIAS AUSENTES":"OPT-IN NECESSÁRIO");
       const portalStatus=portal.prerequisites_ready?"PRÉ-REQUISITOS OK":"BLOQUEADO";
       const androidStatus=android.command_bridge_ready?"HEARTBEAT ATIVO":"CELULAR DESCONECTADO";
+      const consentNotice=portal.fresh_kde_consent_required===true?"Consentimento KDE necessário para iniciar uma nova sessão.":"Estado de consentimento não verificado.";
       const accessClass=accessibility.ready_for_opt_in_inspection?"ready":"blocked";
       const portalClass=portal.prerequisites_ready?"ready":"blocked";
       const androidClass=android.command_bridge_ready?"ready":"blocked";
@@ -189,7 +190,7 @@
       const devices=typeof android.connected_device_count==="number"?android.connected_device_count+"/"+Number(android.paired_device_count||0)+" conectados":"";
       controlBox.innerHTML=
         '<div class="diagnostic-row"><div><strong>Desktop · AT-SPI</strong><small>'+escapeHtml(accessibility.reason||"")+'</small><small>Árvore de acessibilidade não consultada.</small></div><span class="diagnostic-status '+accessClass+'">'+accessStatus+'</span></div>'+
-        '<div class="diagnostic-row"><div><strong>Desktop · portal visual</strong><small>'+escapeHtml(portal.reason||"")+'</small><small>'+available+'/'+total+' pré-requisitos presentes · consentimento KDE sempre necessário numa sessão nova.</small></div><span class="diagnostic-status '+portalClass+'">'+portalStatus+'</span></div>'+
+        '<div class="diagnostic-row"><div><strong>Desktop · portal visual</strong><small>'+escapeHtml(portal.reason||"")+'</small><small>'+available+'/'+total+' pré-requisitos presentes · '+escapeHtml(consentNotice)+'</small></div><span class="diagnostic-status '+portalClass+'">'+portalStatus+'</span></div>'+
         '<div class="diagnostic-row"><div><strong>Android · companion</strong><small>'+escapeHtml(android.reason||"")+'</small><small>'+escapeHtml(devices)+' · '+escapeHtml(androidCaps)+'</small></div><span class="diagnostic-status '+androidClass+'">'+androidStatus+'</span></div>'+
         '<div class="diagnostic-row"><div><strong>Execução física</strong><small>O diagnóstico não iniciou portal, não leu a tela e não enviou comandos.</small></div><span class="diagnostic-status blocked">NÃO TESTADA</span></div>';
     }
