@@ -731,8 +731,8 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
     current_case_ids = tuple(str(item) for item in current_raw_ids if item) if isinstance(current_raw_ids, list) else ()
     baseline_case_ids = tuple(str(item) for item in baseline_raw_ids if item) if isinstance(baseline_raw_ids, list) else ()
     manifest_required = (
-        current_version == "competency-suites-v3"
-        or baseline_version == "competency-suites-v3"
+        current_version in {"competency-suites-v3", "competency-suites-v4"}
+        or baseline_version in {"competency-suites-v3", "competency-suites-v4"}
     )
     manifest_missing = manifest_required and (
         not current_fingerprint or not baseline_fingerprint
@@ -806,7 +806,7 @@ def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
     stable_generation_keys = (
         "response_tokens", "reasoning_controls_supported", "reasoning_control_source",
         "tool_count", "tool_routing", "prompt_mode", "evaluation_suite",
-        "evaluation_suite_version", "sandbox_execution_enabled",
+        "evaluation_suite_version", "sandbox_execution_enabled", "control_sandbox",
     )
     generation_mismatches = [
         key for key in stable_generation_keys
