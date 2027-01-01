@@ -107,6 +107,10 @@ class ControlSandbox:
             return self.android["active_app"]
         if key == "android.focused_field":
             return self.android["focused_field"]
+        if key == "android.note_title":
+            return self.android["note_title"]
+        if key == "android.note_content":
+            return self.android["note_content"]
         if key == "android.note_count":
             return len(self.android["notes"])
         if key == "android.last_note_title":
