@@ -64,11 +64,11 @@ class SharedMemoryTests(unittest.TestCase):
             oversized_research = service._task_prompt({
                 "worktree": str(root),
                 "prompt": (
-                    "[EQUIPE DE PESQUISA — SOMENTE LEITURA]\\n"
-                    "PAPEL: pesquisador técnico\\n"
-                    "OBJETIVO:\\n" + ("objetivo relevante " * 500)
-                    + "\\n\\nCONTEXTO:\\n" + ("contexto extenso " * 1200)
-                    + "\\n\\nCRITÉRIOS DE SUCESSO:\\nPreservar estes critérios de teste.\\n"
+                    "[EQUIPE DE PESQUISA — SOMENTE LEITURA]\n"
+                    "PAPEL: pesquisador técnico\n"
+                    "OBJETIVO:\n" + ("objetivo relevante " * 500)
+                    + "\n\nCONTEXTO:\n" + ("contexto extenso " * 1200)
+                    + "\n\nCRITÉRIOS DE SUCESSO:\nPreservar estes critérios de teste.\n"
                     "ENTREGA: listar arquivos e riscos."
                 ),
             })
