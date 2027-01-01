@@ -1319,6 +1319,13 @@ class EvolutionRunnerTests(unittest.TestCase):
             area_executor_status({"id": "research", "change_type": "research"})["benchmark_suites"],
             ["research"],
         )
+        control = area_executor_status({"id": "control", "change_type": "prompt"})
+        self.assertEqual(control["executor_profile"], "desktop-android-control-prompt")
+        self.assertEqual(control["execution_mode"], "prompt")
+        self.assertEqual(control["benchmark_suites"], ["control"])
+        self.assertIn("simulador", control["execution_scope"])
+        self.assertIn("suite:control com simulador desktop/Android", control["execution_requirements"])
+        self.assertTrue(any("telefone reais" in item for item in control["execution_invariants"]))
 
     def test_model_history_warns_against_repeated_tool_routing_prechecks(self):
         import json
