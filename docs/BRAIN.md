@@ -54,6 +54,8 @@ Na interface de terminal, a ponte autenticada acompanha a tarefa até o estado f
 
 As sessões PTY interativas continuam independentes e não recebem mensagens automaticamente: o fluxo de delegação acima é o caminho para enviar uma tarefa e receber seu resultado pela conversa da Luma.
 
+Tarefas de pesquisa somente leitura não recebem memória compartilhada nem histórico de outras tarefas. O pedido tem um limite conservador de tamanho; quando o provedor rejeita explicitamente a janela de contexto, a equipe pode reenviar uma única versão resumida, preservando objetivo, evidências e critérios. Falhas de autorização, autenticação ou pesquisa não são tratadas como estouro de contexto nem repetidas automaticamente.
+
 ## Central de missões
 
 A central de missões mantém objetivos e planos no mesmo SQLite usado pelo Cérebro. Uma missão aceita de 1 a 8 etapas, cada uma classificada como pesquisa (dois agentes distintos, somente leitura) ou implementação (implementador mais revisor independente). Dependências apontam somente para etapas anteriores; ciclos e referências futuras são recusados.
