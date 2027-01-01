@@ -1676,7 +1676,6 @@ def _run_voice_benchmark(
                     command, cwd=ROOT, env=environment,
                     stdin=subprocess.DEVNULL, stdout=log_handle,
                     stderr=subprocess.STDOUT, close_fds=True,
-                    start_new_session=True,
                 )
                 offset = 0
                 deadline = time.monotonic() + 3600
@@ -1701,17 +1700,24 @@ def _run_voice_benchmark(
                         for pid, (_, ticks) in snapshot.items():
                             cpu_ticks_by_pid[pid] = max(cpu_ticks_by_pid.get(pid, 0), ticks)
                     if time.monotonic() >= deadline:
-                        try:
-                            os.killpg(child.pid, signal.SIGTERM)
-                        except ProcessLookupError:
-                            pass
+                        remaining = _process_tree_snapshot(child.pid)
+                        for pid in sorted(remaining, reverse=True):
+                            if pid != child.pid:
+                                try:
+                                    os.kill(pid, signal.SIGTERM)
+                                except ProcessLookupError:
+                                    pass
+                        child.terminate()
                         try:
                             child.wait(timeout=8)
                         except subprocess.TimeoutExpired:
-                            try:
-                                os.killpg(child.pid, signal.SIGKILL)
-                            except ProcessLookupError:
-                                pass
+                            remaining = _process_tree_snapshot(child.pid)
+                            for pid in sorted(remaining, reverse=True):
+                                try:
+                                    os.kill(pid, signal.SIGKILL)
+                                except ProcessLookupError:
+                                    pass
+                            child.kill()
                             child.wait(timeout=4)
                         raise RuntimeError(f"Benchmark de voz excedeu 60 minutos durante {mode}.")
                     time.sleep(0.2)
