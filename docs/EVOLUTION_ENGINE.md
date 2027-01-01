@@ -25,7 +25,7 @@ Para cada ciclo, o executor:
 5. Solicita ao modelo local uma hipótese e um pequeno complemento de instruções em JSON estruturado. Hipóteses semanticamente repetidas são recusadas; o modelo recebe até três tentativas para propor uma estratégia diferente.
 6. Valida tamanho, conteúdo perigoso e padrões de credenciais; grava o candidato em uma pasta privada.
 7. Aquece o modelo com o mesmo prompt do candidato antes de iniciar a medição de recursos, para reduzir viés de inicialização e cache.
-8. Executa o benchmark completo em um subprocesso isolado, usando o mesmo modelo, conjunto fixo de tarefas e orçamento de geração.
+8. Executa a suíte compatível em um subprocesso isolado, usando o mesmo modelo, orçamento de geração e fixtures descartáveis. Relatórios de suítes/versões diferentes não são comparáveis.
 9. Confirma resultados próximos da baseline e ganhos gerais fortes com regressão secundária de no máximo um caso, desde que o consumo permaneça abaixo do teto absoluto.
 10. Compara precisão, intenção de ferramenta, latência e memória. Sem medição de memória, a aprovação é bloqueada. Regressões de qualidade, falhas de segurança, consumo acima de 4.096 MiB ou degradação excessiva são rejeitados.
 11. Promove atomicamente o complemento somente quando existe melhoria mensurável e nenhuma regressão comparável. Caso contrário, mantém a melhor versão anterior. O resultado e as evidências são gravados no SQLite.
