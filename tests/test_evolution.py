@@ -45,6 +45,14 @@ class EvolutionStoreTests(unittest.TestCase):
         self.assertFalse(areas["coding"]["executor_available"])
         self.assertIn("executor_registry", self.store.overview())
 
+    def test_next_cycle_stops_when_the_only_enabled_competency_reaches_its_target(self):
+        for number in range(AREAS[0]["target"]):
+            self.store.create_cycle(
+                "conversation", f"Conversation {number}", "Diagnostic cycle", "prompt"
+            )
+        with self.assertRaisesRegex(ValueError, "ciclos restantes"):
+            self.store.create_next_cycle()
+
     def test_target_cycle_limit_is_enforced(self):
         store = EvolutionStore(self.database, target_cycles=1)
         store.create_next_cycle()
