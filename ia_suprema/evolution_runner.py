@@ -1208,8 +1208,29 @@ def _run_benchmark(
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE, text=True,
         )
+        stderr_lines: list[str] = []
+        deadline = time.monotonic() + 3600
         try:
-            _, stderr = child.communicate(timeout=3600)
+            # Stream evaluator progress instead of hiding it in communicate() until
+            # all ten model calls finish. This keeps the web status useful during
+            # long CPU-only inference runs.
+            while True:
+                if time.monotonic() >= deadline:
+                    raise subprocess.TimeoutExpired(command, timeout=3600)
+                line = child.stderr.readline() if child.stderr is not None else ""
+                if line:
+                    stderr_lines.append(line)
+                    if len(stderr_lines) > 200:
+                        del stderr_lines[:-200]
+                    if line.startswith("Progresso:"):
+                        _set_status(
+                            message=f"{label}: {line.strip()}",
+                        )
+                elif child.poll() is not None:
+                    break
+                else:
+                    time.sleep(0.05)
+            child.wait(timeout=max(0.1, deadline - time.monotonic()))
         except (subprocess.TimeoutExpired, KeyboardInterrupt):
             child.terminate()
             try:
@@ -1219,6 +1240,7 @@ def _run_benchmark(
                 child.wait(timeout=4)
             raise
     report = _read_json(output_path)
+    stderr = "".join(stderr_lines)
     return _require_complete_benchmark_report(child.returncode, stderr, report)
 
 
