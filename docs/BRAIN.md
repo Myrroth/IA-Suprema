@@ -105,6 +105,7 @@ O banco antigo `brain.sqlite3` é importado uma única vez e permanece preservad
 
 A ponte da TUI usa rotas separadas com token interno, aceita somente loopback e não depende de cookie ou sessão de navegador:
 - `GET /api/internal/luma/status`
+- `GET /api/internal/luma/agents` (somente IDs com conector ACP/Codex e rankings agregados por pesquisa, programação e testes; não expõe comandos nem credenciais)
 - `POST /api/internal/luma/tasks`
 - `GET /api/internal/luma/tasks/{id}`
 - `POST /api/internal/luma/tasks/{id}/merge` (após autorização Y na TUI; o BrainService valida novamente o estado do workspace)
@@ -148,3 +149,6 @@ A inspeção omite nomes/valores de campos de texto, senhas, conteúdo de págin
 ## Desempenho do modelo local em CPU
 
 O timeout HTTP do llama.cpp permanece em 180 segundos; não é aumentado para mascarar um prompt excessivo. O prompt da Luma usa descrições compactas das ferramentas (nome, argumentos e finalidade breve), mantém as regras críticas de segurança no núcleo e envia no máximo 8 mensagens recentes, 1.200 caracteres de histórico e 400 caracteres de fatos salvos. O histórico completo continua preservado no SQLite. A montagem também limita a três raízes aprovadas e 360 caracteres de contexto do repositório. Esses limites reduzem o pré-processamento repetido do prompt em CPU; não alteram os pesos do modelo, a memória máxima de 4 GB nem as permissões das ferramentas.
+
+O Evolution Engine usa a ponte interna para coordenar pesquisa, implementação e revisão. As tarefas são aguardadas uma de cada vez, com máximo de um agente ativo nesse fluxo; o Cérebro mantém seu limite geral de duas execuções simultâneas. Pedidos de permissão do protocolo continuam sujeitos ao mecanismo normal de autorização. O worker não concede permissões, não integra branches e não publica alterações. O histórico de resultados verificados do Cérebro é agregado por categoria para priorizar agentes, sem tratar apenas uma CLI instalada como prova de autenticação.
+
