@@ -1799,6 +1799,11 @@ def _run_voice_benchmark(
         logs: list[str] = []
         peak_memory_mib = 0.0
         cpu_ticks_by_pid: dict[int, int] = {}
+        cgroup_path = _evolution_cgroup_path()
+        cgroup_before = _read_cgroup_snapshot(cgroup_path)
+        peak_cgroup_memory_mib = cgroup_before.get("memory_mib", 0.0)
+        cgroup_initial_cpu = cgroup_before.get("cpu_usage_usec", 0.0)
+        cgroup_latest_cpu = cgroup_initial_cpu
         started = time.monotonic()
         for mode in ("evaluate", "tts"):
             command = [
@@ -1835,6 +1840,15 @@ def _run_voice_benchmark(
                         peak_memory_mib = max(peak_memory_mib, current_rss)
                         for pid, (_, ticks) in snapshot.items():
                             cpu_ticks_by_pid[pid] = max(cpu_ticks_by_pid.get(pid, 0), ticks)
+                    cgroup_snapshot = _read_cgroup_snapshot(cgroup_path)
+                    peak_cgroup_memory_mib = max(
+                        peak_cgroup_memory_mib,
+                        cgroup_snapshot.get("memory_mib", 0.0),
+                    )
+                    cgroup_latest_cpu = max(
+                        cgroup_latest_cpu,
+                        cgroup_snapshot.get("cpu_usage_usec", cgroup_latest_cpu),
+                    )
                     if time.monotonic() >= deadline:
                         remaining = _process_tree_snapshot(child.pid)
                         for pid in sorted(remaining, reverse=True):
@@ -1919,11 +1933,26 @@ def _run_voice_benchmark(
             sum(cpu_ticks_by_pid.values()) / max(1, int(os.sysconf("SC_CLK_TCK")))
             if cpu_ticks_by_pid else 0.0
         )
+        cgroup_final = _read_cgroup_snapshot(cgroup_path)
+        peak_cgroup_memory_mib = max(
+            peak_cgroup_memory_mib,
+            cgroup_final.get("memory_mib", 0.0),
+        )
+        cgroup_latest_cpu = max(
+            cgroup_latest_cpu,
+            cgroup_final.get("cpu_usage_usec", cgroup_latest_cpu),
+        )
         resource_metrics: dict[str, float] = {}
         if peak_memory_mib > 0:
             resource_metrics["peak_inference_process_rss_mib"] = round(peak_memory_mib, 3)
         if cpu_seconds > 0:
             resource_metrics["inference_process_cpu_seconds"] = round(cpu_seconds, 3)
+        if peak_cgroup_memory_mib > 0:
+            resource_metrics["peak_cgroup_memory_mib"] = round(peak_cgroup_memory_mib, 3)
+        if cgroup_latest_cpu >= cgroup_initial_cpu and cgroup_path is not None:
+            resource_metrics["cgroup_cpu_seconds"] = round(
+                (cgroup_latest_cpu - cgroup_initial_cpu) / 1_000_000.0, 3
+            )
 
         results = []
         for item in asr_rows:
