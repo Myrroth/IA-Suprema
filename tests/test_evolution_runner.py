@@ -13,6 +13,7 @@ from ia_suprema.evolution_runner import (
     _global_previous_attempts,
     _metrics,
     _needs_confirmation,
+    _next_area,
     _repeats_previous_strategy,
     _strategy_families,
     _strategy_repeat_reason,
@@ -777,6 +778,34 @@ class EvolutionRunnerTests(unittest.TestCase):
             "do ambiente antes de assumir ferramentas."
         )
         self.assertTrue(_repeats_previous_strategy(cycle_86, previous))
+
+    def test_runner_area_selector_exhausts_only_enabled_competencies(self):
+        from ia_suprema.evolution import EvolutionStore
+        with tempfile.TemporaryDirectory() as directory:
+            store = EvolutionStore(Path(directory) / "memory.sqlite3")
+            for number in range(120):
+                store.create_cycle(
+                    "conversation", f"Conversation {number}", "Diagnostic cycle", "prompt"
+                )
+            with self.assertRaisesRegex(RuntimeError, "ciclos restantes"):
+                _next_area(store)
+
+    def test_metrics_include_real_tool_execution_only_when_measured(self):
+        report = {
+            "accuracy": 0.8,
+            "diagnostics": {
+                "action_cases": 10,
+                "action_tool_intent_matches": 8,
+                "action_argument_intent_matches": 7,
+                "sandbox_execution_cases": 4,
+                "sandbox_execution_matches": 3,
+            },
+            "resource_metrics": {},
+        }
+        metrics = _metrics(report)
+        self.assertEqual(metrics["tool_accuracy_pct"], 80)
+        self.assertEqual(metrics["tool_argument_accuracy_pct"], 70)
+        self.assertEqual(metrics["tool_execution_accuracy_pct"], 75)
 
     def test_tool_routing_detector_does_not_block_a_distinct_argument_extraction_strategy(self):
         previous = [{
