@@ -268,8 +268,9 @@ class EvolutionAgentTeam:
         implementer = ranked("coding", {researcher}) or next(
             item for item in ordered if item != researcher
         )
-        reviewer = ranked("testing", {implementer}) or next(
-            (item for item in ordered if item not in {researcher, implementer}),
+        distinct_reviewers = {researcher, implementer} if len(ordered) >= 3 else {implementer}
+        reviewer = ranked("testing", distinct_reviewers) or next(
+            (item for item in ordered if item not in distinct_reviewers),
             researcher,
         )
         if reviewer == implementer:
