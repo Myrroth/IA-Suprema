@@ -424,6 +424,25 @@ class EvaluationQualityTests(unittest.TestCase):
                 self.assertEqual(comparison["verdict"], "incomparable")
                 self.assertEqual(comparison["deltas"], {})
 
+    def test_intent_only_and_sandbox_execution_reports_are_incomparable(self):
+        baseline = {
+            "suite": "coding",
+            "suite_version": "competency-suites-v2",
+            "accuracy": 0.7,
+            "version": {"generation_config": {"sandbox_execution_enabled": False}},
+        }
+        candidate = {
+            "suite": "coding",
+            "suite_version": "competency-suites-v2",
+            "accuracy": 0.9,
+            "version": {"generation_config": {"sandbox_execution_enabled": True}},
+        }
+        result = compare_reports(candidate, baseline)
+        self.assertEqual(result["verdict"], "incomparable")
+        self.assertFalse(result["baseline_sandbox_execution_enabled"])
+        self.assertTrue(result["current_sandbox_execution_enabled"])
+        self.assertEqual(result["deltas"], {})
+
     def test_baseline_comparison_reports_improvement_only_with_accuracy_and_p95(self):
         baseline = {
             "accuracy": 0.90, "latency_p95_seconds": 4.0,
