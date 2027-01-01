@@ -500,6 +500,11 @@ def create_app(
 
     @app.post("/api/evolution/runner/start", dependencies=[Depends(require_login)])
     async def evolution_runner_start(payload: EvolutionRunnerPayload):
+        if payload.use_agents and payload.max_cycles != 1:
+            raise HTTPException(
+                status_code=400,
+                detail="O modo multiagente executa um ciclo por vez; integre ou descarte a candidata antes do próximo.",
+            )
         evolution_dir = APP_DATA_DIR / "evolution"
         evolution_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(evolution_dir, 0o700)
