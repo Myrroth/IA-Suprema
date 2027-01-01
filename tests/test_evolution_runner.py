@@ -1115,11 +1115,30 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertFalse(_needs_confirmation(baseline, over_memory_cap))
 
     def test_confirmation_reports_are_pooled_and_resource_peaks_are_conservative(self):
+        common = {
+            "complete": True, "suite": "conversation", "suite_version": "competency-suites-v3",
+            "suite_fingerprint": "f" * 64, "case_ids": ["case-a", "case-b"],
+            "cases_per_cycle": 2, "repeat_cycles": 1, "completed_cycles": 1,
+            "total_cases": 2, "thinking_budget_tokens": 0,
+            "model_endpoint": "http://127.0.0.1:12345",
+            "version": {
+                "model_endpoint": "http://127.0.0.1:12345", "model_ids": ["qwen-local"],
+                "generation_config": {
+                    "response_tokens": 2200, "reasoning_controls_supported": False,
+                    "reasoning_control_source": "auto", "tool_count": 12,
+                    "tool_routing": "safe-v1", "prompt_mode": "production",
+                    "evaluation_suite": "conversation", "evaluation_suite_version": "competency-suites-v3",
+                    "sandbox_execution_enabled": False,
+                },
+            },
+        }
         first = {
-            "complete": True, "repeat_cycles": 1, "completed_cycles": 1,
-            "total_cases": 2, "passed": 1, "accuracy": 0.5,
+            **common, "passed": 1, "accuracy": 0.5,
             "diagnostics": {"action_cases": 1, "action_tool_intent_matches": 1},
-            "results": [{"seconds": 1.0}, {"seconds": 2.0}],
+            "results": [
+                {"case": "case-a", "cycle": 1, "passed": True, "seconds": 1.0},
+                {"case": "case-b", "cycle": 1, "passed": False, "seconds": 2.0},
+            ],
             "resource_metrics": {
                 "peak_inference_process_rss_mib": 1800,
                 "inference_process_cpu_seconds": 100,
@@ -1127,9 +1146,12 @@ class EvolutionRunnerTests(unittest.TestCase):
             },
         }
         second = {
-            **first, "passed": 2, "accuracy": 1.0,
+            **common, "passed": 2, "accuracy": 1.0,
             "diagnostics": {"action_cases": 1, "action_tool_intent_matches": 0},
-            "results": [{"seconds": 3.0}, {"seconds": 4.0}],
+            "results": [
+                {"case": "case-a", "cycle": 1, "passed": True, "seconds": 3.0},
+                {"case": "case-b", "cycle": 1, "passed": True, "seconds": 4.0},
+            ],
             "resource_metrics": {
                 "peak_inference_process_rss_mib": 2100,
                 "inference_process_cpu_seconds": 120,
