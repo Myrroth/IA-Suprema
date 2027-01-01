@@ -2590,6 +2590,12 @@ def main() -> int:
         ),
         log_path=str(EVOLUTION_DIR / "runner.log"),
     )
+    previous_sigterm = signal.getsignal(signal.SIGTERM)
+
+    def _interrupt_on_sigterm(_signum, _frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, _interrupt_on_sigterm)
     try:
         run(args.base_url, args.max_cycles, args.thinking_budget, use_agents=args.use_agents)
     except KeyboardInterrupt:
@@ -2598,6 +2604,8 @@ def main() -> int:
     except Exception as exc:
         _set_status(state="failed", stage="error", last_error=str(exc)[:1200], message="Execução encerrada com erro.")
         return 1
+    finally:
+        signal.signal(signal.SIGTERM, previous_sigterm)
     return 0
 
 
