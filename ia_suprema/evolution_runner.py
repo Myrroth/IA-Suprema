@@ -1264,8 +1264,8 @@ def _run_benchmark(
             "--label", label,
             "--output", str(output_path),
         ]
-        # Tools, coding and memory suites have real sandbox fixtures. These
-        # fixtures are disposable and --repeat=1 is required by the evaluator.
+        # File/memory suites use disposable fixtures; control uses a hermetic
+        # desktop/Android simulator. --repeat=1 prevents duplicate side effects.
         if suite in {"tools", "coding", "memory", "control"}:
             command.append("--prepare-fixtures")
         environment = os.environ.copy()
