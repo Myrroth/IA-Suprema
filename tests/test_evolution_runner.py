@@ -6,6 +6,7 @@ from unittest.mock import patch
 from ia_suprema.agent import load_evolution_prompt_suffix
 from ia_suprema.evolution_runner import (
     MAX_PROMPT_CHARS,
+    AgentProposalError,
     _aggregate_confirmation_reports,
     _failure_summary,
     _extract_hypothesis,
@@ -22,6 +23,7 @@ from ia_suprema.evolution_runner import (
     _strategy_tokens,
     _prompt_hash,
     _propose,
+    _propose_agent_improvement,
     _proposal_history_for_model,
     _report_incompatibility_reason,
     _reports_comparable,
@@ -40,6 +42,66 @@ from ia_suprema.evolution_runner import (
 
 
 class EvolutionRunnerTests(unittest.TestCase):
+    def test_agent_proposal_receives_rejected_strategies_as_data(self):
+        previous = [{
+            "area": "coding",
+            "hypothesis": "Reutilizar o roteador existente para evitar selecionar ferramentas incompatíveis.",
+            "change_mechanism": "Verificar o catálogo de ferramentas antes de delegar.",
+            "result": "Rejeitada: não reduziu as falhas medidas.",
+            "state": "rejected",
+        }]
+        proposal = {
+            "hypothesis": "Validar o retorno do executor contra o estado persistido da tarefa.",
+            "objective": "Adicionar uma verificação de consistência entre o retorno do agente e o registro da missão.",
+            "context": "O benchmark identificou divergência entre o estado retornado e o estado armazenado.",
+            "success_criteria": "Adicionar testes de regressão para estados divergentes e manter a suíte existente aprovada.",
+        }
+        with patch(
+            "ia_suprema.evolution_runner.request_model",
+            return_value=__import__("json").dumps(proposal),
+        ) as request, patch(
+            "ia_suprema.evolution_runner._strategy_repeat_reason",
+            return_value=None,
+        ):
+            result = _propose_agent_improvement(
+                "http://127.0.0.1:12345",
+                {"id": "coding", "name": "Programação", "focus": "Corrigir falhas técnicas."},
+                {"suite": "coding", "accuracy": 0.5, "results": []},
+                256,
+                previous_attempts=previous,
+            )
+        self.assertIn("Validar o retorno", result["hypothesis"])
+        prompt = request.call_args.args[2]
+        self.assertIn("rejected_proposals", prompt)
+        self.assertIn("Reutilizar o roteador", prompt)
+        self.assertIn("dado de experimentos anteriores", prompt)
+
+    def test_agent_proposal_retries_and_records_repeated_mechanisms(self):
+        proposal = {
+            "hypothesis": "Reutilizar o roteador existente para evitar selecionar ferramentas incompatíveis.",
+            "objective": "Verificar o catálogo de ferramentas antes de delegar a execução.",
+            "context": "Os casos falhos usam nomes de ferramentas que não pertencem ao catálogo.",
+            "success_criteria": "Adicionar testes para nomes de ferramenta ausentes e conservar a suíte atual.",
+        }
+        with patch(
+            "ia_suprema.evolution_runner.request_model",
+            return_value=__import__("json").dumps(proposal),
+        ) as request, patch(
+            "ia_suprema.evolution_runner._strategy_repeat_reason",
+            return_value="sobreposição conceitual significativa",
+        ):
+            with self.assertRaises(AgentProposalError) as raised:
+                _propose_agent_improvement(
+                    "http://127.0.0.1:12345",
+                    {"id": "coding", "name": "Programação", "focus": "Corrigir falhas técnicas."},
+                    {"suite": "coding", "accuracy": 0.5, "results": []},
+                    256,
+                    previous_attempts=[],
+                )
+        self.assertEqual(request.call_count, 3)
+        self.assertEqual(len(raised.exception.attempts), 3)
+        self.assertTrue(all(item["state"] == "rejected" for item in raised.exception.attempts))
+
     def test_voice_metrics_are_preserved_by_generic_evolution_gate(self):
         metrics = _metrics({
             "accuracy": 0.91,
