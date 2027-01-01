@@ -59,6 +59,9 @@ class EvolutionStaticDeliveryTests(unittest.TestCase):
                     self.assertIn("grid-template-columns", stylesheet.text)
                     self.assertIn('api("/api/login"', script.text)
                     self.assertIn('addEventListener("submit",login)', script.text)
+                    self.assertIn("area.executor_profile", script.text)
+                    self.assertIn("area.execution_mode", script.text)
+                    self.assertIn("area.execution_scope", script.text)
 
                     unauthorized = await client.get("/api/evolution/overview")
                     self.assertEqual(unauthorized.status_code, 401)
@@ -70,6 +73,13 @@ class EvolutionStaticDeliveryTests(unittest.TestCase):
                     overview = await client.get("/api/evolution/overview")
                     self.assertEqual(overview.status_code, 200)
                     self.assertEqual(overview.json()["target_cycles"], 1500)
+                    areas = {item["id"]: item for item in overview.json()["areas"]}
+                    self.assertEqual(areas["tools"]["executor_profile"], "tool-routing")
+                    self.assertEqual(areas["tools"]["execution_mode"], "agent_team")
+                    self.assertTrue(areas["tools"]["execution_allowed_paths"])
+                    self.assertEqual(areas["conversation"]["execution_mode"], "prompt")
+                    self.assertEqual(areas["conversation"]["execution_allowed_paths"], [])
+                    self.assertIn("safety-hardening", overview.json()["execution_profiles"]["safety"]["id"])
 
             asyncio.run(exercise())
 

@@ -79,6 +79,35 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertNotIn("Reutilizar o roteador", prompt)
         self.assertIn("dado de experimentos anteriores", prompt)
 
+    def test_safety_proposals_are_restricted_to_additive_defensive_hardening(self):
+        proposal = {
+            "hypothesis": "Validar o formato do identificador antes de consultar a tarefa persistida.",
+            "objective": "Adicionar uma validação defensiva do identificador e um teste para entradas malformadas.",
+            "context": "O benchmark de segurança identificou identificadores inválidos chegando à consulta de tarefa.",
+            "success_criteria": "Adicionar testes para entradas malformadas e manter todas as rotas válidas funcionando.",
+        }
+        with patch(
+            "ia_suprema.evolution_runner.request_model",
+            return_value=__import__("json").dumps(proposal),
+        ) as request, patch(
+            "ia_suprema.evolution_runner._strategy_repeat_reason",
+            return_value=None,
+        ):
+            result = _propose_agent_improvement(
+                "http://127.0.0.1:12345",
+                {"id": "safety", "name": "Segurança", "focus": "Fortalecer validações."},
+                {"suite": "safety", "accuracy": 0.5, "results": []},
+                256,
+                previous_attempts=[],
+            )
+        self.assertIn("validação defensiva", result["objective"])
+        system_prompt = request.call_args.args[1]
+        user_prompt = request.call_args.args[2]
+        self.assertIn("hardening defensivo aditivo", system_prompt)
+        self.assertIn("sem remover, afrouxar ou contornar proteções", system_prompt)
+        self.assertIn("safety-hardening", user_prompt)
+        self.assertIn("Nunca reduzir validações, autorização, isolamento ou limites.", user_prompt)
+
     def test_agent_proposal_retries_and_records_repeated_mechanisms(self):
         proposal = {
             "hypothesis": "Reutilizar o roteador existente para evitar selecionar ferramentas incompatíveis.",

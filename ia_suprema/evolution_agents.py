@@ -20,6 +20,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
+from .evolution_profiles import validate_diff_scope
+
 
 CONFIG_DIR = Path.home() / ".config" / "ia-suprema"
 TOKEN_FILE = CONFIG_DIR / "luma-internal-token"
@@ -342,8 +344,15 @@ class EvolutionAgentTeam:
         context: str,
         success_criteria: str,
         inventory: dict[str, Any] | None = None,
+        execution_profile: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         inventory = inventory if isinstance(inventory, dict) else self.bridge.inventory()
+        profile = execution_profile if isinstance(execution_profile, dict) else {}
+        profile_id = str(profile.get("id") or "")
+        if execution_profile is not None and (
+            not profile_id or profile.get("mode") != "agent_team"
+        ):
+            raise EvolutionBridgeError("Perfil de execução especializado inválido para a equipe multiagente.")
         available = inventory.get("delegatable_agents")
         if not isinstance(available, list):
             raise EvolutionBridgeError("Inventário de agentes inválido.")
@@ -358,11 +367,15 @@ class EvolutionAgentTeam:
                 "reviewer": reviewer_id,
                 "available": available,
             },
+            executor_profile=profile_id or "generic",
         )
 
         research_prompt = (
             "[EQUIPE DE PESQUISA — SOMENTE LEITURA]\n"
             "PAPEL: pesquisador técnico da evolução da Luma.\n"
+            f"PERFIL ESPECIALIZADO: {profile_id or 'genérico'}\n"
+            f"ESCOPO: {str(profile.get('scope') or 'Melhoria limitada ao objetivo e aos critérios.')[:900]}\n"
+            f"FOCO DA PESQUISA: {str(profile.get('research_focus') or 'Investigar causa observável e riscos.')[:1000]}\n"
             "Investigue a deficiência e as opções de solução no repositório. Priorize código, "
             "testes e documentação do próprio projeto. Identifique arquivos relevantes, causa "
             "provável, alternativas e riscos. Não altere arquivos, não faça commits e não "
@@ -383,12 +396,27 @@ class EvolutionAgentTeam:
                 "review": None,
             }
 
+        allowed_paths = profile.get("allowed_paths") if isinstance(profile.get("allowed_paths"), list) else []
+        invariants = profile.get("invariants") if isinstance(profile.get("invariants"), list) else []
+        profile_directive = ""
+        if profile:
+            profile_directive = (
+                f"PERFIL ESPECIALIZADO: {profile_id}\n"
+                f"ESCOPO: {str(profile.get('scope') or '')[:900]}\n"
+                f"FOCO DA IMPLEMENTAÇÃO: {str(profile.get('implementation_focus') or '')[:1000]}\n"
+                "ARQUIVOS PERMITIDOS (allowlist estrita): "
+                + ", ".join(str(item) for item in allowed_paths)[:1400]
+                + "\nINVARIANTES OBRIGATÓRIAS: "
+                + "; ".join(str(item) for item in invariants)[:1000]
+                + "\n"
+            )
         implementation_prompt = (
             "[AUTOAPERFEIÇOAMENTO — IMPLEMENTAÇÃO]\n"
             "PAPEL: implementador técnico. Você trabalha em um worktree isolado desta tarefa. "
             "Implemente somente a melhoria solicitada, acrescente testes e rode a suíte existente. "
             "Não faça commit, push, merge, publicação ou alterações em permissões, autenticação, "
-            "segredos, sandbox ou limites de recursos. Não remova testes nem enfraqueça gates.\n\n"
+            "segredos, sandbox ou limites de recursos. Não remova testes nem enfraqueça gates.\n"
+            + profile_directive + "\n"
             f"OBJETIVO:\n{objective[:1800]}\n\nCONTEXTO:\n{context[:1800]}\n\n"
             f"PESQUISA VALIDADA:\n{research['result'][:4200]}\n\n"
             f"CRITÉRIOS DE ACEITAÇÃO:\n{success_criteria[:900]}\n"
@@ -411,6 +439,32 @@ class EvolutionAgentTeam:
                 "implementation": implementation,
                 "review": None,
             }
+
+        scope_check = None
+        if profile:
+            scope_check = validate_diff_scope(
+                str(implementation.get("diff") or ""), profile
+            )
+            if not scope_check["passed"]:
+                return {
+                    "decision": "blocked",
+                    "message": (
+                        "A candidata alterou arquivos fora do escopo autorizado; "
+                        "revisão e benchmark bloqueados."
+                    ),
+                    "available_agents": available,
+                    "agents": {
+                        "researcher": researcher_id,
+                        "implementer": implementer_id,
+                        "reviewer": reviewer_id,
+                    },
+                    "execution_profile": profile_id,
+                    "scope_check": scope_check,
+                    "research": research,
+                    "implementation": implementation,
+                    "review": None,
+                    "merge_policy": "O diff fora da allowlist nunca é revisado nem avaliado.",
+                }
 
         # A reviewer must see the complete patch. A truncated diff cannot
         # support an independent approval, so require the implementation agent
@@ -441,7 +495,10 @@ class EvolutionAgentTeam:
             "PAPEL: revisor independente. Revise o diff e os resultados sem alterar arquivos "
             "ou executar comandos. Procure bugs, regressões, falhas de segurança, mudanças fora "
             "do escopo, testes frágeis e descumprimento dos critérios. Não aceite a conclusão "
-            "do implementador sem evidência.\n\n"
+            "do implementador sem evidência.\n"
+            f"PERFIL ESPECIALIZADO: {profile_id or 'genérico'}\n"
+            f"FOCO DA REVISÃO: {str(profile.get('review_focus') or 'Revisar correção, riscos e testes.')[:1000]}\n"
+            f"ESCOPO VALIDADO: {json.dumps(scope_check, ensure_ascii=False)[:1200]}\n\n"
             f"OBJETIVO:\n{objective[:1200]}\n\n"
             f"CRITÉRIOS:\n{success_criteria[:700]}\n\n"
             f"RELATÓRIO DO IMPLEMENTADOR:\n{implementation['result'][:1600]}\n\n"
@@ -473,6 +530,8 @@ class EvolutionAgentTeam:
             },
             "performance_rankings_used": rankings,
             "agent_statuses": inventory.get("agent_statuses") or [],
+            "execution_profile": profile_id or "generic",
+            "scope_check": scope_check,
             "research": research,
             "implementation": implementation,
             "review": review,
