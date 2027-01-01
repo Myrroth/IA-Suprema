@@ -130,11 +130,12 @@
     const agentList=$("#diagnosticsAgents");
     const memoryBox=$("#diagnosticsMemory");
     const voiceBox=$("#diagnosticsVoice");
+    const controlBox=$("#diagnosticsControl");
     const button=$("#refreshEvolutionDiagnostics");
     if(button)button.disabled=state.diagnosticsLoading===true;
     if(!data){
       if(label)label.textContent=state.diagnosticsLoading?"VERIFICANDO":"NÃO VERIFICADO";
-      if(message)message.textContent=state.diagnosticsLoading?"Verificando sessões dos conectores sem enviar tarefas.":"O diagnóstico é executado sob demanda e não envia tarefas de trabalho aos agentes.";
+      if(message)message.textContent=state.diagnosticsLoading?"Verificando agentes e pré-requisitos sem executar ações físicas.":"O diagnóstico é executado sob demanda; não inicia o portal KDE nem envia comandos ao Android.";
       return;
     }
     if(label){
@@ -165,6 +166,32 @@
       const voice=data.voice||{};
       const count=typeof voice.available_samples==="number"&&typeof voice.required_samples==="number"?voice.available_samples+"/"+voice.required_samples+" gravações":"";
       voiceBox.innerHTML='<div class="diagnostic-row"><div><strong>Benchmark local</strong><small>'+escapeHtml(voice.reason||"")+'</small><small>'+escapeHtml(count)+'</small></div><span class="diagnostic-status '+(voice.ready?"ready":"blocked")+'">'+(voice.ready?"PRONTO":"AGUARDANDO")+'</span></div>';
+    }
+    if(controlBox){
+      const control=data.control||{};
+      const desktop=control.desktop||{};
+      const accessibility=desktop.accessibility||{};
+      const portal=desktop.visual_portal||{};
+      const android=control.android||{};
+      const accessStatus=accessibility.ready_for_opt_in_inspection?"PRONTO PARA TESTE":(accessibility.opt_in_enabled?"DEPENDÊNCIAS AUSENTES":"OPT-IN NECESSÁRIO");
+      const portalStatus=portal.prerequisites_ready?"PRÉ-REQUISITOS OK":"BLOQUEADO";
+      const androidStatus=android.command_bridge_ready?"HEARTBEAT ATIVO":"CELULAR DESCONECTADO";
+      const accessClass=accessibility.ready_for_opt_in_inspection?"ready":"blocked";
+      const portalClass=portal.prerequisites_ready?"ready":"blocked";
+      const androidClass=android.command_bridge_ready?"ready":"blocked";
+      const components=portal.components||{};
+      const available=Object.values(components).filter(Boolean).length;
+      const total=Object.keys(components).length;
+      const androidCaps=[
+        android.accessibility_actions_ready?"Acessibilidade habilitada":"Acessibilidade desligada",
+        android.notification_actions_ready?"Leitor de notificações habilitado":"Leitor de notificações desligado"
+      ].join(" · ");
+      const devices=typeof android.connected_device_count==="number"?android.connected_device_count+"/"+Number(android.paired_device_count||0)+" conectados":"";
+      controlBox.innerHTML=
+        '<div class="diagnostic-row"><div><strong>Desktop · AT-SPI</strong><small>'+escapeHtml(accessibility.reason||"")+'</small><small>Árvore de acessibilidade não consultada.</small></div><span class="diagnostic-status '+accessClass+'">'+accessStatus+'</span></div>'+
+        '<div class="diagnostic-row"><div><strong>Desktop · portal visual</strong><small>'+escapeHtml(portal.reason||"")+'</small><small>'+available+'/'+total+' pré-requisitos presentes · consentimento KDE sempre necessário numa sessão nova.</small></div><span class="diagnostic-status '+portalClass+'">'+portalStatus+'</span></div>'+
+        '<div class="diagnostic-row"><div><strong>Android · companion</strong><small>'+escapeHtml(android.reason||"")+'</small><small>'+escapeHtml(devices)+' · '+escapeHtml(androidCaps)+'</small></div><span class="diagnostic-status '+androidClass+'">'+androidStatus+'</span></div>'+
+        '<div class="diagnostic-row"><div><strong>Execução física</strong><small>O diagnóstico não iniciou portal, não leu a tela e não enviou comandos.</small></div><span class="diagnostic-status blocked">NÃO TESTADA</span></div>';
     }
   }
   async function refreshDiagnostics(showToast){
