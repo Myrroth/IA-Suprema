@@ -1143,10 +1143,12 @@ Pronto: uma lista simples, sem precisar definir preços."""
         ):
             return "read"
         if re.match(r"^(?:crie|criar|cria|faca)\b", normalized):
-            if re.search(r"\b(?:pasta|diretorio)\b", normalized):
-                return "create_directory"
+            # Detect the object being created before looking at its destination
+            # ("arquivo ... dentro da pasta ..." must remain a file operation).
             if re.search(r"\barquivo\b", normalized):
                 return "create_file"
+            if re.search(r"\b(?:pasta|diretorio)\b", normalized):
+                return "create_directory"
         return None
 
     def _filesystem_action_from_request(self, user_text: str) -> dict[str, Any] | None:
