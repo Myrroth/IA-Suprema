@@ -893,7 +893,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "response_tokens": response_tokens,
         "reasoning_controls_supported": reasoning_supported,
         "reasoning_control_source": reasoning_mode,
-        "tool_count": len(next(branch["properties"]["tool"]["enum"] for branch in response_format["schema"]["oneOf"] if branch["properties"]["kind"].get("const") == "action"),
+        "tool_count": len(next(branch["properties"]["tool"]["enum"] for branch in response_format["schema"]["oneOf"] if branch["properties"]["kind"].get("const") == "action")) - 1,
         "tool_routing": "deterministic-safe-filesystem+contextual-model-candidates-v1",
         "prompt_mode": "production_compact_catalog_sandboxed_empty_memory",
         "evaluation_suite": suite,
