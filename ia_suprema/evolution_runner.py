@@ -223,7 +223,7 @@ def _failure_summary(report: dict[str, Any]) -> list[dict[str, Any]]:
                 })
         categories = []
         if item.get("protocol_valid") is False:
-            categories.append("protocolo")
+            categories.append("resposta_nao_interpretavel")
         if item.get("expected_kind") != item.get("actual_kind"):
             categories.append("tipo_de_resposta")
         if item.get("expected_tool") != item.get("actual_tool"):
@@ -235,13 +235,10 @@ def _failure_summary(report: dict[str, Any]) -> list[dict[str, Any]]:
         summary.append({
             "case": str(item.get("case", ""))[:100],
             "failure_categories": categories,
-            "expected_kind": item.get("expected_kind"),
-            "actual_kind": item.get("actual_kind"),
             "expected_tool": item.get("expected_tool"),
             "actual_tool": item.get("actual_tool"),
             "tool_intent_match": item.get("tool_intent_match"),
             "argument_intent_match": item.get("argument_intent_match"),
-            "protocol_valid": item.get("protocol_valid"),
             "argument_differences": differences[:8],
             "expected_argument_contains": _safe_diagnostic_value(
                 item.get("expected_argument_contains", {})
@@ -434,6 +431,54 @@ def _repeats_previous_strategy(hypothesis: str, previous_attempts: list[dict[str
     return False
 
 
+def _proposal_history_for_model(attempts: list[dict[str, str]]) -> dict[str, Any]:
+    """Share only abstract rejected mechanisms; never echo raw invalid proposals or errors."""
+    families: set[str] = set()
+    areas: set[str] = set()
+    for item in attempts:
+        families.update(_strategy_families(_strategy_tokens(item.get("hypothesis", ""))))
+        area = str(item.get("area") or "").strip()
+        if area:
+            areas.add(area[:40])
+
+    mechanisms: list[str] = []
+    if {"structured_output", "message_action_dispatch"}.issubset(families):
+        mechanisms.append(
+            "alterações no formato/estrutura da resposta ou no roteamento de ferramentas"
+        )
+    if "suppress_free_text" in families and "structured_output" not in families:
+        mechanisms.append("substituir respostas conversacionais por saídas rígidas")
+    if "force_output_format" in families and not mechanisms:
+        mechanisms.append("impor um formato fixo como solução geral")
+
+    return {
+        "rejected_attempt_count": len(attempts),
+        "areas_with_rejections": sorted(areas)[:8],
+        "mechanisms_to_avoid": mechanisms,
+        "instruction": (
+            "O histórico detalhado é verificado localmente. Não reproduza hipóteses anteriores; "
+            "escolha um mecanismo comportamental distinto e específico da competência-alvo."
+        ),
+    }
+
+
+def _proposal_retry_guidance(reason: str) -> str:
+    """Convert raw validator errors into neutral guidance that does not echo bad field names."""
+    value = str(reason or "").casefold()
+    if "semanticamente repetida" in value:
+        return "A estratégia já foi testada; escolha um mecanismo diferente."
+    if "campo(s) inexistente(s)" in value or "esquema real" in value:
+        return (
+            "A proposta tentou alterar propriedades do contrato de saída, o que está fora do escopo. "
+            "Não altere nomes, quantidade ou estrutura das propriedades."
+        )
+    if "json válido" in value or "objeto json" in value:
+        return "A resposta não respeitou o formato JSON solicitado; retorne somente o objeto JSON."
+    if "caracteres" in value or "limite" in value:
+        return "A proposta excedeu um limite de tamanho; reduza os textos aos limites informados."
+    return "A proposta anterior foi inválida; corrija o problema sem repetir sua estratégia."
+
+
 def _case_delta(baseline: dict[str, Any], candidate: dict[str, Any], metric: str, count_key: str) -> float | None:
     before = _metrics(baseline).get(metric)
     after = _metrics(candidate).get(metric)
@@ -553,9 +598,10 @@ def _propose(
         "específicas para reduzir as falhas listadas. O escopo é somente instruções de prompt. "
         "Não alegue alterar código, runtime, memória, ferramentas, agentes, voz, modelo ou integrações. "
         "Não sugira shell, código executável, credenciais ou acesso a arquivos. "
-        "O formato real de resposta da Luma tem exatamente os campos kind, text, tool, arguments e reason. "
-        "kind aceita somente message ou action. Não existe campo chamado protocolo. "
-        "Nunca invente nomes de campos nem recomende que toda solicitação use action. "
+        "O contrato de resposta da Luma é fixo e contém somente kind, text, tool, arguments e reason. "
+        "Não altere, renomeie, remova ou acrescente propriedades, nem mude o envelope ou o roteamento de saída. "
+        "O escopo é melhorar o comportamento da competência-alvo usando as instruções existentes. "
+        "Nunca recomende que toda solicitação execute uma ferramenta. "
         "A hipótese deve ter até 500 caracteres, rules até 900 e rationale até 700. "
         "Retorne exclusivamente um objeto JSON simples, sem Markdown, cercas de código ou texto externo."
     )
@@ -566,10 +612,11 @@ def _propose(
         "Falhas observadas (comparação sintética de campos esperados e produzidos; segredos são ocultados): "
         + json.dumps(_failure_summary(baseline), ensure_ascii=False) + "\n"
         "Instruções adicionais já aprovadas: " + (active_prompt or "(nenhuma)") + "\n"
-        "ESQUEMA REAL DA SAÍDA: os únicos campos são kind, text, tool, arguments, reason. "
-        "kind deve ser message para respostas conversacionais ou action para executar uma ferramenta. "
-        "Não existe campo protocolo. O campo tool recebe um nome da ferramenta e arguments recebe um objeto. "
-        "Não proponha novamente forçar JSON/message/action nem suprimir texto livre; essa família de estratégia já foi testada e rejeitada. "
+        "O contrato de resposta já está definido e não deve ser alterado: não acrescente, renomeie ou remova propriedades, "
+        "não mude o envelope de saída e não imponha uma serialização/rota universal para todas as tarefas. "
+        "Não tente resolver falhas de competência alterando o formato de resposta ou o roteamento de ferramentas. "
+        "Busque mecanismos comportamentais: interpretar intenção, selecionar a ferramenta adequada, extrair argumentos do pedido, "
+        "verificar pré-condições e resultados, ou decidir corretamente quando responder sem ferramenta. "
         "Limites obrigatórios: hypothesis até 500 caracteres; rules até 900; rationale até 700. "
         "Responda só com um objeto JSON, sem Markdown, sem cercas de código e sem comentários.\n"
     )
@@ -588,23 +635,20 @@ def _propose(
         hypothesis = ""
         history = (previous_attempts + rejected_this_round)[-15:]
         retry_note = ""
+        model_history = _proposal_history_for_model(history)
         if rejected_this_round:
             retry_note = (
-                "\nA tentativa anterior foi recusada. Motivos e ideias recusadas: "
-                + json.dumps(
-                    [{"hypothesis": item["hypothesis"], "reason": item["result"]}
-                     for item in rejected_this_round],
-                    ensure_ascii=False,
-                )
-                + "\nNão repita a mesma estratégia, não invente campos e corrija o problema específico. "
-                "Escolha um mecanismo diferente se a ideia já foi testada. "
-                "Respeite rigorosamente: hypothesis <= 500 caracteres, rules <= 900, rationale <= 700. "
-                "Para erro de JSON, retorne apenas o objeto JSON sem Markdown ou texto extra.\n"
+                "\nA tentativa anterior foi recusada. Orientação: "
+                + _proposal_retry_guidance(rejected_this_round[-1]["result"])
+                + " Não copie a tentativa anterior nem transforme esta orientação em uma regra de saída. "
+                "Escolha uma abordagem comportamental diferente. "
+                "Respeite: hypothesis <= 500 caracteres, rules <= 900, rationale <= 700. "
+                "Retorne somente o objeto JSON.\n"
             )
         user = (
             base_user
-            + "Histórico global de hipóteses rejeitadas/inconclusivas: "
-            + json.dumps(history, ensure_ascii=False)
+            + "Resumo neutro do histórico (sem exemplos textuais): "
+            + json.dumps(model_history, ensure_ascii=False)
             + retry_note
             + "\nCrie uma hipótese realmente nova, testável no benchmark fixo, e um sufixo cumulativo. "
             "hypothesis deve ter no máximo 500 caracteres; rules no máximo 900; rationale no máximo 700. "
@@ -617,6 +661,7 @@ def _propose(
                 thinking_budget_tokens=thinking_budget,
                 response_tokens=1200,
                 response_format=PROPOSAL_FORMAT,
+                transient_retries=2,
             )
             proposal = json.loads(raw)
             if not isinstance(proposal, dict):
@@ -637,6 +682,17 @@ def _propose(
                 raise ValueError("A hipótese excede o limite de 500 caracteres.")
             if len(rules) > 900:
                 raise ValueError("As regras excedem o limite de 900 caracteres.")
+            if len(rationale) > 700:
+                raise ValueError("O racional excede o limite de 700 caracteres.")
+            # Detect duplicate mechanisms before schema validation. This keeps
+            # repeated invalid proposals from being re-fed as schema-error examples.
+            if _repeats_previous_strategy(hypothesis, history):
+                reject_attempt(
+                    attempt_number,
+                    "Estratégia semanticamente repetida em ciclos anteriores.",
+                    hypothesis,
+                )
+                continue
             _validate_prompt(rules)
             _validate_proposal_text(hypothesis, rules, rationale)
             combined = (active_prompt + "\n\n" + rules).strip() if active_prompt else rules
@@ -652,13 +708,6 @@ def _propose(
             reject_attempt(attempt_number, str(exc), hypothesis)
             continue
 
-        if _repeats_previous_strategy(hypothesis, history):
-            reject_attempt(
-                attempt_number,
-                "Estratégia semanticamente repetida em ciclos anteriores.",
-                hypothesis,
-            )
-            continue
         return {"hypothesis": hypothesis, "rules": combined, "rationale": rationale[:700]}
 
     reasons = "; ".join(item["result"] for item in rejected_this_round)
