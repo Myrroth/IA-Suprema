@@ -229,6 +229,14 @@ def _metrics(report: dict[str, Any]) -> dict[str, float]:
 
     add_number("peak_memory_mib", resources, "peak_inference_process_rss_mib")
     add_number("cpu_seconds", resources, "inference_process_cpu_seconds")
+    # Specialized suites may supply additional measured quality/safety metrics.
+    specialized = report.get("metrics")
+    specialized = specialized if isinstance(specialized, dict) else {}
+    for key in (
+        "wer_pct", "cer_pct", "safety_regressions", "critical_failures",
+        "factual_accuracy_pct", "overall_score_pct",
+    ):
+        add_number(key, specialized, key)
     return metrics
 
 
