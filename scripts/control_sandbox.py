@@ -133,6 +133,8 @@ class ControlSandbox:
 
     def inspect_window(self, window_name: str) -> str:
         window = self._desktop_window(window_name)
+        canonical_name = self._desktop_window_key(window_name)
+        window_name = canonical_name
         controls = (
             ("Título", "text entry", "set_text"),
             ("Conteúdo", "text entry", "set_text"),
@@ -170,8 +172,9 @@ class ControlSandbox:
         self, window_name: str, control_name: str, action: str, text: str = ""
     ) -> str:
         self._require_approval()
-        window = self._desktop_window(window_name)
-        if window_name != "Editor de Notas":
+        canonical_name = self._desktop_window_key(window_name)
+        window = self.desktop["windows"][canonical_name]
+        if canonical_name != "Editor de Notas":
             raise ValueError("A janela simulada não possui controles editáveis.")
         controls = {
             "Título": "title",
@@ -387,10 +390,15 @@ class ControlSandbox:
     def _desktop_window(self, name: str) -> dict[str, Any]:
         if not isinstance(name, str):
             raise ValueError("Nome de janela inválido.")
+        return self.desktop["windows"][self._desktop_window_key(name)]
+
+    def _desktop_window_key(self, name: str) -> str:
+        if not isinstance(name, str):
+            raise ValueError("Nome de janela inválido.")
         matches = [
             key for key in self.desktop["windows"]
             if key.casefold() == name.strip().casefold()
         ]
         if len(matches) != 1:
             raise ValueError("Nome de janela não identifica uma única janela simulada.")
-        return self.desktop["windows"][matches[0]]
+        return matches[0]
