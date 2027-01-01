@@ -432,7 +432,7 @@ class EvolutionRunnerTests(unittest.TestCase):
             "rationale": "A proposta melhora a interpretação sem mudar o contrato de resposta.",
         }
         previous = [{
-            "area": "tools",
+            "area": "conversation",
             "hypothesis": "Adicionar o campo protocolo igual a action para todas as ferramentas.",
             "result": "A proposta cita campo inexistente: protocolo.",
             "state": "inconclusive",
@@ -472,7 +472,7 @@ class EvolutionRunnerTests(unittest.TestCase):
             "rationale": "A estrutura JSON resolve a seleção.",
         }
         previous = [{
-            "area": "tools",
+            "area": "conversation",
             "hypothesis": (
                 "Forçar JSON estruturado para distinguir message de action em chamadas "
                 "de ferramentas, removendo texto livre."
