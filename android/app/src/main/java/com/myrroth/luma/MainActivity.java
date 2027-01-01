@@ -125,7 +125,8 @@ public class MainActivity extends Activity {
         root = baseLayout();
         LinearLayout header = horizontal();
         TextView logo = addText(header, "LUMA  /  CHAT COMPARTILHADO", 16, Color.rgb(123, 216, 223));
-        header.addView(logo, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        logo.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         Button logout = button("Sair");
         header.addView(logout);
         root.addView(header);
