@@ -26,7 +26,10 @@ class EvolutionStaticDeliveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             database = Path(temporary) / "shared.sqlite3"
             manager = SimpleNamespace(workspace=Path(temporary), stop_all=AsyncMock())
-            brain = SimpleNamespace(shutdown=AsyncMock())
+            brain = SimpleNamespace(
+                shutdown=AsyncMock(),
+                probe_agents=AsyncMock(return_value=[]),
+            )
             luma = SimpleNamespace(runtime=SimpleNamespace(stop=Mock()))
 
             with patch("ia_suprema.web.server.DEFAULT_DB", database), \
@@ -62,9 +65,15 @@ class EvolutionStaticDeliveryTests(unittest.TestCase):
                     self.assertIn("area.executor_profile", script.text)
                     self.assertIn("area.execution_mode", script.text)
                     self.assertIn("area.execution_scope", script.text)
+                    self.assertIn("diagnosticsControl", script.text)
+                    self.assertIn("android.accessibility_actions_ready", script.text)
+                    self.assertIn("fresh_kde_consent_required", script.text)
+                    self.assertIn("diagnosticsControl", page.text)
 
                     unauthorized = await client.get("/api/evolution/overview")
                     self.assertEqual(unauthorized.status_code, 401)
+                    unauthorized_diagnostics = await client.get("/api/evolution/diagnostics")
+                    self.assertEqual(unauthorized_diagnostics.status_code, 401)
 
                     login = await client.post("/api/login", json={"password": "test-password"})
                     self.assertEqual(login.status_code, 200)
@@ -80,6 +89,53 @@ class EvolutionStaticDeliveryTests(unittest.TestCase):
                     self.assertEqual(areas["conversation"]["execution_mode"], "prompt")
                     self.assertEqual(areas["conversation"]["execution_allowed_paths"], [])
                     self.assertIn("safety-hardening", overview.json()["execution_profiles"]["safety"]["id"])
+
+                    control_payload = {
+                        "mode": "read_only_preflight",
+                        "physical_actions_executed": False,
+                        "desktop": {
+                            "accessibility": {
+                                "opt_in_enabled": False,
+                                "ready_for_opt_in_inspection": False,
+                                "live_accessibility_tree_tested": False,
+                                "reason": "Opt-in necessário.",
+                            },
+                            "visual_portal": {
+                                "prerequisites_ready": True,
+                                "live_session_authorized": False,
+                                "fresh_kde_consent_required": True,
+                                "components": {"portal_service": True},
+                                "blockers": [],
+                                "reason": "Pré-requisitos presentes; consentimento ainda necessário.",
+                            },
+                        },
+                        "android": {
+                            "paired_device_count": 1,
+                            "connected_device_count": 0,
+                            "command_bridge_ready": False,
+                            "accessibility_actions_ready": False,
+                            "notification_actions_ready": False,
+                            "devices": [],
+                            "physical_command_tested": False,
+                            "reason": "Heartbeat ausente.",
+                        },
+                        "interpretation": "Nenhuma ação física foi executada.",
+                    }
+                    with patch(
+                        "ia_suprema.control_diagnostics.collect_control_readiness",
+                        return_value=control_payload,
+                    ), patch(
+                        "ia_suprema.evolution_runner._shared_memory_budget",
+                        return_value={"enforced": False, "reason": "sem cgroup"},
+                    ), patch(
+                        "ia_suprema.evolution_runner._voice_benchmark_readiness",
+                        return_value={"ready": False, "reason": "sem corpus"},
+                    ):
+                        diagnostics = await client.get("/api/evolution/diagnostics")
+                    self.assertEqual(diagnostics.status_code, 200)
+                    self.assertEqual(diagnostics.json()["control"], control_payload)
+                    self.assertFalse(diagnostics.json()["control"]["physical_actions_executed"])
+                    self.assertTrue(diagnostics.json()["control"]["desktop"]["visual_portal"]["fresh_kde_consent_required"])
 
             asyncio.run(exercise())
 
