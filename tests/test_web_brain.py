@@ -134,6 +134,35 @@ class SharedMemoryTests(unittest.TestCase):
             self.assertEqual(SharedMemoryStore(db).task("t1")["state"], "failed")
 
 
+    def test_cancel_task_stops_worker_and_declines_pending_provider_permission(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "brain.sqlite3"
+            service = BrainService(FakeManager(tmp), database=db)
+            task_id = "0123456789ab"
+            service.store.create_task({
+                "id": task_id, "state": "running", "agent_id": "goose",
+                "requested_agent": "auto", "prompt": "tarefa", "workspace": tmp,
+                "worktree": tmp, "branch": "ia-suprema/task-" + task_id,
+                "base_sha": "base",
+            })
+
+            async def exercise():
+                worker = asyncio.create_task(asyncio.sleep(30))
+                service.running[task_id] = worker
+                permission = asyncio.get_running_loop().create_future()
+                service.pending["permission-1"] = (
+                    task_id, permission, {"method": "session/request_permission"}
+                )
+                result = await service.cancel_task(task_id)
+                return result, worker.cancelled(), permission.result()
+
+            result, worker_cancelled, permission_result = asyncio.run(exercise())
+            self.assertEqual(result["state"], "cancelled")
+            self.assertTrue(worker_cancelled)
+            self.assertEqual(permission_result, {"outcome": "cancelled"})
+            self.assertEqual(service.store.task(task_id)["state"], "cancelled")
+
+
 
 class AgentRoutingMetricsTests(unittest.TestCase):
     def test_agent_outcomes_are_persisted_by_category_and_globally(self):
