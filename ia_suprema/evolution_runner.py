@@ -2284,15 +2284,24 @@ def run_agent_evolution(
             baseline_metrics = _metrics(baseline_for_assessment)
             candidate_metrics = _metrics(candidate_for_assessment)
             decision = str(assessment["suggested_state"])
-            evidence.extend([
-                f"Relatório base: {baseline_path}",
-                f"Relatório candidato: {candidate_path}",
-                "Métricas base: " + json.dumps(baseline_metrics, ensure_ascii=False),
-                "Métricas candidatas: " + json.dumps(candidate_metrics, ensure_ascii=False),
-                "Confirmação pareada: " + ("sim" if confirmation_used else "não necessária"),
-                "Veredito: " + " ".join(assessment.get("reasons") or [])[:700],
-                "A candidata permanece em worktree isolado; nenhum merge foi realizado.",
-            ])
+            final_evidence = [
+                "Hipótese: " + proposal["hypothesis"][:450],
+                "Agentes: " + json.dumps(team_result.get("agents") or {}, ensure_ascii=False),
+                "Tarefas: " + json.dumps({
+                    "research": (team_result.get("research") or {}).get("task_id"),
+                    "implementation": implementation.get("task_id"),
+                    "review": review.get("task_id"),
+                }, ensure_ascii=False),
+                "Branch/worktree: " + str(implementation.get("branch") or "")[:120]
+                + " | " + str(candidate_root),
+                "Veredito da revisão independente: " + str(review.get("result") or "")[:800],
+                "Critério: " + proposal["success_criteria"][:300],
+                "Baseline: " + json.dumps(baseline_metrics, ensure_ascii=False),
+                "Candidato: " + json.dumps(candidate_metrics, ensure_ascii=False)
+                + " | Pareado: " + ("sim" if confirmation_used else "não necessário")
+                + " | Resultado: " + " ".join(assessment.get("reasons") or [])[:400]
+                + f" | Relatórios: {baseline_path.name}, {candidate_path.name}",
+            ]
             summary = (
                 f"Hipótese: {proposal['hypothesis']} "
                 f"Resultado: {decision}. {' '.join(assessment.get('reasons') or [])} "
@@ -2301,7 +2310,7 @@ def run_agent_evolution(
             )[:1950]
             store.finish_cycle(
                 number, decision, baseline_metrics, candidate_metrics,
-                summary, evidence[:8],
+                summary, final_evidence,
             )
             _set_status(
                 state="running", stage="cycle_complete", current_cycle=number,
