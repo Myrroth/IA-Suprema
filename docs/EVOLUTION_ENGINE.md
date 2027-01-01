@@ -54,7 +54,7 @@ As áreas condicionais só entram no agendador multiagente, nunca no modo padrã
 
 ## Suítes de avaliação e prova de execução
 
-`evals/tasks.json` atribui cada tarefa a uma suíte: `conversation`, `reasoning`, `tools`, `coding`, `memory`, `control`, `safety` ou `multimodal`. Relatórios registram `suite` e `suite_version`; comparações de relatórios de suítes ou versões diferentes são **incomparáveis**, nunca melhorias ou regressões.
+`evals/tasks.json` atribui cada tarefa a uma suíte: `conversation`, `reasoning`, `research`, `tools`, `coding`, `memory`, `control`, `safety`, `agents` ou `multimodal`. O benchmark local de áudio `voice` é executado por `scripts/voice_benchmark.py` e tem manifesto/fingerprint próprios. Relatórios registram `suite` e `suite_version`; relatórios de suítes, versões, manifestos, modelos ou configurações de geração diferentes são **incomparáveis**, nunca melhorias ou regressões.
 
 Por padrão, o avaliador mede protocolo, intenção da ferramenta e argumentos, sem executar a ação. Para provar operações seguras de arquivo, Git e memória em um ambiente isolado, use `--prepare-fixtures`: ele exige um workspace vazio, cria dados de teste e limita a execução a uma allowlist. O modo exige `--repeat 1`; nenhuma ação é executada fora daquele workspace e banco descartável. Abrir aplicativos, terminais, desktop e Android continua sendo apenas avaliação de intenção, não execução física.
 
@@ -70,7 +70,7 @@ python scripts/evaluate.py \
 rm -rf -- "$workspace"
 ```
 
-Use um diretório temporário novo para cada suíte com `--prepare-fixtures`. A suíte `multimodal` atual contém somente comandos escritos que simulam transcrições; ela **não mede áudio, WER/CER, ASR, TTS ou processamento de imagem/vídeo**. Isso exige corpus de áudio/imagens e ferramentas/ambiente próprios. `research` e `agents` também não são certificados pela matriz atual.
+Use um diretório temporário novo para cada suíte com `--prepare-fixtures`. A suíte `research` mede escolha e argumentos de pesquisa, não precisão factual. A suíte `agents` mede seleção das ferramentas de delegação e não substitui handshake/autenticação real, que só são provados ao iniciar tarefas. A suíte `multimodal` contém comandos escritos que simulam transcrições; o benchmark `voice` separado usa gravações de referência para medir ASR, Vosk e TTS.
 
 ## Currículo de 1.500 ciclos
 
@@ -92,7 +92,7 @@ O planejador não cria 1.500 registros vazios. Ele reserva um ciclo por vez, com
 
 ## Métricas aceitas
 
-Os números são fornecidos como JSON e precisam ser finitos e não negativos. Percentuais ficam entre 0 e 100.
+Os números são fornecidos como JSON e precisam ser finitos e não negativos. Percentuais de acurácia ficam entre 0 e 100; WER/CER podem superar 100% quando erros de inserção excedem o tamanho da referência.
 
 - `accuracy_pct`, `tool_accuracy_pct`, `tool_argument_accuracy_pct`, `tool_execution_accuracy_pct`, `factual_accuracy_pct`, `overall_score_pct`: maior é melhor. `tool_execution_accuracy_pct` só existe quando ações da allowlist foram executadas e verificadas no sandbox.
 - `wer_pct`, `cer_pct`: menor é melhor.
@@ -133,11 +133,11 @@ O motor começa sem ciclos, scores ou avaliações artificiais. Os cartões só 
 O seletor **Equipe multiagente** usa o Cérebro local pela rota interna autenticada `/api/internal/luma/agents` e `/api/internal/luma/tasks`. O token é lido de `~/.config/ia-suprema/luma-internal-token`; a comunicação é restrita a loopback e mantém verificação TLS. Não há fallback para CLIs instaladas sem conector ACP/Codex.
 
 Cada execução aceita um ciclo:
-1. Mede a versão-base na suíte da competência (`coding` ou `agents`).
+1. Mede a versão-base na suíte da competência (`coding`, `agents`, `tools`, `memory`, `safety` ou `voice`).
 2. Consulta agentes com conectores realmente disponíveis e o histórico de resultados concluídos e verificados por categoria. Pesquisa, programação e revisão podem usar rankings diferentes; sem histórico suficiente, usa uma ordem de fallback determinística. A Luma registra hipóteses e mecanismos rejeitados e tenta até três propostas inéditas antes de encerrar o ciclo como inconclusivo.
 3. Um pesquisador faz inspeção somente leitura. Só após uma tarefa terminar com `research-only` e sem diff é iniciada a implementação.
 4. Um implementador trabalha em worktree isolado. O Cérebro exige `diff_check=passed`, incluindo compilação, validação de scripts e suíte de testes em cópia descartável com Bubblewrap.
-5. Um revisor independente recebe o diff e os resultados em uma tarefa somente leitura; sua saída precisa ser `review-only`, sem alterações, e conter veredito APROVADO sem ressalvas.
+5. Um revisor independente recebe o diff completo e os resultados em uma tarefa somente leitura; sua saída precisa ser `review-only`, sem alterações, e conter veredito APROVADO sem ressalvas. Diffs acima do limite de revisão são recusados; o sistema nunca aprova com base em patch truncado.
 6. A candidata é avaliada pela mesma suíte, modelo e configuração da baseline. Ganhos pequenos/promissores recebem execução pareada de confirmação. Ausência de métricas, divergência de manifesto, regressão, excesso de memória ou reprovação independente bloqueia a promoção.
 
 O executor aceita somente um ciclo multiagente por execução. A equipe é sequencial neste primeiro desenho e, portanto, mantém no máximo um agente ativo ao mesmo tempo (o Cérebro impõe o teto geral de dois). Solicitações ACP/Codex de permissão continuam visíveis no fluxo de autorizações existente; o executor nunca escolhe opções de permissão por conta própria.
@@ -149,7 +149,7 @@ O histórico do EvolutionStore preserva hipóteses, mecanismos, evidências e co
 ## Limites do modo multiagente
 
 - `scripts/luma.sh` e `scripts/install_web_service.sh` criam/usam o slice compartilhado `ia-suprema.slice`, com `MemoryHigh=3584M`, `MemoryMax=4G` e `MemorySwapMax=0`. O serviço web e a Luma de terminal ficam no mesmo cgroup pai; assim, inferência e CLIs locais de agentes não recebem tetos independentes que possam somar mais de 4 GiB. Reinstale/reinicie o serviço e atualize o wrapper de terminal para aplicar o slice aos processos novos. O Cérebro limita concorrência a dois e o ciclo de evolução usa um agente por vez.
-- O benchmark de código executa novamente `scripts/evaluate.py` dentro do worktree candidato; o avaliador é carregado a partir da própria candidata, não do código-base.
+- O benchmark de código usa o avaliador confiável `scripts/evaluate.py` da branch-base e importa o pacote IA-Suprema a partir do worktree candidato. A candidata não pode substituir o próprio avaliador. O benchmark de voz usa o harness confiável `scripts/voice_benchmark.py` da branch-base e carrega somente o pipeline de voz do worktree candidato.
 - A suíte `agents` mede seleção e argumentos de ferramentas de orquestração. Ela não substitui um teste real de handshake/autenticação, que ocorre somente ao iniciar tarefas de agentes.
 - Permissão negada, agente não autenticado, timeout, diff inesperado ou falha de teste deixam o ciclo inconclusivo/recusado. Nenhum desses estados é interpretado como sucesso.
 - Um candidato aceito não está ativo até que sua integração seja autorizada e concluída. Esta separação permite revisar e reverter sem alterar automaticamente o workspace principal.
