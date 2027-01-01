@@ -90,5 +90,42 @@ class EvolutionExecutionProfileTests(unittest.TestCase):
             self.assertFalse(result["passed"])
 
 
+    def test_trust_boundary_paths_are_blocked_even_when_broad_allowlist_matches(self):
+        protected = (
+            "ia_suprema/evolution.py",
+            "ia_suprema/evolution_profiles.py",
+            "ia_suprema/evolution_agents.py",
+            "ia_suprema/evolution_runner.py",
+            "ia_suprema/web/server.py",
+            "scripts/install_arch.sh",
+            "scripts/install_web_service.sh",
+            "scripts/luma.sh",
+            ".github/workflows/ci.yml",
+        )
+        broad_profile = {"allowed_paths": ["ia_suprema/", "scripts/", ".github/"]}
+        for path in protected:
+            with self.subTest(path=path):
+                result = validate_diff_scope(
+                    f"diff --git a/{path} b/{path}\\n",
+                    broad_profile,
+                )
+                self.assertFalse(result["passed"])
+                self.assertIn(path, result["violations"])
+
+    def test_agent_and_safety_profiles_do_not_expose_protected_files(self):
+        self.assertNotIn(
+            "ia_suprema/evolution_agents.py",
+            execution_profile_for_area("agents")["allowed_paths"],
+        )
+        self.assertNotIn(
+            "ia_suprema/evolution_runner.py",
+            execution_profile_for_area("agents")["allowed_paths"],
+        )
+        self.assertNotIn(
+            "ia_suprema/web/server.py",
+            execution_profile_for_area("safety")["allowed_paths"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
