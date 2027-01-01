@@ -1309,16 +1309,30 @@ def _require_complete_benchmark_report(
     raise RuntimeError("O avaliador não produziu um relatório completo.")
 
 
-def _load_best(active_prompt: str) -> dict[str, Any] | None:
-    saved = _read_json(BEST_REPORT)
+def _best_report_path(suite: str = "conversation") -> Path:
+    if suite == "conversation":
+        return BEST_REPORT
+    if not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", str(suite)):
+        raise ValueError("Identificador de suíte inválido.")
+    return EVOLUTION_DIR / "reports" / f"best-report-{suite}.json"
+
+
+def _load_best(active_prompt: str, suite: str = "conversation") -> dict[str, Any] | None:
+    saved = _read_json(_best_report_path(suite))
     if not saved or saved.get("prompt_sha256") != _prompt_hash(active_prompt):
         return None
     report = saved.get("report")
-    return report if isinstance(report, dict) and report.get("complete") is True else None
+    if not isinstance(report, dict) or report.get("complete") is not True:
+        return None
+    if report.get("suite") != suite:
+        return None
+    return report
 
 
-def _save_best(prompt: str, report: dict[str, Any]) -> None:
-    _atomic_json(BEST_REPORT, {
+def _save_best(prompt: str, report: dict[str, Any], suite: str = "conversation") -> None:
+    if report.get("suite") != suite:
+        raise ValueError("A baseline não corresponde à suíte solicitada.")
+    _atomic_json(_best_report_path(suite), {
         "prompt_sha256": _prompt_hash(prompt),
         "report": report,
         "saved_at": _now(),
