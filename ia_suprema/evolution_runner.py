@@ -1816,22 +1816,9 @@ def run(
                 f"{remaining_prompt_cycles} ciclos nas competências com executor habilitado."
             )
         active_prompt = _read_active_prompt()
-        best_report = _load_best(active_prompt)
-        if best_report is None or not _has_comparable_resource_measurement(best_report):
-            _set_status(
-                state="running", stage="baseline",
-                message="Medindo a versão ativa com aquecimento padronizado antes de propor mudanças.",
-            )
-            baseline_path = EVOLUTION_DIR / "reports" / "baseline-warmed.json"
-            baseline_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            best_report = _run_benchmark(
-                base_url, ACTIVE_PROMPT if ACTIVE_PROMPT.exists() else None,
-                "Luma-evolution-baseline-warmed",
-                thinking_budget, baseline_path, suite="conversation",
-            )
-            _save_best(active_prompt, best_report)
-        _sync_dashboard_baseline(store, best_report)
-
+        # Baselines are suite-specific. Do not spend an extra conversation
+        # benchmark before the scheduler has selected the actual competency.
+        best_report: dict[str, Any] | None = None
         completed = 0
         for _ in range(max_cycles):
             area = _next_area(store, executor_filter="prompt")
@@ -2011,7 +1998,8 @@ def run(
                         )
                         # Save the paired baseline even when the candidate loses.
                         _save_best(active_prompt, baseline_for_assessment, suite=suite)
-                        _sync_dashboard_baseline(store, baseline_for_assessment) if suite == "conversation" else None
+                        if suite == "conversation":
+                            _sync_dashboard_baseline(store, baseline_for_assessment)
                         best_report = baseline_for_assessment
                     incompatibility = _report_incompatibility_reason(
                         baseline_for_assessment, candidate_report
@@ -2075,7 +2063,8 @@ def run(
                     _set_status(stage="promoting", message="Melhoria comprovada; promovendo prompt validado.", current_cycle=number)
                     _atomic_text(ACTIVE_PROMPT, proposal["rules"])
                     _save_best(proposal["rules"], candidate_report, suite=suite)
-                    _sync_dashboard_baseline(store, candidate_report)
+                    if suite == "conversation":
+                        _sync_dashboard_baseline(store, candidate_report)
                     active_prompt = proposal["rules"]
                     best_report = candidate_report
                 store.finish_cycle(
