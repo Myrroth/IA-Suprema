@@ -206,6 +206,12 @@ SANDBOX_EXECUTABLE_TOOLS = frozenset({
 
 def prepare_sandbox_fixtures(workspace: Path, executor: ToolExecutor) -> None:
     """Create deterministic, disposable fixtures for explicitly opted-in integration tests."""
+    workspace = workspace.resolve(strict=True)
+    temp_root = Path(tempfile.gettempdir()).resolve(strict=True)
+    if workspace == temp_root or temp_root not in workspace.parents:
+        raise ValueError(
+            "--prepare-fixtures só pode usar uma pasta filha do diretório temporário do sistema."
+        )
     if any(workspace.iterdir()):
         raise ValueError(
             "--prepare-fixtures exige um workspace descartável vazio; nenhum arquivo foi alterado."
@@ -225,13 +231,16 @@ def prepare_sandbox_fixtures(workspace: Path, executor: ToolExecutor) -> None:
     (workspace / "src" / "main.py").write_text("# TODO_EVAL_MARKER: verificar\n", encoding="utf-8")
 
     if shutil.which("git") and not (workspace / ".git").exists():
-        subprocess.run(["git", "init", "--quiet", str(workspace)], check=True, timeout=10)
-        subprocess.run(["git", "-C", str(workspace), "config", "user.name", "Luma Evaluator"], check=True, timeout=10)
-        subprocess.run(["git", "-C", str(workspace), "config", "user.email", "luma-evaluator@localhost"], check=True, timeout=10)
-        subprocess.run(["git", "-C", str(workspace), "add", "README.md", "pyproject.toml", "src/main.py"], check=True, timeout=10)
-        subprocess.run(["git", "-C", str(workspace), "commit", "--quiet", "-m", "luma-eval-seed-commit"], check=True, timeout=10)
-        with (workspace / "README.md").open("a", encoding="utf-8") as handle:
-            handle.write("\nworking tree change for diff validation\n")
+        try:
+            subprocess.run(["git", "init", "--quiet", str(workspace)], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(workspace), "config", "user.name", "Luma Evaluator"], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(workspace), "config", "user.email", "luma-evaluator@localhost"], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(workspace), "add", "README.md", "pyproject.toml", "src/main.py"], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(workspace), "commit", "--quiet", "-m", "luma-eval-seed-commit"], check=True, timeout=10)
+            with (workspace / "README.md").open("a", encoding="utf-8") as handle:
+                handle.write("\nworking tree change for diff validation\n")
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(f"Não foi possível preparar o repositório Git descartável: {exc}") from exc
 
     memory = getattr(executor, "memory", None)
     if memory is not None and hasattr(memory, "remember"):
