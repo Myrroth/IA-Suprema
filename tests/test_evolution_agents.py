@@ -1,6 +1,11 @@
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import Mock
 
-from ia_suprema.evolution_agents import EvolutionAgentTeam, EvolutionBridgeError
+from ia_suprema.evolution_agents import (
+    BrainBridgeClient, EvolutionAgentTeam, EvolutionBridgeError,
+)
 
 
 class FakeBridge:
@@ -48,6 +53,37 @@ class FakeBridge:
             "id": task_id, "agent_id": agent_id, "state": "completed",
             "diff_check": "review-only", "diff": "", "result": self.review,
         }
+
+
+class BrainBridgeClientTests(unittest.TestCase):
+    def test_internal_bridge_rejects_plain_http_even_on_loopback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            token = Path(directory) / "token"
+            token.write_text("T" * 48, encoding="utf-8")
+            token.chmod(0o600)
+            with self.assertRaisesRegex(EvolutionBridgeError, "HTTPS"):
+                BrainBridgeClient(
+                    base_url="http://127.0.0.1:8443",
+                    token_file=token,
+                )
+
+    def test_cancel_uses_only_the_selected_internal_task_route(self):
+        client = object.__new__(BrainBridgeClient)
+        client._request = Mock(return_value={"task": {"id": "0123456789ab", "state": "cancelled"}})
+        result = client.cancel("0123456789ab")
+        self.assertEqual(result["state"], "cancelled")
+        client._request.assert_called_once_with(
+            "POST", "/api/internal/luma/tasks/0123456789ab/cancel"
+        )
+
+    def test_wait_cancels_the_agent_when_the_evolution_cycle_is_interrupted(self):
+        client = object.__new__(BrainBridgeClient)
+        client.poll_interval = 0.25
+        client.task = Mock(side_effect=KeyboardInterrupt())
+        client.cancel = Mock(return_value={"state": "cancelled"})
+        with self.assertRaises(KeyboardInterrupt):
+            client.wait("0123456789ab")
+        client.cancel.assert_called_once_with("0123456789ab")
 
 
 class EvolutionAgentTeamTests(unittest.TestCase):
