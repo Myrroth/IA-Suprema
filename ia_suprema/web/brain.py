@@ -1213,11 +1213,17 @@ class AgentProtocol:
                 self.proc.stdin.close()
             await asyncio.wait_for(self.proc.wait(), timeout=3)
         except asyncio.TimeoutError:
-            self.proc.kill()
+            try:
+                self.proc.kill()
+            except ProcessLookupError:
+                pass
             await self.proc.wait()
         except (BrokenPipeError, ConnectionError):
             if self.proc.returncode is None:
-                self.proc.kill()
+                try:
+                    self.proc.kill()
+                except ProcessLookupError:
+                    pass
                 await self.proc.wait()
 
     async def run(self, prompt: str) -> str:
