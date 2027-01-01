@@ -204,6 +204,10 @@ SANDBOX_EXECUTABLE_TOOLS = frozenset({
 
 def prepare_sandbox_fixtures(workspace: Path, executor: ToolExecutor) -> None:
     """Create deterministic, disposable fixtures for explicitly opted-in integration tests."""
+    if any(workspace.iterdir()):
+        raise ValueError(
+            "--prepare-fixtures exige um workspace descartável vazio; nenhum arquivo foi alterado."
+        )
     fixtures = {
         "README.md": "# Luma evaluation\n\nLUMA_EVAL_README_MARKER\n\nTODO_EVAL_MARKER\n",
         "pyproject.toml": '[project]\nname = "luma-eval"\nversion = "0.1.0"\n',
@@ -829,6 +833,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     if not tasks:
         raise ValueError("A suíte selecionada não contém tarefas.")
     if getattr(args, "prepare_fixtures", False):
+        if args.repeat != 1:
+            raise ValueError("--prepare-fixtures exige --repeat 1 para impedir efeitos duplicados.")
         prepare_sandbox_fixtures(workspace, executor)
     results: list[dict[str, Any]] = []
     completed_cycles = 0
