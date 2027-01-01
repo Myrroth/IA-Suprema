@@ -1422,6 +1422,15 @@ class BrainService:
                 await job
             except asyncio.CancelledError:
                 pass
+            except Exception as exc:
+                self.store.event(task_id, "cancel_cleanup_error", {
+                    "error": str(exc)[:600],
+                })
+        # A task that completed naturally while cancellation was requested keeps
+        # its real terminal state; never overwrite a verified completion as cancelled.
+        latest = self.store.task(task_id)
+        if latest and latest.get("state") in {"completed", "failed", "merged"}:
+            return self.public_task(task_id)
         # Cancellation can interrupt AgentProtocol while it is awaiting a provider
         # permission. Resolve only this task's pending requests as cancelled.
         for permission_id, item in list(self.pending.items()):
