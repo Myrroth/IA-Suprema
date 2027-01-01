@@ -242,7 +242,10 @@ def _report_incompatibility_reason(left: dict[str, Any], right: dict[str, Any]) 
     """Require the same model, suite, fixture manifest and generation controls."""
     if left.get("complete") is not True or right.get("complete") is not True:
         return "um ou ambos os benchmarks estão incompletos"
-    for key in ("suite", "suite_version", "suite_fingerprint", "cases_per_cycle"):
+    for key in (
+        "suite", "suite_version", "suite_fingerprint", "cases_per_cycle",
+        "repeat_cycles", "completed_cycles",
+    ):
         if left.get(key) != right.get(key):
             return f"metadado incompatível: {key}"
     left_version = left.get("version") if isinstance(left.get("version"), dict) else {}
@@ -257,6 +260,10 @@ def _report_incompatibility_reason(left: dict[str, Any], right: dict[str, Any]) 
         return "modelo carregado diferente"
     left_generation = left_version.get("generation_config") or {}
     right_generation = right_version.get("generation_config") or {}
+    if not isinstance(left_generation, dict) or not isinstance(right_generation, dict):
+        return "configuração de geração inválida"
+    if left.get("thinking_budget_tokens") != right.get("thinking_budget_tokens"):
+        return "orçamento de raciocínio diferente"
     for key in _COMPARABLE_GENERATION_KEYS:
         if left_generation.get(key) != right_generation.get(key):
             return f"configuração de geração incompatível: {key}"
@@ -1473,14 +1480,25 @@ def run(
                     )
                     continue
                 _atomic_text(candidate_path, proposal["rules"])
-                _set_status(stage="evaluating", message="Executando benchmark isolado do candidato.", current_cycle=number)
+                baseline_cycle_path = EVOLUTION_DIR / "reports" / f"cycle-{number:04d}-baseline.json"
+                _set_status(
+                    stage="evaluating",
+                    message="Medindo a versão ativa e o candidato com o mesmo modelo e manifesto.",
+                    current_cycle=number,
+                )
+                baseline_cycle_report = _run_benchmark(
+                    base_url,
+                    ACTIVE_PROMPT if ACTIVE_PROMPT.exists() else None,
+                    f"Luma-evolution-baseline-{number:04d}",
+                    thinking_budget, baseline_cycle_path, suite="conversation",
+                )
                 candidate_report = _run_benchmark(
                     base_url, candidate_path,
                     f"Luma-evolution-candidate-{number:04d}",
                     thinking_budget, report_path,
                 )
                 confirmation_used = False
-                baseline_for_assessment = best_report
+                baseline_for_assessment = baseline_cycle_report
                 incompatibility = _report_incompatibility_reason(best_report, candidate_report)
                 if incompatibility:
                     assessment = {
@@ -1516,7 +1534,7 @@ def run(
                             thinking_budget, candidate_confirmation_path, suite="conversation",
                         )
                         baseline_for_assessment = _aggregate_confirmation_reports(
-                            [best_report, baseline_confirmation]
+                            [baseline_cycle_report, baseline_confirmation]
                         )
                         candidate_report = _aggregate_confirmation_reports(
                             [candidate_report, candidate_confirmation]
@@ -1548,6 +1566,11 @@ def run(
                             assessment = assess_candidate(baseline_metrics, candidate_metrics)
                 baseline_metrics = _metrics(baseline_for_assessment)
                 candidate_metrics = _metrics(candidate_report)
+                # Keep the most recently measured active prompt as the fallback
+                # baseline when the candidate is rejected or inconclusive.
+                _save_best(active_prompt, baseline_for_assessment)
+                _sync_dashboard_baseline(store, baseline_for_assessment)
+                best_report = baseline_for_assessment
                 decision = assessment["suggested_state"]
                 summary = (
                     f"Hipótese: {proposal['hypothesis']} "
