@@ -487,8 +487,8 @@ class AgentProtocolProbeTests(unittest.TestCase):
             protocol, result = asyncio.run(exercise())
         self.assertEqual(result, {"agent_id": "goose", "protocol": "ACP", "ready": "true"})
         calls = [call.args[0] for call in protocol._request.await_args_list]
-        self.assertEqual([item[0] for item in calls], ["initialize", "session/new"])
-        self.assertNotIn("session/prompt", [item[0] for item in calls])
+        self.assertEqual(calls, ["initialize", "session/new"])
+        self.assertNotIn("session/prompt", calls)
         protocol._stop.assert_awaited_once()
 
     def test_codex_probe_initializes_and_opens_thread_without_turn(self):
@@ -511,8 +511,8 @@ class AgentProtocolProbeTests(unittest.TestCase):
             "agent_id": "codex", "protocol": "Codex App Server", "ready": "true",
         })
         calls = [call.args[0] for call in protocol._request.await_args_list]
-        self.assertEqual([item[0] for item in calls], ["initialize", "thread/start"])
-        self.assertNotIn("turn/start", [item[0] for item in calls])
+        self.assertEqual(calls, ["initialize", "thread/start"])
+        self.assertNotIn("turn/start", calls)
         protocol._stop.assert_awaited_once()
 
     def test_probe_cleanup_runs_when_provider_handshake_fails(self):
