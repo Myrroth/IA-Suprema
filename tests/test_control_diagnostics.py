@@ -69,7 +69,7 @@ class ControlReadinessDiagnosticsTests(unittest.TestCase):
         self.assertEqual(visual["blockers"], [])
         self.assertFalse(result["desktop"]["accessibility"]["ready_for_opt_in_inspection"])
         self.assertEqual(
-            [call[2] for call in calls if call[0] == "busctl"],
+            [call[3] for call in calls if call[0] == "busctl"],
             ["org.freedesktop.portal.Desktop", "org.a11y.Bus"],
         )
 
