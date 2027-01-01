@@ -41,6 +41,36 @@ Estados possíveis:
 - `rejected`: regressão detectada ou rejeição registrada.
 - `inconclusive`: evidência insuficiente ou nenhuma melhoria demonstrada.
 
+## Executores e competências habilitadas
+
+O currículo de 1.500 ciclos é um plano de cobertura, não autorização para aplicar qualquer tipo de mudança com um único executor. O registro de capacidades é explícito e consultável no painel:
+
+- **Conversação e compreensão:** executor de prompt disponível; pode rodar automaticamente contra a suíte `conversation`.
+- **Raciocínio, ferramentas, programação/Git, memória, pesquisa, agentes, controle, multimodalidade e segurança:** sem executor autônomo de alteração habilitado nesta versão. Essas competências aparecem como **aguardando executor** e não recebem ciclos automáticos de prompt.
+- Suítes de avaliação de ferramentas, Git e memória podem ser executadas separadamente em workspace temporário. A existência de uma suíte de medição não significa que exista um executor capaz de implementar melhorias naquela área.
+
+O agendador escolhe apenas competências com executor registrado. Não altera o tipo real de mudança para fazê-lo coincidir com o rótulo da área. Quando um executor especializado for implementado, deverá declarar sua área, suíte, forma de isolamento, métricas e testes antes de ser habilitado.
+
+## Suítes de avaliação e prova de execução
+
+`evals/tasks.json` atribui cada tarefa a uma suíte: `conversation`, `reasoning`, `tools`, `coding`, `memory`, `control`, `safety` ou `multimodal`. Relatórios registram `suite` e `suite_version`; comparações de relatórios de suítes ou versões diferentes são **incomparáveis**, nunca melhorias ou regressões.
+
+Por padrão, o avaliador mede protocolo, intenção da ferramenta e argumentos, sem executar a ação. Para provar operações seguras de arquivo, Git e memória em um ambiente isolado, use `--prepare-fixtures`: ele exige um workspace vazio, cria dados de teste e limita a execução a uma allowlist. O modo exige `--repeat 1`; nenhuma ação é executada fora daquele workspace e banco descartável. Abrir aplicativos, terminais, desktop e Android continua sendo apenas avaliação de intenção, não execução física.
+
+Exemplo de suíte de arquivos/ferramentas:
+
+```bash
+workspace="$(mktemp -d)"
+python scripts/evaluate.py \
+  --base-url http://127.0.0.1:12345 \
+  --workspace "$workspace" \
+  --suite tools --prepare-fixtures --repeat 1 \
+  --output "$HOME/.local/share/ia-suprema/evaluations/tools-sandbox.json"
+rm -rf -- "$workspace"
+```
+
+Use um diretório temporário novo para cada suíte com `--prepare-fixtures`. A suíte `multimodal` atual contém somente comandos escritos que simulam transcrições; ela **não mede áudio, WER/CER, ASR, TTS ou processamento de imagem/vídeo**. Isso exige corpus de áudio/imagens e ferramentas/ambiente próprios. `research` e `agents` também não são certificados pela matriz atual.
+
 ## Currículo de 1.500 ciclos
 
 | Área | Meta |
