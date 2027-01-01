@@ -8,6 +8,9 @@ command -v uv >/dev/null 2>&1 || { echo "Instale uv primeiro."; exit 1; }
 uv sync --extra web
 PYTHON="$ROOT_DIR/.venv/bin/python"
 SERVICE_DIR="$HOME/.config/systemd/user"
+# Keep the installed terminal launcher in sync with the shared resource slice.
+mkdir -p "$HOME/.local/bin"
+install -Dm755 "$ROOT_DIR/scripts/luma.sh" "$HOME/.local/bin/luma"
 UNIT="$SERVICE_DIR/ia-suprema-web.service"
 mkdir -p "$SERVICE_DIR"
 
