@@ -1060,7 +1060,7 @@ def run(
             baseline_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             best_report = _run_benchmark(
                 base_url, None, "Luma-evolution-baseline-warmed",
-                thinking_budget, baseline_path,
+                thinking_budget, baseline_path, suite="conversation",
             )
             _save_best(active_prompt, best_report)
         _sync_dashboard_baseline(store, best_report)
@@ -1076,7 +1076,7 @@ def run(
                     "Este operador não altera código, runtime, ferramentas, memória, agentes, "
                     "voz, modelo ou integrações. Medir uma única alteração isolada."
                 ),
-                change_type="prompt",
+                change_type=area["change_type"],
             )
             number = int(cycle["cycle_number"])
             store.start_cycle(number)
@@ -1090,15 +1090,45 @@ def run(
             candidate_path = EVOLUTION_DIR / "candidates" / f"cycle-{number:04d}.md"
             report_path = EVOLUTION_DIR / "reports" / f"cycle-{number:04d}.json"
             try:
-                previous_attempts = _global_previous_attempts(store, limit=12)
+                previous_attempts = _global_previous_attempts(store, area_id=area["id"], limit=40)
                 try:
                     proposal = _propose(
                         base_url, area, best_report, active_prompt,
                         previous_attempts, min(768, max(256, thinking_budget or 256)),
                     )
+                except ProposalGenerationError as exc:
+                    # Preserve every rejected hypothesis so the next cycle can learn
+                    # from the actual attempts instead of only receiving a generic error.
+                    attempts = list(exc.attempts)
+                    summary = (
+                        "Proposta descartada antes do benchmark; ciclo inconclusivo. "
+                        "Nenhuma alteração foi promovida. "
+                        f"Tentativas rejeitadas: {len(attempts)}. Motivo: {str(exc)}"
+                    )[:1950]
+                    attempt_evidence = [
+                        "proposal_attempt:v1:" + json.dumps({
+                            "hypothesis": str(item.get("hypothesis") or "")[:500],
+                            "result": str(item.get("result") or "")[:500],
+                        }, ensure_ascii=False)
+                        for item in attempts[:3]
+                    ]
+                    store.finish_cycle(
+                        number, "inconclusive", _metrics(best_report), {},
+                        summary,
+                        ["Nenhum benchmark executado; prompt ativo preservado.", *attempt_evidence],
+                    )
+                    completed += 1
+                    _set_status(
+                        state="running", stage="cycle_complete", current_cycle=number,
+                        last_decision="inconclusive",
+                        message="Propostas descartadas antes do benchmark; hipóteses salvas para evitar repetição.",
+                        cycles_completed=completed, cycles_requested=max_cycles,
+                        best_accuracy_pct=round(float(best_report.get("accuracy", 0)) * 100, 2),
+                    )
+                    continue
                 except ValueError as exc:
-                    # An invalid or repeated model proposal is a cycle-level
-                    # inconclusive result, not a reason to abort a 50/100 batch.
+                    # A non-model validation error remains inconclusive, but is
+                    # kept distinct from proposal attempts that can be learned from.
                     summary = (
                         "Proposta descartada antes do benchmark; ciclo inconclusivo. "
                         "Nenhuma alteração foi promovida. Motivo: " + str(exc)
@@ -1136,7 +1166,7 @@ def run(
                     confirmation_report = _run_benchmark(
                         base_url, candidate_path,
                         f"Luma-evolution-confirmation-{number:04d}",
-                        thinking_budget, confirmation_path,
+                        thinking_budget, confirmation_path, suite="conversation",
                     )
                     candidate_report = _aggregate_confirmation_reports(
                         [candidate_report, confirmation_report]
