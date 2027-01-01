@@ -43,20 +43,23 @@ class EvolutionStoreTests(unittest.TestCase):
         self.assertEqual(areas["conversation"]["executor_status"], "available")
         self.assertTrue(areas["conversation"]["executor_available"])
         self.assertEqual(areas["reasoning"]["benchmark_suites"], ["reasoning"])
+        self.assertEqual(areas["research"]["executor_status"], "available")
+        self.assertEqual(areas["research"]["benchmark_suites"], ["research"])
         self.assertEqual(areas["tools"]["benchmark_suites"], ["tools"])
-        self.assertEqual(areas["coding"]["executor_status"], "conditional")
-        self.assertFalse(areas["coding"]["executor_available"])
-        self.assertTrue(areas["coding"]["executor_conditional"])
-        self.assertEqual(areas["agents"]["executor_status"], "conditional")
+        for area in ("tools", "memory", "safety", "coding", "agents", "multimodal"):
+            self.assertEqual(areas[area]["executor_status"], "conditional")
+            self.assertFalse(areas[area]["executor_available"])
+            self.assertTrue(areas[area]["executor_conditional"])
+        self.assertEqual(areas["multimodal"]["benchmark_suites"], ["voice"])
         self.assertIn("executor_registry", self.store.overview())
 
-    def test_agent_areas_are_only_scheduled_when_multiagent_mode_is_enabled(self):
+    def test_code_and_voice_areas_are_only_scheduled_in_multiagent_mode(self):
         normal = {item["id"] for item in supported_areas()}
         with_agents = {item["id"] for item in supported_areas(include_agents=True)}
-        self.assertNotIn("coding", normal)
-        self.assertNotIn("agents", normal)
-        self.assertIn("coding", with_agents)
-        self.assertIn("agents", with_agents)
+        for area in ("tools", "memory", "safety", "coding", "agents", "multimodal"):
+            self.assertNotIn(area, normal)
+            self.assertIn(area, with_agents)
+        self.assertIn("research", normal)
 
     def test_next_cycle_stops_when_all_prompt_competencies_reach_their_targets(self):
         for area in supported_areas():
