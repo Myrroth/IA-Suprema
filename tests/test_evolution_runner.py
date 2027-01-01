@@ -21,6 +21,7 @@ from ia_suprema.evolution_runner import (
     _set_status,
     _sync_dashboard_baseline,
     _validate_prompt,
+    _validate_proposal_scope,
     _validate_proposal_text,
     _validate_schema_claims,
     _validate_cycle_count,
@@ -180,6 +181,29 @@ class EvolutionRunnerTests(unittest.TestCase):
             self.assertEqual(baseline["metrics"]["evaluations"], 42.0)
             self.assertAlmostEqual(baseline["metrics"]["accuracy_pct"], 15 / 42 * 100, places=3)
             self.assertEqual(len(store.cycles()), 0)
+
+    def test_voice_asr_pipeline_implementation_is_rejected_as_out_of_prompt_scope(self):
+        hypothesis = (
+            "A solução exige um pipeline de intent recognition e pré-processamento "
+            "para mapear comandos de voz para ferramentas antes da execução."
+        )
+        rules = (
+            "Implemente um processador de intenção de voz (ASR) que converta "
+            "comandos falados em ferramentas e caminhos."
+        )
+        rationale = (
+            "A proposta depende de um pipeline de reconhecimento de fala."
+        )
+        with self.assertRaisesRegex(ValueError, "fora do escopo prompt-only"):
+            _validate_proposal_scope(hypothesis, rules, rationale)
+
+    def test_voice_prompt_may_improve_interpretation_of_existing_transcript(self):
+        _validate_proposal_scope(
+            "Melhorar a compreensão de comandos de voz já transcritos.",
+            "Interprete a transcrição recebida como uma solicitação em linguagem natural; "
+            "extraia a intenção e os argumentos sem presumir caminhos ausentes.",
+            "A entrada textual já foi produzida pelo reconhecimento de voz existente.",
+        )
 
     def test_candidate_prompt_is_bounded_and_rejects_security_overrides(self):
         _validate_prompt("Responda com clareza e valide os argumentos antes de agir.")
