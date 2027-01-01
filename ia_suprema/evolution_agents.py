@@ -402,6 +402,30 @@ class EvolutionAgentTeam:
                 "review": None,
             }
 
+        # A reviewer must see the complete patch. A truncated diff cannot
+        # support an independent approval, so require the implementation agent
+        # to split oversized changes into smaller, auditable steps.
+        review_diff = str(implementation.get("diff") or "")
+        if len(review_diff) > 4300:
+            return {
+                "decision": "review-incomplete",
+                "message": (
+                    "O diff excede o limite seguro de revisão independente. "
+                    "A candidata não será aprovada com base em um patch parcial; "
+                    "solicite ao implementador uma alteração menor."
+                ),
+                "available_agents": available,
+                "agents": {
+                    "researcher": researcher_id,
+                    "implementer": implementer_id,
+                    "reviewer": reviewer_id,
+                },
+                "research": research,
+                "implementation": implementation,
+                "review": None,
+                "merge_policy": "Nenhuma integração é permitida sem revisão integral do diff.",
+            }
+
         review_prompt = (
             "[REVISÃO DE CÓDIGO — SOMENTE LEITURA]\n"
             "PAPEL: revisor independente. Revise o diff e os resultados sem alterar arquivos "
