@@ -582,7 +582,7 @@ class AgentProtocolProbeTests(unittest.TestCase):
             async def exercise():
                 with patch("ia_suprema.web.brain.shutil.which", return_value="/usr/bin/bwrap"), \
                      patch("ia_suprema.web.brain.asyncio.create_subprocess_exec", new=AsyncMock()) as spawn:
-                    with self.assertRaisesRegex(ValueError, "somente acessar o worktree"):
+                    with self.assertRaisesRegex(ValueError, "só pode acessar o worktree"):
                         await protocol._terminal_request("terminal/create", {
                             "sessionId": "session-id", "command": "whoami",
                             "cwd": str(Path(tmp)),
