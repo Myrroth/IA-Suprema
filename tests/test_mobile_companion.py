@@ -41,6 +41,37 @@ class MobileCompanionStoreTests(unittest.TestCase):
         self.assertEqual(result["state"], "completed")
         self.assertEqual(result["message"], "Voltou")
 
+    def test_device_result_cannot_override_server_command_state_or_success(self):
+        self.store.update_heartbeat(self.device_id, {"foreground_service_active": True})
+
+        failed = self.store.enqueue_for_active("global_action", {"action": "BACK"})
+        failed_command = self.store.next_command(self.device_id)
+        self.assertEqual(failed_command["id"], failed["command_id"])
+        self.assertTrue(self.store.complete_command(
+            self.device_id, failed_command["id"], False,
+            {"state": "completed", "ok": True, "error": "Android recusou a ação."},
+        ))
+        failed_result = self.store.wait_for_result(
+            self.device_id, failed_command["id"], timeout=0.1
+        )
+        self.assertEqual(failed_result["state"], "failed")
+        self.assertFalse(failed_result["ok"])
+        self.assertEqual(failed_result["error"], "Android recusou a ação.")
+
+        completed = self.store.enqueue_for_active("global_action", {"action": "HOME"})
+        completed_command = self.store.next_command(self.device_id)
+        self.assertEqual(completed_command["id"], completed["command_id"])
+        self.assertTrue(self.store.complete_command(
+            self.device_id, completed_command["id"], True,
+            {"state": "failed", "ok": False, "message": "Tela inicial aberta."},
+        ))
+        completed_result = self.store.wait_for_result(
+            self.device_id, completed_command["id"], timeout=0.1
+        )
+        self.assertEqual(completed_result["state"], "completed")
+        self.assertTrue(completed_result["ok"])
+        self.assertEqual(completed_result["message"], "Tela inicial aberta.")
+
     def test_newly_paired_device_is_not_marked_connected_until_heartbeat(self):
         self.assertFalse(self.store.device_status()["devices"][0]["connected"])
         self.store.update_heartbeat(self.device_id, {"foreground_service_active": True})
