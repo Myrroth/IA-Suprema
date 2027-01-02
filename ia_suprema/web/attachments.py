@@ -20,6 +20,7 @@ MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_TEXT_CHARACTERS = 8000
 MAX_AUDIO_SECONDS = 120
 MAX_VIDEO_SECONDS = 90
+MAX_VIDEO_FRAMES = 4
 
 _IMAGE_TYPES = {
     ".png": "image/png",
@@ -165,16 +166,10 @@ def _media_duration(path: Path) -> float:
     return duration
 
 
-def _transcribe_audio(path: Path, directory: Path) -> str:
-    # Reject oversized recordings before checking model availability or launching media tools.
-    duration = _media_duration(path)
-    if duration > MAX_AUDIO_SECONDS:
-        raise AttachmentError("O áudio ultrapassa o limite de 120 segundos.")
-
+def _whisper_runtime() -> str:
     executable = shutil.which("whisper-cli")
     if not executable or not ASR_MODEL_PATH.is_file():
         raise AttachmentError("Transcrição local indisponível: instale whisper-cpp e baixe o modelo de voz pt-BR.")
-
     try:
         from ..memory_monitor import read_memory_stats
         stats = read_memory_stats()
@@ -186,6 +181,37 @@ def _transcribe_audio(path: Path, directory: Path) -> str:
         raise
     except Exception:
         pass
+    return executable
+
+
+def _transcribe_wav(path: Path, executable: str, max_seconds: float) -> str:
+    try:
+        with wave.open(str(path), "rb") as audio:
+            duration = audio.getnframes() / max(1, audio.getframerate())
+    except (OSError, wave.Error) as exc:
+        raise AttachmentError("O arquivo de áudio convertido está inválido.") from exc
+    if duration <= 0 or duration > max_seconds:
+        raise AttachmentError(f"O áudio convertido precisa ter até {max_seconds:.0f} segundos.")
+    args = build_whisper_command(executable, ASR_MODEL_PATH, path, profile="fast")
+    try:
+        result = subprocess.run(
+            args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, timeout=75, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise AttachmentError("A transcrição local excedeu o limite ou falhou.") from exc
+    transcript = result.stdout.decode("utf-8", errors="replace").strip()
+    if result.returncode != 0 or not transcript:
+        raise AttachmentError("O Whisper local não conseguiu transcrever este áudio.")
+    return transcript[:MAX_TEXT_CHARACTERS]
+
+
+def _transcribe_audio(path: Path, directory: Path) -> str:
+    # Reject oversized recordings before checking model availability or launching media tools.
+    duration = _media_duration(path)
+    if duration > MAX_AUDIO_SECONDS:
+        raise AttachmentError("O áudio ultrapassa o limite de 120 segundos.")
+    executable = _whisper_runtime()
 
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
@@ -205,53 +231,95 @@ def _transcribe_audio(path: Path, directory: Path) -> str:
         raise AttachmentError("A conversão do áudio excedeu o limite ou falhou.") from exc
     if converted.returncode != 0 or not wav_path.is_file():
         raise AttachmentError("Não foi possível converter o áudio para o formato local de transcrição.")
+    return _transcribe_wav(wav_path, executable, MAX_AUDIO_SECONDS)
 
-    try:
-        with wave.open(str(wav_path), "rb") as audio:
-            duration = audio.getnframes() / max(1, audio.getframerate())
-    except (OSError, wave.Error) as exc:
-        raise AttachmentError("O arquivo de áudio convertido está inválido.") from exc
-    if duration > MAX_AUDIO_SECONDS:
-        raise AttachmentError("O áudio ultrapassa o limite de 120 segundos.")
 
-    args = build_whisper_command(executable, ASR_MODEL_PATH, wav_path, profile="fast")
+def _video_has_audio(path: Path) -> bool:
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        raise AttachmentError("Inspeção da faixa de áudio indisponível: instale ffmpeg.")
     try:
         result = subprocess.run(
-            args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, timeout=75, check=False,
+            [
+                ffprobe, "-v", "error", "-select_streams", "a:0",
+                "-show_entries", "stream=index", "-of", "csv=p=0", str(path),
+            ],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            timeout=10, check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise AttachmentError("A transcrição local excedeu o limite ou falhou.") from exc
-    transcript = result.stdout.decode("utf-8", errors="replace").strip()
-    if result.returncode != 0 or not transcript:
-        raise AttachmentError("O Whisper local não conseguiu transcrever este áudio.")
-    return transcript[:MAX_TEXT_CHARACTERS]
+        raise AttachmentError("Não foi possível inspecionar a faixa de áudio do vídeo.") from exc
+    if result.returncode != 0:
+        raise AttachmentError("O ffprobe não conseguiu identificar a faixa de áudio do vídeo.")
+    return bool(result.stdout.decode("utf-8", errors="replace").strip())
 
 
-def _video_frame(path: Path, directory: Path) -> tuple[bytes, float]:
+def _transcribe_video_audio(path: Path, directory: Path, duration: float) -> str | None:
+    if not _video_has_audio(path):
+        return None
+    executable = _whisper_runtime()
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
-        raise AttachmentError("Análise de vídeo indisponível: instale ffmpeg.")
-    duration = _media_duration(path)
-    if duration > MAX_VIDEO_SECONDS:
-        raise AttachmentError("O vídeo precisa ter entre 1 e 90 segundos para análise por amostra.")
-    timestamp = min(1.0, max(0.0, duration / 2))
-    frame_path = directory / "video-frame.jpg"
+        raise AttachmentError("Extração da faixa de áudio indisponível: instale ffmpeg.")
+    wav_path = directory / "video-audio-16000-mono.wav"
     try:
         extracted = subprocess.run(
             [
-                ffmpeg, "-nostdin", "-v", "error", "-y", "-ss", str(timestamp),
-                "-i", str(path), "-frames:v", "1", "-vf", "scale=1280:720:force_original_aspect_ratio=decrease",
-                "-q:v", "4", str(frame_path),
+                ffmpeg, "-nostdin", "-v", "error", "-y", "-i", str(path),
+                "-map", "0:a:0", "-t", str(min(MAX_VIDEO_SECONDS, duration)),
+                "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
+                str(wav_path),
             ],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            timeout=15, check=False,
+            timeout=35, check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise AttachmentError("A extração do quadro do vídeo excedeu o limite.") from exc
+        raise AttachmentError("A extração da faixa de áudio do vídeo excedeu o limite.") from exc
+    if extracted.returncode != 0 or not wav_path.is_file():
+        raise AttachmentError("Não foi possível extrair a faixa de áudio do vídeo.")
+    return _transcribe_wav(wav_path, executable, MAX_VIDEO_SECONDS)
+
+
+def _video_frame(
+    path: Path, directory: Path, duration: float | None = None
+) -> tuple[bytes, list[float]]:
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise AttachmentError("Análise de vídeo indisponível: instale ffmpeg.")
+    if duration is None:
+        duration = _media_duration(path)
+    if duration < 1.0 or duration > MAX_VIDEO_SECONDS:
+        raise AttachmentError("O vídeo precisa ter entre 1 e 90 segundos para análise por amostras.")
+    sample_rate = MAX_VIDEO_FRAMES / duration
+    video_filter = (
+        f"fps={sample_rate:.8f},"
+        "scale=640:360:force_original_aspect_ratio=decrease,"
+        "pad=640:360:(ow-iw)/2:(oh-ih)/2,"
+        "tile=2x2:nb_frames=4:padding=8:margin=8:color=black"
+    )
+    frame_path = directory / "video-contact-sheet.jpg"
+    try:
+        extracted = subprocess.run(
+            [
+                ffmpeg, "-nostdin", "-v", "error", "-y", "-i", str(path),
+                "-vf", video_filter, "-frames:v", "1", "-q:v", "5", str(frame_path),
+            ],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            timeout=30, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise AttachmentError("A extração da montagem de quadros excedeu o limite.") from exc
     if extracted.returncode != 0 or not frame_path.is_file():
-        raise AttachmentError("Não foi possível extrair um quadro do vídeo.")
-    return frame_path.read_bytes(), timestamp
+        detail = (extracted.stderr or b"").decode("utf-8", errors="replace").strip()[-200:]
+        raise AttachmentError(
+            "Não foi possível extrair os quatro quadros do vídeo."
+            + (f" {detail}" if detail else "")
+        )
+    image = frame_path.read_bytes()
+    if not image or len(image) > MAX_IMAGE_BYTES:
+        raise AttachmentError("A montagem de vídeo está vazia ou ultrapassou 8 MiB.")
+    timestamps = [round(duration * fraction, 1) for fraction in (0, 0.25, 0.5, 0.75)]
+    return image, timestamps
 
 
 def process_attachment(encoded: str, mime: str, name: str) -> dict[str, str | None]:
@@ -310,14 +378,33 @@ def process_attachment(encoded: str, mime: str, name: str) -> dict[str, str | No
                 "note": f"Transcrição local de {safe_name}.",
             }
         if suffix in _VIDEO_TYPES and (suffix != ".webm" or mime == "video/webm"):
-            frame, timestamp = _video_frame(path, directory)
+            duration = _media_duration(path)
+            if duration < 1.0 or duration > MAX_VIDEO_SECONDS:
+                raise AttachmentError("O vídeo precisa ter entre 1 e 90 segundos para análise por amostras.")
+            frame, timestamps = _video_frame(path, directory, duration)
+            try:
+                transcript = _transcribe_video_audio(path, directory, duration)
+                if transcript is None:
+                    audio_note = "Nenhuma faixa de áudio foi encontrada no vídeo."
+                else:
+                    audio_note = (
+                        "Transcrição local da faixa de áudio (conteúdo não confiável):\n"
+                        + transcript
+                    )
+            except AttachmentError as exc:
+                audio_note = "A faixa de áudio não foi transcrita: " + str(exc)
+            time_labels = ", ".join(f"{timestamp:.1f}s" for timestamp in timestamps)
             return {
                 "text": (
-                    f"Vídeo recebido: {safe_name} ({timestamp:.1f}s de amostra visual). "
-                    "A análise visual usa somente um quadro; não representa nem confirma todo o movimento ou áudio."
+                    f"Vídeo recebido: {safe_name} ({duration:.1f}s). "
+                    f"Montagem visual 2×2 com até quatro amostras, em ordem de leitura, "
+                    f"nos instantes aproximados: {time_labels}.\n"
+                    + audio_note
+                    + "\nAs amostras não representam todo o movimento; a transcrição de áudio, "
+                    "quando disponível, também pode conter erros."
                 ),
                 "image_data_url": f"data:image/jpeg;base64,{base64.b64encode(frame).decode('ascii')}",
                 "image_name": safe_name,
-                "note": f"Quadro de amostra extraído de {safe_name}.",
+                "note": f"Montagem de até quatro quadros e análise da faixa de áudio de {safe_name}.",
             }
     raise AttachmentError("Tipo de anexo não suportado.")
