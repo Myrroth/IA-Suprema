@@ -486,6 +486,106 @@ class TaskVerificationTests(unittest.TestCase):
 
 
 class AgentProtocolProbeTests(unittest.TestCase):
+    def test_acp_terminal_capability_is_a_boolean_and_tracks_bubblewrap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            async def exercise():
+                protocol = AgentProtocol(
+                    ("fake-goose",), Path(tmp), "goose",
+                    event=lambda *_args: None,
+                    permission=AsyncPermissionRejector(),
+                )
+                protocol._start = AsyncMock()
+                protocol._request = AsyncMock(side_effect=[{}, {"sessionId": "session-id"}])
+                protocol._send = AsyncMock()
+                protocol._stop = AsyncMock()
+                with patch("ia_suprema.web.brain.shutil.which", return_value="/usr/bin/bwrap"):
+                    await protocol.probe(timeout_seconds=8)
+                return protocol
+
+            protocol = asyncio.run(exercise())
+        initialize = protocol._request.await_args_list[0].args[1]
+        self.assertIs(initialize["clientCapabilities"]["terminal"], True)
+        self.assertNotIn("fs", initialize["clientCapabilities"])
+
+    def test_read_only_terminal_runs_commands_inside_read_only_workspace_sandbox(self):
+        class FakeStream:
+            def __init__(self):
+                self.chunks = [b"uid=0(root)\\n", b""]
+            async def read(self, _size):
+                await asyncio.sleep(0)
+                return self.chunks.pop(0)
+
+        class FakeProcess:
+            def __init__(self):
+                self.pid = 12345
+                self.returncode = 0
+                self.stdout = FakeStream()
+            async def wait(self):
+                return self.returncode
+            def terminate(self):
+                self.returncode = -15
+            def kill(self):
+                self.returncode = -9
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            protocol = AgentProtocol(
+                ("fake-goose",), root, "goose",
+                event=lambda *_args: None,
+                permission=AsyncPermissionRejector(),
+            )
+            protocol.session_id = "session-id"
+            protocol.read_only = True
+            process = FakeProcess()
+
+            async def exercise():
+                with patch("ia_suprema.web.brain.shutil.which", return_value="/usr/bin/bwrap"), \
+                     patch("ia_suprema.web.brain.asyncio.create_subprocess_exec", new=AsyncMock(return_value=process)) as spawn:
+                    created = await protocol._terminal_request("terminal/create", {
+                        "sessionId": "session-id", "command": "sudo",
+                        "args": ["-n", "id"], "cwd": str(root),
+                    })
+                    await asyncio.sleep(0)
+                    output = await protocol._terminal_request("terminal/output", {
+                        "sessionId": "session-id", "terminalId": created["terminalId"],
+                    })
+                    await protocol._terminal_request("terminal/release", {
+                        "sessionId": "session-id", "terminalId": created["terminalId"],
+                    })
+                    return spawn, output
+
+            spawn, output = asyncio.run(exercise())
+        argv = list(spawn.await_args.args)
+        self.assertIn("--unshare-all", argv)
+        self.assertIn("--ro-bind", argv)
+        self.assertIn(["--ro-bind", str(root), "/workspace"][0], argv)
+        self.assertIn("sudo", argv)
+        self.assertEqual(argv[-3:], ["sudo", "-n", "id"])
+        self.assertIn("uid=0(root)", output["output"])
+
+    def test_terminal_refuses_working_directories_outside_the_task_worktree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "worktree"
+            root.mkdir()
+            protocol = AgentProtocol(
+                ("fake-goose",), root, "goose",
+                event=lambda *_args: None,
+                permission=AsyncPermissionRejector(),
+            )
+            protocol.session_id = "session-id"
+
+            async def exercise():
+                with patch("ia_suprema.web.brain.shutil.which", return_value="/usr/bin/bwrap"), \
+                     patch("ia_suprema.web.brain.asyncio.create_subprocess_exec", new=AsyncMock()) as spawn:
+                    with self.assertRaisesRegex(ValueError, "somente acessar o worktree"):
+                        await protocol._terminal_request("terminal/create", {
+                            "sessionId": "session-id", "command": "whoami",
+                            "cwd": str(Path(tmp)),
+                        })
+                    spawn.assert_not_awaited()
+
+            asyncio.run(exercise())
+
     def test_acp_probe_initializes_and_opens_session_without_submitting_prompt(self):
         with tempfile.TemporaryDirectory() as tmp:
             async def exercise():
@@ -635,6 +735,27 @@ class RoutingTests(unittest.TestCase):
             self.assertEqual(service._route("Tarefa", "goose"), "goose")
             with self.assertRaises(ValueError):
                 service._route("Tarefa", "devin")
+
+    def test_read_only_research_task_rejects_mutating_provider_approvals(self):
+        async def scenario():
+            with tempfile.TemporaryDirectory() as tmp:
+                service = BrainService(FakeManager(tmp), database=Path(tmp) / "brain.sqlite3")
+                service.store.create_task({
+                    "id": "abcdef123456", "state": "running", "agent_id": "goose",
+                    "requested_agent": "goose",
+                    "prompt": "[EQUIPE DE PESQUISA — SOMENTE LEITURA] investigar",
+                    "workspace": tmp, "worktree": tmp, "branch": "branch", "base_sha": "sha",
+                })
+                result = await service._permission(
+                    "abcdef123456", "goose", "item/fileChange/requestApproval", {},
+                )
+                self.assertEqual(result, {"decision": "decline"})
+                self.assertEqual(service.pending, {})
+                self.assertEqual(
+                    service.store.events("abcdef123456")[-1]["kind"],
+                    "read_only_permission_rejected",
+                )
+        asyncio.run(scenario())
 
     def test_permission_requires_an_advertised_one_time_option(self):
         async def scenario():
