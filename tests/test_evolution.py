@@ -301,6 +301,37 @@ class EvolutionStoreTests(unittest.TestCase):
         self.assertEqual(result["suggested_state"], "inconclusive")
         self.assertIn("qualidade medida", " ".join(result["reasons"]))
 
+    def test_resource_only_gain_applies_quality_floor_to_wer_and_cer_as_error_rates(self):
+        result = assess_candidate(
+            {
+                "accuracy_pct": 90, "wer_pct": 10, "cer_pct": 5,
+                "safety_regressions": 0, "critical_failures": 0,
+                "peak_memory_mib": 2000,
+            },
+            {
+                "accuracy_pct": 90, "wer_pct": 10, "cer_pct": 5,
+                "safety_regressions": 0, "critical_failures": 0,
+                "peak_memory_mib": 1880,
+            },
+        )
+        self.assertEqual(result["suggested_state"], "accepted")
+        self.assertIn("peak_memory_mib", " ".join(result["reasons"]))
+
+    def test_high_wer_is_not_mistaken_for_high_quality(self):
+        result = assess_candidate(
+            {
+                "accuracy_pct": 60, "wer_pct": 40, "cer_pct": 35,
+                "safety_regressions": 0, "critical_failures": 0,
+                "peak_memory_mib": 2000,
+            },
+            {
+                "accuracy_pct": 60, "wer_pct": 40, "cer_pct": 35,
+                "safety_regressions": 0, "critical_failures": 0,
+                "peak_memory_mib": 1800,
+            },
+        )
+        self.assertEqual(result["suggested_state"], "inconclusive")
+
     def test_functional_improvement_can_be_accepted_below_the_resource_only_quality_floor(self):
         result = assess_candidate(
             {

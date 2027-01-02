@@ -353,7 +353,10 @@ def assess_candidate(baseline: dict[str, float], candidate: dict[str, float]) ->
         improvements = quality_improvements + resource_improvements
     elif resource_improvements:
         measured_quality = [
-            candidate[key]
+            (
+                100.0 - candidate[key]
+                if key in _QUALITY_ERROR_METRICS else candidate[key]
+            )
             for key in (HIGHER_IS_BETTER | _QUALITY_ERROR_METRICS)
             if key in candidate
         ]
