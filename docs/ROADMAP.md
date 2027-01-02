@@ -74,6 +74,7 @@ O protocolo dos ciclos e a separação entre benchmark e fine-tuning estão desc
 - [x] Revogar a sessão ativa de teclado/ponteiro por comando direto de voz (“Luma, pare”, “revogue o controle da tela”, “desative o controle visual”), sem passar pelo modelo; falha ao fechar a sessão força o encerramento do cliente do portal.
 - [x] Oferecer opt-in explícito `/controle-visual persist on|off`; negociar RemoteDesktop v2 com `persist_mode=2`, exigir xdg-desktop-portal-kde 6.6.6+ e testar Secret Service antes do diálogo; guardar e rotacionar restore tokens de uso único somente no KDE Wallet/Secret Service, nunca em settings.json; falhas, concessão parcial de dispositivos e revogação por voz desabilitam a restauração local.
 - [x] Após cada ação visual, capturar um novo quadro e pedir ao modelo que verifique o resultado; interromper se a captura de verificação falhar.
+- [x] Após ações AT-SPI, exigir snapshot completo anterior e comparar metadados seguros posteriores; se não houver mudança observável ou a inspeção falhar, não afirmar sucesso.
 - [ ] Validar no Acer/CachyOS o diálogo real do KDE, restauração após reiniciar Luma e remoção do token/permissão pelo painel do portal; o backend de integração não pode apagar diretamente o registro interno de permissão mantido pelo KDE.
 - [ ] Testar Brave, Dolphin, configurações do KDE, editor de texto e Godot.
 - [ ] Manter proteção adicional para exclusão permanente, compras, envio de mensagens, alterações administrativas e ações externas.

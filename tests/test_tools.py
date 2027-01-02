@@ -898,15 +898,68 @@ class ToolSecurityTests(unittest.TestCase):
             tools.execute("control_desktop", arguments)
 
         tools.settings.desktop_access_enabled = True
+        before = "JANELA: Brave\n- frame: Brave\\n  - push button: Nova guia [habilitado]"
+        after = before + "\n  - label: Página inicial [visível]"
         with patch.object(
+            tools_module, "inspect_accessible_window", side_effect=[before, after]
+        ) as inspect, patch.object(
             tools_module, "control_accessible_desktop",
-            return_value="Controle 'Nova guia' ativado.",
+            return_value="AT-SPI aceitou a solicitação de ativação.",
         ) as control:
             result = tools.execute("control_desktop", arguments)
-        self.assertIn("ativado", result)
+        self.assertIn("mudança observável", result)
+        self.assertIn("não prova por si só", result)
+        self.assertEqual(inspect.call_count, 2)
+        self.assertEqual(inspect.call_args_list[0].kwargs, {"window_name": "Brave"})
+        self.assertEqual(inspect.call_args_list[1].kwargs, {"window_name": "Brave"})
         control.assert_called_once_with(
             window_name="Brave", control_name="Nova guia", action="activate", text=""
         )
+
+    def test_desktop_control_refuses_incomplete_pre_action_snapshot(self):
+        tools = ToolExecutor(Settings(full_home_access=False, desktop_access_enabled=True))
+        with patch.object(
+            tools_module, "inspect_accessible_window",
+            return_value="JANELA: Brave\n… inspeção reduzida pelos limites de profundidade/tamanho.",
+        ), patch.object(tools_module, "control_accessible_desktop") as control:
+            with self.assertRaisesRegex(SafetyError, "snapshot AT-SPI anterior"):
+                tools.execute("control_desktop", {
+                    "window_name": "Brave", "control_name": "Nova guia", "action": "activate",
+                })
+        control.assert_not_called()
+
+    def test_desktop_control_reports_unconfirmed_when_post_action_inspection_fails(self):
+        tools = ToolExecutor(Settings(full_home_access=False, desktop_access_enabled=True))
+        before = "JANELA: Brave\n- frame: Brave\\n  - push button: Nova guia [habilitado]"
+        with patch.object(
+            tools_module, "inspect_accessible_window",
+            side_effect=[before, RuntimeError("AT-SPI indisponível")],
+        ), patch.object(
+            tools_module, "control_accessible_desktop",
+            return_value="AT-SPI aceitou a solicitação de ativação.",
+        ):
+            result = tools.execute("control_desktop", {
+                "window_name": "Brave", "control_name": "Nova guia", "action": "activate",
+            })
+        self.assertIn("Verificação pós-ação indisponível", result)
+        self.assertIn("Resultado não confirmado", result)
+
+    def test_desktop_control_reports_no_observable_change_without_claiming_success(self):
+        tools = ToolExecutor(Settings(full_home_access=False, desktop_access_enabled=True))
+        snapshot = "JANELA: Brave\n- frame: Brave\\n  - entry: Pesquisar [com foco]"
+        with patch.object(
+            tools_module, "inspect_accessible_window", side_effect=[snapshot, snapshot]
+        ), patch.object(
+            tools_module, "control_accessible_desktop",
+            return_value="AT-SPI aceitou a solicitação de preenchimento.",
+        ):
+            result = tools.execute("control_desktop", {
+                "window_name": "Brave", "control_name": "Pesquisar",
+                "action": "set_text", "text": "CachyOS",
+            })
+        self.assertIn("nenhum nome, função ou estado acessível mudou", result)
+        self.assertIn("conteúdo do campo não foi confirmado", result)
+        self.assertNotIn("CachyOS", result)
 
     def test_desktop_control_requires_text_only_for_set_text(self):
         tools = ToolExecutor(Settings(full_home_access=False, desktop_access_enabled=True))

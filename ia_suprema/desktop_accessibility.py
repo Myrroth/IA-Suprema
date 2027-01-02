@@ -489,7 +489,7 @@ def control_accessible_desktop(
             raise
         except Exception as exc:
             raise RuntimeError("Não foi possível ativar o controle pela interface AT-SPI.") from exc
-        return f"Controle '{control_name}' ativado na janela '{window_name}'."
+        return f"AT-SPI aceitou a solicitação de ativação de '{control_name}' na janela '{window_name}'."
 
     if not any(marker in role for marker in ("entry", "text", "editable", "combo box")):
         raise RuntimeError("O controle escolhido não é um campo de texto editável.")
@@ -501,7 +501,7 @@ def control_accessible_desktop(
         raise
     except Exception as exc:
         raise RuntimeError("Não foi possível preencher o campo pela interface AT-SPI.") from exc
-    return f"Campo '{control_name}' preenchido na janela '{window_name}'. O conteúdo não foi relido."
+    return f"AT-SPI aceitou a solicitação de preenchimento de '{control_name}' na janela '{window_name}'. O conteúdo não foi relido."
 
 
 def control_accessible_window(
