@@ -143,7 +143,7 @@ A missão concluída registra execução e revisão das etapas. Ela não faz mer
 - [ ] Validar upload real pelo navegador Android, conexões TLS locais e limites no Acer.
 - [x] Adicionar seletor SAF e envio direto no APK nativo, com limites locais de tamanho e endpoint HTTPS autenticado.
 - [ ] Validar envio real de imagem/documento/áudio/vídeo no SM-A075M e medir memória durante uploads.
-- [ ] Adicionar análise temporal de múltiplos quadros e trilha de áudio de vídeo com orçamento explícito de CPU/RAM.
+- [x] Implementar análise limitada a quatro quadros temporais por montagem e transcrição opcional da trilha de áudio com Whisper local, cancelando a transcrição quando faltar 1 GiB livre; o vídeo completo não é enviado como sequência nem interpretado como movimento contínuo.
 
 
 ## Marco 12 — Memória estruturada de longo prazo
