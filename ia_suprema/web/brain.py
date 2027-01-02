@@ -1277,7 +1277,8 @@ class AgentProtocol:
                 raise ValueError("O terminal só pode acessar o worktree desta tarefa.") from exc
             if not command_cwd.is_dir():
                 raise ValueError("O diretório do terminal não existe.")
-            virtual_cwd = "/workspace" if not relative_cwd.parts else "/workspace/" + relative_cwd.as_posix()
+            workspace_mount = "/tmp/luma-workspace"
+            virtual_cwd = workspace_mount if not relative_cwd.parts else workspace_mount + "/" + relative_cwd.as_posix()
 
             output_limit = params.get("outputByteLimit", DEFAULT_TERMINAL_OUTPUT_BYTES)
             if isinstance(output_limit, bool) or not isinstance(output_limit, int):
@@ -1315,13 +1316,11 @@ class AgentProtocol:
             sandbox_command = [
                 bwrap, "--die-with-parent", "--new-session", "--unshare-all",
                 "--ro-bind", "/", "/",
-                # Mount the host worktree before masking /home; projects commonly
-                # live below the user's home directory.
-                "--tmpfs", "/workspace",
-                mount_flag, str(workspace), "/workspace",
                 "--tmpfs", "/tmp",
                 "--dir", "/tmp/luma-agent-home",
                 "--dir", "/tmp/luma-agent-cache",
+                "--dir", workspace_mount,
+                mount_flag, str(workspace), workspace_mount,
                 "--tmpfs", "/run",
                 "--proc", "/proc",
                 "--dev", "/dev",
