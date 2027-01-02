@@ -95,6 +95,7 @@ A pesquisa registra fontes descobertas e consultadas no banco SQLite privado com
 - [x] Criar servidor FastAPI com HTTPS local e autenticação própria.
 - [x] Criar painel responsivo com status, agentes disponíveis, sessões e terminal no navegador.
 - [x] Detectar CLIs instaladas sem afirmar que uma conta está autenticada quando isso não foi verificado.
+- [x] Expor capacidades, limitações, protocolos disponíveis e classe de custo por agente no catálogo, sem inferir autenticação ou preço exato.
 - [x] Iniciar/encerrar CLIs em sessões PTY com transporte WebSocket.
 - [x] Restringir executáveis a uma lista conhecida e o workspace ao repositório autorizado.
 - [x] Limitar sessões simultâneas para proteger a RAM do notebook.

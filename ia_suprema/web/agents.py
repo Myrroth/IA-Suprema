@@ -31,6 +31,65 @@ class AgentSpec:
     note: str = ""
 
 
+# Static capability and cost metadata describes integration classes, never account status or exact prices.
+AGENT_PROFILES: dict[str, dict[str, Any]] = {
+    "codex": {
+        "capabilities": ("coding", "repository_analysis", "file_changes", "test_execution"),
+        "limitations": ("Requires an eligible signed-in Codex account.", "Authentication and App Server handshake are checked only when a task starts."),
+        "cost_model": "account_plan_or_usage",
+        "cost_note": "Quota and price depend on the signed-in ChatGPT/Codex plan and account limits; no exact price is inferred here.",
+    },
+    "devin": {
+        "capabilities": ("coding", "repository_analysis", "task_execution"),
+        "limitations": ("Listed as a CLI only; no ACP/Codex connector is implemented in this task-delegation path.", "Availability and quota depend on the Devin account."),
+        "cost_model": "account_plan_or_usage",
+        "cost_note": "Price and quota depend on the Devin plan or organization; account billing is not queried.",
+    },
+    "antigravity": {
+        "capabilities": ("coding", "repository_analysis", "file_changes", "tool_calls"),
+        "limitations": ("ACP adapter is supported; sign-in and handshake are verified only when a task starts.",),
+        "cost_model": "account_plan_or_usage",
+        "cost_note": "Availability, quota, and any charges depend on the signed-in Google account; no exact price is inferred.",
+    },
+    "copilot": {
+        "capabilities": ("coding", "repository_analysis", "file_changes", "tool_calls"),
+        "limitations": ("ACP adapter is supported; sign-in and handshake are verified only when a task starts.",),
+        "cost_model": "account_plan_or_usage",
+        "cost_note": "Plan entitlements and request quotas depend on the signed-in GitHub Copilot account; no exact price is inferred.",
+    },
+    "kiro": {
+        "capabilities": ("coding", "repository_analysis", "file_changes", "tool_calls"),
+        "limitations": ("ACP adapter is supported; sign-in and handshake are verified only when a task starts.",),
+        "cost_model": "account_plan_or_usage",
+        "cost_note": "Plan entitlements and usage limits depend on the signed-in AWS/Kiro account; no exact price is inferred.",
+    },
+    "claude": {
+        "capabilities": ("coding", "repository_analysis", "file_changes", "terminal_workflows"),
+        "limitations": ("Listed as a CLI only; no ACP/Codex connector is implemented in this task-delegation path.", "Requires eligible Claude Code access."),
+        "cost_model": "account_plan_or_usage",
+        "cost_note": "Access and usage depend on the Anthropic/Claude plan or usage agreement; account billing is not queried.",
+    },
+    "goose": {
+        "capabilities": ("coding", "repository_analysis", "file_changes", "tool_extensions", "provider_selection"),
+        "limitations": ("ACP adapter is supported; the selected model/provider determines actual inference capability and resource usage.", "Authentication and handshake are verified only when a task starts."),
+        "cost_model": "provider_or_model",
+        "cost_note": "Goose is open-source; the configured model provider may be local or may charge separately. The provider is not assumed.",
+    },
+    "aider": {
+        "capabilities": ("coding", "repository_analysis", "file_changes", "git_workflows", "provider_selection"),
+        "limitations": ("Listed as a CLI only; no ACP/Codex connector is implemented in this task-delegation path.", "The configured model/provider determines capability and usage cost."),
+        "cost_model": "provider_or_model",
+        "cost_note": "Aider is open-source; the configured model provider may be local or may charge separately. The provider is not assumed.",
+    },
+    "ollama": {
+        "capabilities": ("local_inference", "model_management", "text_generation"),
+        "limitations": ("Not an ACP/Codex coding connector by itself.", "Quality, latency, and memory use depend on the installed model and hardware."),
+        "cost_model": "local_hardware_only",
+        "cost_note": "Local inference has no per-token API fee; it uses the computer's RAM, CPU, storage, and electricity.",
+    },
+}
+
+
 AGENTS: tuple[AgentSpec, ...] = (
     AgentSpec("codex", "OpenAI Codex", "codex", (), "Coding",
         "Agente de programação da OpenAI com autenticação oficial do Codex CLI.",
@@ -151,6 +210,7 @@ class AgentManager:
                 "install_command": spec.install_command,
                 "docs_url": spec.docs_url,
                 "note": spec.note,
+                **AGENT_PROFILES[spec.id],
                 "running": any(s.agent_id == spec.id and not s.finished for s in self.sessions.values()),
                 "models": self.ollama_models() if spec.id == "ollama" and executable else [],
             })
