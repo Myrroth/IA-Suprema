@@ -101,12 +101,77 @@ class LocalModelRuntime:
         return "--reasoning" in help_text and "--reasoning-budget" in help_text
 
     def ready(self) -> bool:
+        """Return whether llama-server's loaded-model health endpoint is ready."""
         try:
             request = urllib.request.Request(f"{self.base_url}/health", method="GET")
             with urllib.request.urlopen(request, timeout=2) as response:
                 return response.status == 200
         except (OSError, urllib.error.URLError):
             return False
+
+    def _models_api_ready(self) -> bool:
+        """Ensure the local API actually announces a loaded model, not only an open port."""
+        try:
+            request = urllib.request.Request(f"{self.base_url}/v1/models", method="GET")
+            with urllib.request.urlopen(request, timeout=2) as response:
+                data = json.loads(response.read().decode("utf-8"))
+            models = data.get("data") or data.get("models") or []
+            return isinstance(models, list) and any(
+                isinstance(item, dict)
+                and any(str(item.get(key) or "").strip() for key in ("id", "name", "model"))
+                for item in models
+            )
+        except (OSError, ValueError, TypeError, urllib.error.URLError):
+            return False
+
+    def readiness(self) -> dict[str, Any]:
+        """Read-only readiness for the local model and its safe on-demand startup path."""
+        health_reachable = self.ready()
+        online = health_reachable and self._models_api_ready()
+        binary_available = bool(shutil.which(self.settings.server_binary))
+        try:
+            model_available = Path(self.settings.model_path).expanduser().is_file()
+        except OSError:
+            model_available = False
+        # Do not claim it is safe to launch another server when an unknown or
+        # unhealthy process already owns the configured port.
+        can_start = not health_reachable and binary_available and model_available
+        available = online or can_start
+        if online:
+            reason = "API local ativa; um modelo está anunciado em /v1/models."
+            state = "online"
+        elif health_reachable:
+            reason = (
+                "A porta do servidor responde, mas /v1/models não anuncia um modelo válido. "
+                "A Luma não iniciará outro processo sobre uma porta já ocupada."
+            )
+            state = "unhealthy"
+        elif can_start:
+            reason = (
+                "API local inativa; llama-server e arquivo GGUF estão disponíveis. "
+                "O Autopiloto iniciará o modelo automaticamente quando a execução começar."
+            )
+            state = "stopped_startable"
+        else:
+            missing = []
+            if not binary_available:
+                missing.append("llama-server não encontrado no PATH")
+            if not model_available:
+                missing.append("arquivo do modelo GGUF não encontrado")
+            reason = "Não é possível iniciar o modelo local: " + "; ".join(missing or ["requisito desconhecido"]) + "."
+            state = "unavailable"
+        return {
+            "state": state,
+            "endpoint": self.base_url,
+            "online": online,
+            "health_reachable": health_reachable,
+            "server_binary_available": binary_available,
+            "model_file_available": model_available,
+            "can_start": can_start,
+            "available": available,
+            "will_start_on_demand": can_start,
+            "reason": reason,
+        }
 
     def chat(
         self,

@@ -12,6 +12,12 @@ Atualize a branch `feat/web-control-prototype` e reinicie o serviço web. Depois
 
 A página também pode ser aberta pelo link **Evolution Engine** na central web.
 
+## Inicialização do modelo local
+
+O Autopiloto não depende de uma conversa anterior para deixar o modelo carregado. Antes de criar um ciclo ou iniciar agentes, verifica o endpoint local padrão (`http://127.0.0.1:12345`). Se o `llama-server` estiver parado e o binário e o GGUF configurados estiverem disponíveis, inicia o servidor com as mesmas configurações CPU-only e limite de memória do runtime da Luma, espera a API anunciar um modelo em `/v1/models` e só então continua. Se o endpoint já estiver ativo, conecta-se a ele sem iniciar um segundo processo. Endpoints personalizados passados com `--base-url` permanecem sob responsabilidade do operador e não iniciam um servidor local.
+
+O diagnóstico de prontidão diferencia três estados do modelo: API ativa, servidor parado mas inicializável automaticamente, e indisponível por falta de binário/modelo ou por uma porta ocupada por um servidor que não anuncia modelo. A equipe multiagente só aparece como pronta quando também há capacidade real de usar ou iniciar o modelo local.
+
 ## Modo autônomo de instruções
 
 O painel oferece **Iniciar evolução autônoma** e **Parar**. A execução é iniciada explicitamente pelo usuário, roda em processo separado e pode ser interrompida. O seletor aceita lotes de 1, 2, 3, 4, 5, 10, 50 ou 100 ciclos. Os ciclos são sempre executados em sequência, nunca em paralelo; lotes de 50 ou 100 podem levar muitas horas e manter a CPU ocupada por longos períodos. Escolha lotes grandes somente quando puder deixar a máquina ligada e monitorada.
