@@ -147,6 +147,8 @@ A missão concluída registra execução e revisão das etapas. Ela não faz mer
 - [ ] Validar upload real pelo navegador Android, conexões TLS locais e limites no Acer.
 - [x] Adicionar seletor SAF e envio direto no APK nativo, com limites locais de tamanho e endpoint HTTPS autenticado.
 - [ ] Validar envio real de imagem/documento/áudio/vídeo no SM-A075M e medir memória durante uploads.
+- [x] O companion omite valores atuais de campos editáveis/senhas, não seleciona campos editáveis pelo seu texto e filtra notificações secretas/códigos de autenticação reconhecidos; testes unitários cobrem a política.
+- [ ] Validar fisicamente a leitura e as permissões no SM-A075M; a filtragem heurística não é garantia de detecção de todo segredo.
 - [x] Implementar análise limitada a quatro quadros temporais por montagem e transcrição opcional da trilha de áudio com Whisper local, cancelando a transcrição quando faltar 1 GiB livre; o vídeo completo não é enviado como sequência nem interpretado como movimento contínuo.
 
 

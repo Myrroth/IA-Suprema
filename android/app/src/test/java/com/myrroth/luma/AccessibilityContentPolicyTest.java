@@ -14,6 +14,11 @@ public class AccessibilityContentPolicyTest {
         assertFalse(AccessibilityContentPolicy.canExposeText(false, false));
         assertEquals("", AccessibilityContentPolicy.safeText("hidden", false, 0));
     }
+    @Test public void editableFieldValuesAreNeverExposedEvenWhenVisible() {
+        assertFalse(AccessibilityContentPolicy.canExposeText(true, true, false));
+        assertFalse(AccessibilityContentPolicy.canExposeText(true, true, true));
+        assertFalse(AccessibilityContentPolicy.canExposeText(true, false, true));
+    }
     @Test public void visibleNonPasswordTextIsTrimmedAndBounded() {
         assertTrue(AccessibilityContentPolicy.canExposeText(true, false));
         assertEquals("hello", AccessibilityContentPolicy.safeText("  hello  ", false, 20));

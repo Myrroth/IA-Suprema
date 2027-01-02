@@ -72,6 +72,8 @@ A página HTTPS `/mobile` aceita um arquivo por mensagem. O servidor valida MIME
 
 O arquivo original é processado em diretório temporário com modo 0700, arquivo modo 0600 e removido ao fim da requisição. O conteúdo extraído é identificado como dado de arquivo não confiável. O histórico pode guardar o texto extraído/transcrição, mas não mantém uma cópia persistente do arquivo binário. Use HTTPS e a senha do servidor; não exponha o serviço à internet pública.
 
+Na ponte Android, a inspeção de acessibilidade omite nós editáveis e protegidos por senha, não percorre seus descendentes e não usa seus valores como alvos de clique por texto. A digitação remota rejeita campos de senha. A leitura de notificações omite itens `VISIBILITY_SECRET` e mascara códigos numéricos em contextos reconhecidos de OTP/PIN/senha/verificação. Essas heurísticas reduzem exposição acidental, mas não substituem as permissões concedidas pelo usuário nem garantem detectar todo segredo.
+
 ## Diagnóstico de controle desktop/Android
 
 O diagnóstico de prontidão do Evolution é uma consulta de pré-requisitos, não uma sessão de controle. Ele verifica disponibilidade de componentes locais e heartbeat do companion, mas não abre o XDG RemoteDesktop/ScreenCast, não pede consentimento ao KDE, não lê a tela/árvore AT-SPI e não envia comandos ao Android. A sessão visual continua dependente de consentimento explícito e renovado; comandos Android continuam passando pelo token pareado, heartbeat e validações do companion. O resumo não divulga IDs ou nomes de dispositivos. Um estado "pronto para teste" nunca deve ser apresentado como prova de que uma ação física ocorreu.

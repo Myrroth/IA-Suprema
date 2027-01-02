@@ -96,6 +96,8 @@ Para PDF, áudio e vídeo, execute `bash scripts/install_arch.sh` para instalar 
 - Comandos remotos só chegam enquanto o serviço foreground está ativo e o celular alcança o notebook.
 - Sessão do chat web expira conforme a política do servidor; o usuário deve autenticar novamente no app para voltar a conversar após expiração do cookie.
 - Notificações de resposta exibem um trecho curto da resposta da Luma; o histórico completo permanece no chat. A leitura de notificações de outros apps é um recurso separado, condicionado à autorização do Notification Listener.
+
+Política de privacidade adicional: a leitura de tela omite valores de nós editáveis e protegidos por senha; a digitação remota continua recusando campos de senha. A seleção de controles por texto também ignora valores atuais de campos editáveis. Notificações com visibilidade `SECRET` são omitidas; sequências numéricas de 4 a 8 dígitos são mascaradas quando o texto contém contexto reconhecível de senha, OTP, PIN ou código de verificação/autenticação. A filtragem é heurística e não reconhece todos os segredos possíveis.
 - Android pode restringir serviço em segundo plano, telas bloqueadas e interação com campos seguros.
 
 ## Build local

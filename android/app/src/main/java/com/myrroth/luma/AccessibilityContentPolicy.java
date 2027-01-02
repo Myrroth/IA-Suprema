@@ -7,7 +7,11 @@ package com.myrroth.luma;
 public final class AccessibilityContentPolicy {
     private AccessibilityContentPolicy() {}
     public static boolean canExposeText(boolean visible, boolean password) {
-        return visible && !password;
+        return canExposeText(visible, false, password);
+    }
+    public static boolean canExposeText(boolean visible, boolean editable, boolean password) {
+        // Editable values may contain private data even when the field is not a password.
+        return visible && !editable && !password;
     }
     public static boolean canType(boolean editable, boolean enabled, boolean password) {
         return editable && enabled && !password;
