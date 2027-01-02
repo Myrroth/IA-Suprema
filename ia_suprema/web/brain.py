@@ -1322,12 +1322,33 @@ class AgentProtocol:
                 "--tmpfs", "/tmp",
                 "--dir", "/tmp/luma-agent-home",
                 "--dir", "/tmp/luma-agent-cache",
-                "--tmpfs", "/home",
                 "--tmpfs", "/run",
                 "--proc", "/proc",
                 "--dev", "/dev",
                 "--clearenv",
             ]
+            # Keep the repository's absolute .git worktree pointers usable while
+            # masking common host credential/configuration locations. The whole
+            # host tree is already mounted read-only.
+            home = Path.home().resolve()
+            private_directories = (
+                ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker",
+                ".config", ".cache", ".password-store",
+                ".local/share/keyrings", ".local/share/ia-suprema",
+                ".local/state", ".op",
+            )
+            for relative in private_directories:
+                private_path = home / relative
+                if private_path.is_dir() and not private_path.is_symlink():
+                    sandbox_command.extend(["--tmpfs", str(private_path)])
+            private_files = (
+                ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".gitconfig",
+                ".vault-token", ".bash_history", ".zsh_history", ".python_history",
+            )
+            for relative in private_files:
+                private_path = home / relative
+                if private_path.is_file() and not private_path.is_symlink():
+                    sandbox_command.extend(["--ro-bind", "/dev/null", str(private_path)])
             for name, value in environment.items():
                 sandbox_command.extend(["--setenv", name, value])
             sandbox_command.extend([
