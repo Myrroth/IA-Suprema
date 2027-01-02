@@ -147,6 +147,51 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertNotIn("Reutilizar o roteador", prompt)
         self.assertIn("dado de experimentos anteriores", prompt)
 
+    def test_agent_proposal_uses_newest_rejected_strategies(self):
+        newest_first = [
+            {
+                "area": "coding",
+                "hypothesis": f"Estratégia técnica {index}",
+                "change_mechanism": f"Mecanismo rejeitado {index}",
+                "result": "Não reduziu os casos falhos.",
+                "state": "inconclusive",
+            }
+            for index in range(25, 0, -1)
+        ]
+        observed_history = []
+        proposal = {
+            "hypothesis": "Conferir o estado persistido antes de concluir uma tarefa delegada.",
+            "objective": "Validar se o identificador e o estado final da tarefa correspondem ao registro persistido antes de retornar sucesso.",
+            "context": "O benchmark encontrou uma resposta de agente divergente do estado final armazenado.",
+            "success_criteria": "Adicionar testes para estados divergentes e manter todos os caminhos válidos aprovados.",
+        }
+        with patch(
+            "ia_suprema.evolution_runner._proposal_history_for_model",
+            side_effect=lambda history: (
+                observed_history.append(list(history))
+                or {
+                    "rejected_attempt_count": len(history),
+                    "areas_with_rejections": ["coding"],
+                    "mechanisms_to_avoid": [],
+                    "instruction": "Avoid recent rejected strategies.",
+                }
+            ),
+        ), patch(
+            "ia_suprema.evolution_runner.request_model",
+            return_value=__import__("json").dumps(proposal),
+        ), patch(
+            "ia_suprema.evolution_runner._strategy_repeat_reason",
+            return_value=None,
+        ):
+            _propose_agent_improvement(
+                "http://127.0.0.1:12345",
+                {"id": "coding", "name": "Programação", "focus": "Corrigir falhas técnicas."},
+                {"suite": "coding", "accuracy": 0.5, "results": []},
+                256,
+                previous_attempts=newest_first,
+            )
+        self.assertEqual(observed_history[0], newest_first[:20])
+
     def test_tool_proposal_rejects_asr_tts_drift_and_retries_with_tool_evidence(self):
         invalid = {
             "hypothesis": "A latência elevada no pipeline ASR/TTS impede a geração de voz em tempo real.",
