@@ -141,6 +141,66 @@ class EvolutionStaticDeliveryTests(unittest.TestCase):
                     self.assertFalse(diagnostics.json()["control"]["physical_actions_executed"])
                     self.assertTrue(diagnostics.json()["control"]["desktop"]["visual_portal"]["fresh_kde_consent_required"])
 
+                    # Agent handshakes and memory limits are not sufficient when the
+                    # model endpoint cannot run. A stopped but launchable model is OK:
+                    # the runner will start it automatically before creating a cycle.
+                    brain.probe_agents.return_value = [
+                        {"id": "codex", "ready": True, "status": "ready"},
+                        {"id": "goose", "ready": True, "status": "ready"},
+                    ]
+                    memory_ready = {"enforced": True, "limit_mib": 4096, "swap_limit_mib": 0}
+                    voice_ready = {"ready": True, "available_samples": 31, "required_samples": 31}
+                    with patch(
+                        "ia_suprema.control_diagnostics.collect_control_readiness",
+                        return_value=control_payload,
+                    ), patch(
+                        "ia_suprema.evolution_runner._shared_memory_budget",
+                        return_value=memory_ready,
+                    ), patch(
+                        "ia_suprema.evolution_runner._voice_benchmark_readiness",
+                        return_value=voice_ready,
+                    ), patch(
+                        "ia_suprema.web.server.Settings.load",
+                        return_value=__import__("ia_suprema.config", fromlist=["Settings"]).Settings(),
+                    ), patch(
+                        "ia_suprema.web.server.LocalModelRuntime.readiness",
+                        return_value={
+                            "state": "unavailable", "endpoint": "http://127.0.0.1:12345",
+                            "online": False, "can_start": False, "available": False,
+                            "will_start_on_demand": False,
+                            "reason": "llama-server não encontrado e modelo GGUF ausente.",
+                        },
+                    ):
+                        blocked = await client.get("/api/evolution/diagnostics")
+                    self.assertFalse(blocked.json()["multiagent_ready"])
+                    self.assertIn("llama-server", " ".join(blocked.json()["blockers"]))
+                    self.assertFalse(blocked.json()["model"]["available"])
+
+                    with patch(
+                        "ia_suprema.control_diagnostics.collect_control_readiness",
+                        return_value=control_payload,
+                    ), patch(
+                        "ia_suprema.evolution_runner._shared_memory_budget",
+                        return_value=memory_ready,
+                    ), patch(
+                        "ia_suprema.evolution_runner._voice_benchmark_readiness",
+                        return_value=voice_ready,
+                    ), patch(
+                        "ia_suprema.web.server.Settings.load",
+                        return_value=__import__("ia_suprema.config", fromlist=["Settings"]).Settings(),
+                    ), patch(
+                        "ia_suprema.web.server.LocalModelRuntime.readiness",
+                        return_value={
+                            "state": "stopped_startable", "endpoint": "http://127.0.0.1:12345",
+                            "online": False, "can_start": True, "available": True,
+                            "will_start_on_demand": True,
+                            "reason": "O modelo será iniciado automaticamente.",
+                        },
+                    ):
+                        startable = await client.get("/api/evolution/diagnostics")
+                    self.assertTrue(startable.json()["multiagent_ready"])
+                    self.assertTrue(startable.json()["model"]["will_start_on_demand"])
+
             asyncio.run(exercise())
 
 
