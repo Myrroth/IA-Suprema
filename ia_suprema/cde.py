@@ -92,10 +92,13 @@ class GeminiResearchProvider:
                  timeout: float = 45):
         self.api_key = (api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")).strip()
         self.model = model or os.environ.get("LUMA_GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
+        # No reliable per-request free-only billing switch exists in this API.
+        # Require an explicit operator attestation before sending requests.
+        self.free_tier_confirmed = os.environ.get("LUMA_GEMINI_FREE_TIER_CONFIRMED", "").casefold() == "true"
         self.timeout = timeout
 
     def available(self) -> bool:
-        return bool(self.api_key)
+        return bool(self.api_key and self.free_tier_confirmed)
 
     def generate(self, prompt: str) -> ProviderResult:
         if not self.available():

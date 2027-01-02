@@ -44,10 +44,13 @@ class CDEStoreTests(unittest.TestCase):
 class ProviderTests(unittest.TestCase):
     def test_gemini_requires_key(self):
         with patch.dict("os.environ", {"GEMINI_API_KEY": ""}, clear=False):
-            provider = GeminiResearchProvider(api_key="")
+            provider = GeminiResearchProvider(api_key="test-key")
             self.assertFalse(provider.available())
             with self.assertRaises(ProviderUnavailable):
                 provider.generate("pesquise")
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "test-key",
+                                       "LUMA_GEMINI_FREE_TIER_CONFIRMED": "true"}, clear=False):
+            self.assertTrue(GeminiResearchProvider().available())
 
     def test_ollama_only_allows_loopback(self):
         with self.assertRaisesRegex(ValueError, "loopback"):
