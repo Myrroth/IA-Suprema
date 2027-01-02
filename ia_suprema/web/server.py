@@ -29,7 +29,8 @@ from .brain import BrainService
 from ..evolution import EvolutionStore
 from ..tools import SafetyError
 from ..mobile_companion import MobileCompanionStore
-from ..config import APP_DATA_DIR, DEFAULT_DB
+from ..config import APP_DATA_DIR, DEFAULT_DB, Settings
+from ..runtime import LocalModelRuntime
 
 
 CONFIG_DIR = Path.home() / ".config" / "ia-suprema"
@@ -499,6 +500,9 @@ def create_app(
         from ..control_diagnostics import collect_control_readiness
         from ..evolution_runner import _shared_memory_budget, _voice_benchmark_readiness
 
+        model_runtime = LocalModelRuntime(Settings.load(), attach_existing=True)
+        model = model_runtime.readiness()
+
         try:
             control = await asyncio.to_thread(
                 collect_control_readiness, app.state.mobile_companion
@@ -520,7 +524,11 @@ def create_app(
         ready_agents = [item for item in agents if item.get("ready") is True]
         memory = _shared_memory_budget()
         voice = _voice_benchmark_readiness()
-        multiagent_ready = len(ready_agents) >= 2 and memory.get("enforced") is True
+        multiagent_ready = (
+            len(ready_agents) >= 2
+            and memory.get("enforced") is True
+            and model.get("available") is True
+        )
         reasons = []
         if len(ready_agents) < 2:
             reasons.append(
@@ -528,6 +536,8 @@ def create_app(
             )
         if memory.get("enforced") is not True:
             reasons.append(str(memory.get("reason") or "Limite de memória não confirmado."))
+        if model.get("available") is not True:
+            reasons.append(str(model.get("reason") or "Modelo local indisponível."))
         return {
             "multiagent_ready": multiagent_ready,
             "message": (
@@ -539,6 +549,7 @@ def create_app(
             "ready_agent_count": len(ready_agents),
             "required_agent_count": 2,
             "memory": memory,
+            "model": model,
             "voice": voice,
             "control": control,
             "limits": {
