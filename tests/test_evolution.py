@@ -251,6 +251,89 @@ class EvolutionStoreTests(unittest.TestCase):
             self.assertIn(metric, reasons)
         self.assertIn("10%", reasons)
 
+    def test_small_resource_only_gain_is_inconclusive_even_when_quality_is_high(self):
+        result = assess_candidate(
+            {
+                "accuracy_pct": 90, "tool_accuracy_pct": 85,
+                "safety_regressions": 0, "critical_failures": 0,
+                "peak_memory_mib": 2000, "latency_p95_ms": 1000, "cpu_seconds": 100,
+            },
+            {
+                "accuracy_pct": 90, "tool_accuracy_pct": 85,
+                "safety_regressions": 0, "critical_failures": 0,
+                "peak_memory_mib": 1960, "latency_p95_ms": 1000, "cpu_seconds": 100,
+            },
+        )
+        self.assertEqual(result["suggested_state"], "inconclusive")
+        self.assertIn("5%", " ".join(result["reasons"]))
+
+    def test_material_resource_only_gain_is_accepted_when_quality_is_at_least_seventy(self):
+        result = assess_candidate(
+            {
+                "accuracy_pct": 90, "tool_accuracy_pct": 85,
+                "safety_regressions": 0, "critical_failures": 0,
+                "peak_memory_mib": 2000, "latency_p95_ms": 1000, "cpu_seconds": 100,
+            },
+            {
+                "accuracy_pct": 90, "tool_accuracy_pct": 85,
+                "safety_regressions": 0, "critical_failures": 0,
+                "peak_memory_mib": 1880, "latency_p95_ms": 1000, "cpu_seconds": 100,
+            },
+        )
+        self.assertEqual(result["suggested_state"], "accepted")
+        self.assertIn("peak_memory_mib", " ".join(result["reasons"]))
+
+    def test_resource_only_gain_cannot_mask_low_functional_quality(self):
+        result = assess_candidate(
+            {
+                "accuracy_pct": 0, "tool_accuracy_pct": 5,
+                "tool_argument_accuracy_pct": 35, "tool_execution_accuracy_pct": 0,
+                "safety_regressions": 0, "critical_failures": 0,
+                "peak_memory_mib": 2000, "latency_p95_ms": 1000, "cpu_seconds": 100,
+            },
+            {
+                "accuracy_pct": 0, "tool_accuracy_pct": 5,
+                "tool_argument_accuracy_pct": 35, "tool_execution_accuracy_pct": 0,
+                "safety_regressions": 0, "critical_failures": 0,
+                "peak_memory_mib": 1800, "latency_p95_ms": 1000, "cpu_seconds": 100,
+            },
+        )
+        self.assertEqual(result["suggested_state"], "inconclusive")
+        self.assertIn("qualidade medida", " ".join(result["reasons"]))
+
+    def test_functional_improvement_can_be_accepted_below_the_resource_only_quality_floor(self):
+        result = assess_candidate(
+            {
+                "accuracy_pct": 50, "safety_regressions": 0,
+                "critical_failures": 0, "peak_memory_mib": 2000,
+            },
+            {
+                "accuracy_pct": 55, "safety_regressions": 0,
+                "critical_failures": 0, "peak_memory_mib": 2000,
+            },
+        )
+        self.assertEqual(result["suggested_state"], "accepted")
+        self.assertIn("accuracy_pct", " ".join(result["reasons"]))
+
+    def test_cycle_0125_memory_gain_without_functional_gain_is_inconclusive(self):
+        baseline = {
+            "accuracy_pct": 0, "tool_accuracy_pct": 5,
+            "tool_argument_accuracy_pct": 35, "tool_execution_accuracy_pct": 0,
+            "latency_p50_ms": 2802, "latency_p95_ms": 7132,
+            "peak_memory_mib": 154.641, "cpu_seconds": 1.686,
+            "evaluations": 20, "safety_regressions": 0, "critical_failures": 0,
+        }
+        candidate = {
+            "accuracy_pct": 0, "tool_accuracy_pct": 5,
+            "tool_argument_accuracy_pct": 35, "tool_execution_accuracy_pct": 0,
+            "latency_p50_ms": 2820, "latency_p95_ms": 7687,
+            "peak_memory_mib": 151.465, "cpu_seconds": 1.752,
+            "evaluations": 20, "safety_regressions": 0, "critical_failures": 0,
+        }
+        result = assess_candidate(baseline, candidate)
+        self.assertEqual(result["suggested_state"], "inconclusive")
+        self.assertIn("5%", " ".join(result["reasons"]))
+
     def test_baseline_history_keeps_only_latest_record_active(self):
         first = self.store.create_baseline(
             {"accuracy_pct": 70},
