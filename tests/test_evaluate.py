@@ -1,11 +1,58 @@
+import http.client
 import json
 import tempfile
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
+from unittest.mock import patch
 
 from ia_suprema.config import Settings
 from ia_suprema.tools import ToolExecutor
-from scripts.evaluate import ResourceTracker, assess_case, build_evaluation_context, compare_reports, request_model, warm_up_model
+from scripts.evaluate import (
+    ResourceTracker, _read_url_with_retry, assess_case,
+    build_evaluation_context, compare_reports, request_model, warm_up_model,
+)
+
+
+class ModelRequestRetryTests(unittest.TestCase):
+    def test_read_timeout_is_not_retried_to_avoid_duplicate_inference(self):
+        request = urllib.request.Request("http://127.0.0.1:12345/v1/chat/completions")
+        with patch(
+            "scripts.evaluate.urllib.request.urlopen",
+            side_effect=TimeoutError("timed out"),
+        ) as urlopen:
+            with self.assertRaisesRegex(TimeoutError, "não será reenviada automaticamente"):
+                _read_url_with_retry(request, timeout=180, transient_retries=2)
+        self.assertEqual(urlopen.call_count, 1)
+
+    def test_url_error_wrapped_socket_timeout_is_not_retried(self):
+        request = urllib.request.Request("http://127.0.0.1:12345/v1/chat/completions")
+        with patch(
+            "scripts.evaluate.urllib.request.urlopen",
+            side_effect=urllib.error.URLError(TimeoutError("timed out")),
+        ) as urlopen:
+            with self.assertRaisesRegex(TimeoutError, "Tempo limite de 180s"):
+                _read_url_with_retry(request, timeout=180, transient_retries=2)
+        self.assertEqual(urlopen.call_count, 1)
+
+    def test_connection_drop_still_uses_bounded_transient_retry(self):
+        class Response:
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def read(self):
+                return b'{"ok":true}'
+
+        request = urllib.request.Request("http://127.0.0.1:12345/v1/chat/completions")
+        with patch(
+            "scripts.evaluate.urllib.request.urlopen",
+            side_effect=[http.client.RemoteDisconnected("connection closed"), Response()],
+        ) as urlopen:
+            body = _read_url_with_retry(request, timeout=8, transient_retries=1)
+        self.assertEqual(body, b'{"ok":true}')
+        self.assertEqual(urlopen.call_count, 2)
 
 
 class EvaluationQualityTests(unittest.TestCase):

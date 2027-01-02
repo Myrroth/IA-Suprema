@@ -147,6 +147,51 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertNotIn("Reutilizar o roteador", prompt)
         self.assertIn("dado de experimentos anteriores", prompt)
 
+    def test_agent_proposal_uses_newest_rejected_strategies(self):
+        newest_first = [
+            {
+                "area": "coding",
+                "hypothesis": f"Estratégia técnica {index}",
+                "change_mechanism": f"Mecanismo rejeitado {index}",
+                "result": "Não reduziu os casos falhos.",
+                "state": "inconclusive",
+            }
+            for index in range(25, 0, -1)
+        ]
+        observed_history = []
+        proposal = {
+            "hypothesis": "Conferir o estado persistido antes de concluir uma tarefa delegada.",
+            "objective": "Validar se o identificador e o estado final da tarefa correspondem ao registro persistido antes de retornar sucesso.",
+            "context": "O benchmark encontrou uma resposta de agente divergente do estado final armazenado.",
+            "success_criteria": "Adicionar testes para estados divergentes e manter todos os caminhos válidos aprovados.",
+        }
+        with patch(
+            "ia_suprema.evolution_runner._proposal_history_for_model",
+            side_effect=lambda history: (
+                observed_history.append(list(history))
+                or {
+                    "rejected_attempt_count": len(history),
+                    "areas_with_rejections": ["coding"],
+                    "mechanisms_to_avoid": [],
+                    "instruction": "Avoid recent rejected strategies.",
+                }
+            ),
+        ), patch(
+            "ia_suprema.evolution_runner.request_model",
+            return_value=__import__("json").dumps(proposal),
+        ), patch(
+            "ia_suprema.evolution_runner._strategy_repeat_reason",
+            return_value=None,
+        ):
+            _propose_agent_improvement(
+                "http://127.0.0.1:12345",
+                {"id": "coding", "name": "Programação", "focus": "Corrigir falhas técnicas."},
+                {"suite": "coding", "accuracy": 0.5, "results": []},
+                256,
+                previous_attempts=newest_first,
+            )
+        self.assertEqual(observed_history[0], newest_first[:20])
+
     def test_tool_proposal_rejects_asr_tts_drift_and_retries_with_tool_evidence(self):
         invalid = {
             "hypothesis": "A latência elevada no pipeline ASR/TTS impede a geração de voz em tempo real.",
@@ -1411,6 +1456,72 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertNotIn("target_cases", proposal_data)
         self.assertIn("não inclua target_cases", request.call_args.args[2])
 
+    def test_prompt_proposal_uses_newest_history_and_prioritizes_functional_quality(self):
+        import json
+
+        newest_first = [
+            {
+                "area": "research",
+                "hypothesis": f"Estratégia {index}",
+                "change_mechanism": f"Mecanismo {index}",
+                "result": "rejeitada",
+                "state": "inconclusive",
+            }
+            for index in range(20, 0, -1)
+        ]
+        observed_history = []
+        proposal_data = {
+            "hypothesis": "Distinguir intenção de busca atual de pedido de consulta local.",
+            "rules": "Quando o pedido exigir informação atual, priorize web_search; use pesquisa local apenas para conteúdo do workspace.",
+            "rationale": "A regra trata a seleção incorreta observada sem alterar o contrato das ferramentas.",
+        }
+        area = {
+            "id": "research", "name": "Pesquisa e conhecimento",
+            "focus": "Fontes, evidências, datas, comparação e incerteza factual.",
+        }
+        baseline = {
+            "suite": "research",
+            "accuracy": 0.20,
+            "total_cases": 5,
+            "diagnostics": {
+                "action_cases": 5,
+                "action_tool_intent_matches": 0,
+                "action_argument_intent_matches": 5,
+            },
+            "results": [
+                {"case": "research-current-fact-search", "passed": False, "seconds": 4.0},
+                {"case": "research-open-provided-source", "passed": False, "seconds": 5.0},
+            ],
+            "resource_metrics": {},
+        }
+        with patch(
+            "ia_suprema.evolution_runner._proposal_history_for_model",
+            side_effect=lambda history: (
+                observed_history.append(list(history))
+                or {
+                    "rejected_attempt_count": len(history),
+                    "areas_with_rejections": ["research"],
+                    "mechanisms_to_avoid": [],
+                    "instruction": "Avoid recent rejected strategies.",
+                }
+            ),
+        ), patch(
+            "ia_suprema.evolution_runner._strategy_repeat_reason",
+            return_value=None,
+        ), patch(
+            "ia_suprema.evolution_runner.request_model",
+            return_value=json.dumps(proposal_data),
+        ) as request:
+            _propose(
+                "http://127.0.0.1:12345", area, baseline, "",
+                newest_first, 256, suite="research",
+            )
+        self.assertEqual(observed_history[0], newest_first[:15])
+        user_prompt = request.call_args.args[2]
+        self.assertIn("Qualidade funcional abaixo de 70%", user_prompt)
+        self.assertIn("tool_accuracy_pct", user_prompt)
+        self.assertIn("não proponha mudanças cujo objetivo primário seja latência", user_prompt.casefold())
+
     def test_latency_diagnostics_identify_per_run_outliers_and_target_cases(self):
         report = {"results": [
             {"cycle": 1, "case": "fast", "seconds": 1.0, "passed": True},
@@ -1536,6 +1647,35 @@ class EvolutionRunnerTests(unittest.TestCase):
         self.assertNotIn("tool_intent_routing", families)
         self.assertNotIn("precondition_verification", families)
         self.assertNotIn("workspace_path_context", families)
+
+    def test_global_previous_attempts_keep_newest_cycles_when_limited(self):
+        import json
+        from ia_suprema.evolution import EvolutionStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = EvolutionStore(Path(directory) / "memory.sqlite3")
+            metrics = {"accuracy_pct": 40, "peak_memory_mib": 1000}
+            for number in range(1, 7):
+                cycle = store.create_cycle(
+                    "research", f"Ciclo de pesquisa {number}",
+                    f"Diagnóstico {number}",
+                )
+                store.start_cycle(cycle["cycle_number"])
+                saved = {
+                    "hypothesis": f"Estratégia de pesquisa {number}",
+                    "change_mechanism": f"Mecanismo {number}",
+                    "result": "repetida",
+                }
+                store.finish_cycle(
+                    cycle["cycle_number"], "inconclusive", metrics, {},
+                    "Nenhuma proposta inédita.",
+                    ["proposal_attempt:v1:" + json.dumps(saved, ensure_ascii=False)],
+                )
+            attempts = _global_previous_attempts(store, area_id="research", limit=3)
+        self.assertEqual(
+            [item["hypothesis"] for item in attempts],
+            ["Estratégia de pesquisa 6", "Estratégia de pesquisa 5", "Estratégia de pesquisa 4"],
+        )
 
     def test_rejected_attempt_evidence_is_restored_only_for_the_same_competency(self):
         import json

@@ -26,9 +26,9 @@ Para cada ciclo, o executor:
 
 1. Carrega a melhor versão de prompt aprovada e seu relatório de benchmark. Se o relatório não usar o protocolo de aquecimento atual, mede novamente a versão ativa para criar uma baseline comparável.
 2. Seleciona a competência com menor progresso relativo entre as áreas que possuem executor habilitado para o modo escolhido.
-3. Extrai hipóteses somente de ciclos rejeitados ou inconclusivos, em ordem decrescente de número. Conhecimento manual e ciclos aprovados não são tratados como estratégias fracassadas.
+3. Extrai hipóteses somente de ciclos rejeitados ou inconclusivos, do mais recente para o mais antigo, preservando também a ordem inversa das tentativas dentro de cada ciclo. O limite do histórico retém as rejeições recentes; tentativas antigas não podem substituir as últimas estratégias a evitar. Conhecimento manual e ciclos aprovados não são tratados como estratégias fracassadas.
 4. Analisa diferenças sintéticas entre campos esperados e produzidos, com segredos redigidos; nunca envia respostas brutas do modelo ao gerador.
-5. Solicita ao modelo local uma hipótese e um pequeno complemento de instruções em JSON estruturado. Hipóteses semanticamente repetidas são recusadas; o modelo recebe até três tentativas para propor uma estratégia diferente.
+5. Solicita ao modelo local uma hipótese e um pequeno complemento de instruções em JSON estruturado. Hipóteses semanticamente repetidas são recusadas; o modelo recebe até três tentativas para propor uma estratégia diferente. Quando a qualidade funcional medida está abaixo de 70%, a geração prioriza casos reprovados e ganhos de precisão/intenção de ferramenta, não otimizações isoladas de latência ou recursos. Timeout de leitura do modelo não dispara reenvio automático da mesma inferência; somente quedas/reset de conexão são repetíveis.
 6. Valida tamanho, conteúdo perigoso e padrões de credenciais; grava o candidato em uma pasta privada.
 7. Aquece o modelo com o mesmo prompt do candidato antes de iniciar a medição de recursos, para reduzir viés de inicialização e cache.
 8. Executa a suíte compatível em um subprocesso isolado, usando o mesmo modelo, orçamento de geração e fixtures descartáveis. Relatórios de suítes/versões diferentes não são comparáveis.

@@ -700,7 +700,7 @@ def _global_previous_attempts(
         area = str(cycle.get("area") or area_id)[:40]
         evidence = cycle.get("evidence") or []
         structured_count = 0
-        for item in evidence:
+        for item in reversed(evidence):
             marker = "proposal_attempt:v1:"
             if not isinstance(item, str) or not item.startswith(marker):
                 continue
@@ -724,7 +724,7 @@ def _global_previous_attempts(
             })
             structured_count += 1
             if len(attempts) >= max(1, limit):
-                return attempts[-limit:]
+                return attempts[:max(1, limit)]
         if structured_count:
             continue
         # Legacy cycles stored only the final accepted/rejected hypothesis in the summary.
@@ -740,7 +740,7 @@ def _global_previous_attempts(
             })
         if len(attempts) >= max(1, limit):
             break
-    return attempts
+    return attempts[:max(1, limit)]
 
 
 _STRATEGY_STOP_WORDS = {
@@ -1243,11 +1243,28 @@ def _propose(
         "Nunca invente casos, falhas, medições ou resultados. "
         "Retorne exclusivamente um objeto JSON simples, sem Markdown, cercas de código ou texto externo."
     )
+    baseline_metrics_for_proposal = _metrics(baseline)
+    functional_quality_low = (
+        baseline_metrics_for_proposal.get("accuracy_pct", 100.0) < 70.0
+        or (
+            baseline_metrics_for_proposal.get("tool_accuracy_pct") is not None
+            and baseline_metrics_for_proposal["tool_accuracy_pct"] < 70.0
+        )
+    )
+    quality_directive = (
+        "Qualidade funcional abaixo de 70%: priorize exclusivamente as falhas funcionais observadas. "
+        "A proposta deve atacar os casos reprovados e melhorar accuracy_pct e, quando medida, "
+        "tool_accuracy_pct. Não proponha mudanças cujo objetivo primário seja latência, CPU, "
+        "memória, cache ou throughput; ganhos apenas de recurso não podem ser aceitos neste patamar."
+        if functional_quality_low else
+        "Busque melhorias funcionais e de recurso somente quando sustentadas pelos casos e métricas observados."
+    )
     base_user = (
         "Competência-alvo: " + str(area["name"]) + "\n"
         "Suíte de benchmark exclusiva: " + suite + "\n"
         "Foco: " + str(area["focus"]) + "\n"
-        "Métricas da melhor versão atual: " + json.dumps(_metrics(baseline), ensure_ascii=False) + "\n"
+        "Métricas da melhor versão atual: " + json.dumps(baseline_metrics_for_proposal, ensure_ascii=False) + "\n"
+        "Prioridade obrigatória: " + quality_directive + "\n"
         "Falhas observadas (comparação sintética de campos esperados e produzidos; segredos são ocultados): "
         + json.dumps(_failure_summary(baseline), ensure_ascii=False) + "\n"
         "Diagnóstico por execução e casos mais lentos: "
@@ -1285,7 +1302,9 @@ def _propose(
         hypothesis = ""
         change_mechanism = ""
         target_cases: list[str] = []
-        history = (previous_attempts + rejected_this_round)[-15:]
+        # Both persisted and in-cycle history are newest-first. Keep recent
+        # rejections; slicing the tail silently discarded the most useful evidence.
+        history = (list(reversed(rejected_this_round)) + previous_attempts)[:15]
         retry_note = ""
         model_history = _proposal_history_for_model(history)
         eligible_targets = _proposal_target_cases(baseline)
@@ -2363,7 +2382,8 @@ def _propose_agent_improvement(
     previous = list(previous_attempts or [])
     rejected_this_round: list[dict[str, Any]] = []
     for attempt_number in range(1, 4):
-        history = (previous + rejected_this_round)[-20:]
+        # Previous attempts are newest-first; prefer this round's latest rejection.
+        history = (list(reversed(rejected_this_round)) + previous)[:20]
         history_for_model = _proposal_history_for_model(history)
         user = (
             f"Competência: {area['name']}\nFoco: {area['focus']}\n"

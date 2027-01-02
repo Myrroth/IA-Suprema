@@ -39,7 +39,6 @@ _TRANSIENT_CONNECTION_ERRORS = (
     ConnectionResetError,
     ConnectionAbortedError,
     BrokenPipeError,
-    TimeoutError,
 )
 
 
@@ -56,15 +55,28 @@ def _read_url_with_retry(
     timeout: float,
     transient_retries: int = 0,
 ) -> bytes:
-    """Retry only dropped/reset connections; never retry HTTP or payload errors."""
+    """Retry dropped/reset connections, but never replay an inference after a read timeout."""
     retries = max(0, min(int(transient_retries), 3))
     for attempt in range(retries + 1):
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 return response.read()
+        except TimeoutError as exc:
+            raise TimeoutError(
+                f"Tempo limite de {timeout:g}s aguardando o modelo local; "
+                "a inferência não será reenviada automaticamente para evitar duplicação."
+            ) from exc
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, TimeoutError):
+                raise TimeoutError(
+                    f"Tempo limite de {timeout:g}s aguardando o modelo local; "
+                    "a inferência não será reenviada automaticamente para evitar duplicação."
+                ) from exc
+            if attempt >= retries or not _is_transient_connection_error(exc):
+                raise
+            time.sleep(min(0.25 * (2 ** attempt), 1.0))
         except (http.client.RemoteDisconnected, http.client.IncompleteRead,
-                ConnectionResetError, ConnectionAbortedError, BrokenPipeError,
-                TimeoutError, urllib.error.URLError) as exc:
+                ConnectionResetError, ConnectionAbortedError, BrokenPipeError) as exc:
             if attempt >= retries or not _is_transient_connection_error(exc):
                 raise
             time.sleep(min(0.25 * (2 ** attempt), 1.0))
@@ -183,7 +195,7 @@ def request_model(
     response_format: dict[str, Any] | None = None,
     transient_retries: int = 0,
 ) -> str:
-    """Use production generation controls with opt-in retries for transient transport drops."""
+    """Use production generation controls; only connection drops are safe to retry."""
     if not 0 <= thinking_budget_tokens <= 2048:
         raise ValueError("thinking_budget_tokens precisa ficar entre 0 e 2048.")
     if not 256 <= response_tokens <= 4096:
