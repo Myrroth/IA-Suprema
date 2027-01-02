@@ -157,10 +157,15 @@
     }
     if(memoryBox){
       const memory=data.memory||{};
+      const model=data.model||{};
       const status=memory.enforced===true?"CONFIRMADO":"NÃO CONFIRMADO";
       const usage=typeof memory.limit_mib==="number"?Math.round(memory.limit_mib)+" MiB":"sem limite detectado";
       const swap=typeof memory.swap_limit_mib==="number"?memory.swap_limit_mib+" MiB":"não verificado";
-      memoryBox.innerHTML='<div class="diagnostic-row"><div><strong>Limite compartilhado</strong><small>'+escapeHtml(memory.reason||"")+'</small></div><span class="diagnostic-status '+(memory.enforced?"ready":"blocked")+'">'+status+'</span></div><div class="diagnostic-row"><div><strong>MemoryMax</strong></div><span>'+escapeHtml(usage)+'</span></div><div class="diagnostic-row"><div><strong>Swap máximo</strong></div><span>'+escapeHtml(swap)+'</span></div>';
+      const modelStatus=model.online===true?"API ATIVA":(model.can_start===true?"INÍCIO AUTOMÁTICO":"INDISPONÍVEL");
+      const modelClass=model.available===true?"ready":"blocked";
+      const modelDetail=model.reason||"Estado do modelo local não verificado.";
+      const modelEndpoint=model.endpoint||"http://127.0.0.1:12345";
+      memoryBox.innerHTML='<div class="diagnostic-row"><div><strong>Modelo local · llama-server</strong><small>'+escapeHtml(modelDetail)+'</small><small>'+escapeHtml(modelEndpoint)+'</small></div><span class="diagnostic-status '+modelClass+'">'+modelStatus+'</span></div><div class="diagnostic-row"><div><strong>Limite compartilhado</strong><small>'+escapeHtml(memory.reason||"")+'</small></div><span class="diagnostic-status '+(memory.enforced?"ready":"blocked")+'">'+status+'</span></div><div class="diagnostic-row"><div><strong>MemoryMax</strong></div><span>'+escapeHtml(usage)+'</span></div><div class="diagnostic-row"><div><strong>Swap máximo</strong></div><span>'+escapeHtml(swap)+'</span></div>';
     }
     if(voiceBox){
       const voice=data.voice||{};
@@ -203,7 +208,7 @@
     try{
       state.diagnostics=await api("/api/evolution/diagnostics");
       renderDiagnostics();
-      if(showToast!==false)toast(state.diagnostics.multiagent_ready?"Agentes e limite de memória confirmados.":"Diagnóstico concluído; veja os bloqueios no painel.",!state.diagnostics.multiagent_ready);
+      if(showToast!==false)toast(state.diagnostics.multiagent_ready?"Agentes, modelo local e limite de memória confirmados.":"Diagnóstico concluído; veja os bloqueios no painel.",!state.diagnostics.multiagent_ready);
       return state.diagnostics;
     }catch(error){
       if(showToast!==false)toast(error.message,true);
