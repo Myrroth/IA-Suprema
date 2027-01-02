@@ -312,7 +312,13 @@ class MobileCompanionStore:
                     payload = json.loads(row["result"])
                 except (TypeError, ValueError):
                     payload = {"ok": False, "error": "Resultado inválido."}
-                return {"state": state, **payload}
+                # The database transition is authoritative. A device-supplied result
+                # must never be able to forge the terminal state or success flag.
+                if not isinstance(payload, dict):
+                    payload = {"error": "Resultado inválido."}
+                payload.pop("state", None)
+                payload.pop("ok", None)
+                return {"state": state, "ok": state == "completed", **payload}
             if time.monotonic() >= deadline:
                 return {
                     "state": "timeout",
