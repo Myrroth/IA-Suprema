@@ -42,11 +42,55 @@ from ia_suprema.evolution_runner import (
     _validate_proposal_text,
     _validate_schema_claims,
     _validate_cycle_count,
+    _ensure_model_runtime,
     sync_saved_best_baseline,
 )
 
 
 class EvolutionRunnerTests(unittest.TestCase):
+    def test_default_local_endpoint_starts_or_attaches_runtime_before_evolution(self):
+        settings = __import__("ia_suprema.config", fromlist=["Settings"]).Settings()
+        runtime = Mock()
+        with patch("ia_suprema.evolution_runner.Settings.load", return_value=settings), patch(
+            "ia_suprema.evolution_runner.LocalModelRuntime", return_value=runtime
+        ) as runtime_factory, patch(
+            "ia_suprema.evolution_runner.verify_model_endpoint", return_value=["Qwen local"]
+        ) as verify, patch("ia_suprema.evolution_runner._set_status") as set_status:
+            result = _ensure_model_runtime("http://127.0.0.1:12345/")
+        self.assertIs(result, runtime)
+        runtime_factory.assert_called_once_with(settings, attach_existing=True)
+        runtime.start.assert_called_once_with(startup_timeout=180)
+        verify.assert_called_once_with("http://127.0.0.1:12345/")
+        self.assertTrue(any(
+            call.kwargs.get("stage") == "model_startup"
+            for call in set_status.call_args_list
+        ))
+
+    def test_explicit_nondefault_model_endpoint_is_verified_without_local_autostart(self):
+        with patch(
+            "ia_suprema.evolution_runner.Settings.load",
+            return_value=__import__("ia_suprema.config", fromlist=["Settings"]).Settings(),
+        ), patch("ia_suprema.evolution_runner.LocalModelRuntime") as runtime_factory, patch(
+            "ia_suprema.evolution_runner.verify_model_endpoint", return_value=["remote-model"]
+        ) as verify:
+            result = _ensure_model_runtime("https://model.example.test")
+        self.assertIsNone(result)
+        runtime_factory.assert_not_called()
+        verify.assert_called_once_with("https://model.example.test")
+
+    def test_failed_local_model_start_is_stopped_and_reported_before_a_cycle(self):
+        settings = __import__("ia_suprema.config", fromlist=["Settings"]).Settings()
+        runtime = Mock()
+        runtime.start.side_effect = RuntimeError("modelo GGUF ausente")
+        with patch("ia_suprema.evolution_runner.Settings.load", return_value=settings), patch(
+            "ia_suprema.evolution_runner.LocalModelRuntime", return_value=runtime
+        ), patch("ia_suprema.evolution_runner.verify_model_endpoint") as verify:
+            with self.assertRaisesRegex(RuntimeError, "modelo GGUF ausente"):
+                _ensure_model_runtime("http://127.0.0.1:12345")
+        runtime.stop.assert_called_once()
+        verify.assert_not_called()
+
+
     def test_agent_proposal_receives_rejected_strategies_as_data(self):
         previous = [{
             "area": "coding",
