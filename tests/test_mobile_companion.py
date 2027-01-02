@@ -72,6 +72,53 @@ class MobileCompanionStoreTests(unittest.TestCase):
         self.assertTrue(completed_result["ok"])
         self.assertEqual(completed_result["message"], "Tela inicial aberta.")
 
+    def test_terminal_command_history_is_bounded_and_keeps_recent_wait_results(self):
+        import sqlite3
+        import time
+
+        now = time.time()
+        with sqlite3.connect(self.store.path) as db:
+            for index in range(505):
+                age = 31 * 24 * 60 * 60 if index == 0 else 180
+                command_id = f"{index + 1:032x}"
+                db.execute(
+                    """
+                    INSERT INTO commands(
+                        id, device_id, action, arguments, state, created_at, updated_at
+                    ) VALUES (?, ?, 'global_action', '{}', 'completed', ?, ?)
+                    """,
+                    (command_id, self.device_id, now - age, now - age),
+                )
+            db.execute(
+                """
+                INSERT INTO commands(
+                    id, device_id, action, arguments, state, created_at, updated_at
+                ) VALUES (?, ?, 'read_screen', '{}', 'completed', ?, ?)
+                """,
+                ("f" * 32, self.device_id, now - 30, now - 30),
+            )
+
+        self.store.update_heartbeat(self.device_id, {"foreground_service_active": True})
+        self.store.enqueue_for_active("global_action", {"action": "HOME"})
+
+        with sqlite3.connect(self.store.path) as db:
+            aged_count = db.execute(
+                "SELECT COUNT(*) FROM commands WHERE state IN ('completed', 'failed') AND updated_at < ?",
+                (now - 120,),
+            ).fetchone()[0]
+            recent_count = db.execute(
+                "SELECT COUNT(*) FROM commands WHERE state IN ('completed', 'failed') AND updated_at >= ?",
+                (now - 120,),
+            ).fetchone()[0]
+            expired = db.execute(
+                "SELECT COUNT(*) FROM commands WHERE id=?",
+                ("00000000000000000000000000000001",),
+            ).fetchone()[0]
+
+        self.assertEqual(aged_count, 500)
+        self.assertEqual(recent_count, 1)
+        self.assertEqual(expired, 0)
+
     def test_newly_paired_device_is_not_marked_connected_until_heartbeat(self):
         self.assertFalse(self.store.device_status()["devices"][0]["connected"])
         self.store.update_heartbeat(self.device_id, {"foreground_service_active": True})
