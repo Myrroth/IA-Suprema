@@ -27,7 +27,71 @@ form#composer{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;padd
 textarea{resize:none;min-height:48px;max-height:130px;padding:12px;background:#0c1724;color:var(--text);border:1px solid var(--line);width:100%}
 #send{align-self:end;min-height:48px}
 #logout{margin-left:auto;padding:8px 10px;font-size:12px;background:transparent;border-color:var(--line)}
+#missionPanel{margin:4px 0 12px;padding:11px;border:1px solid var(--line);border-radius:12px;background:#0d1723}
+#missionHeader{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#missionHeader strong{font-size:13px}#missionHeader button{padding:6px 9px;font-size:11px}
+#missionList{display:grid;gap:8px;margin-top:9px}
+#missionStartPanel{margin:4px 0 12px;padding:11px;border:1px solid var(--line);border-radius:12px;background:#0d1723}
+#missionStartPanel strong{font-size:13px}
+#missionGoal{display:block;width:100%;min-height:74px;max-height:150px;margin-top:8px;padding:10px;border:1px solid var(--line);background:#09131f;color:var(--text);resize:vertical}
+#missionStartForm button{margin-top:7px;width:100%;padding:9px}
+#missionStartRequests{display:grid;gap:6px;margin-top:9px}
+.missionCard{padding:9px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}
+.missionCard strong{display:block;font-size:12px;overflow-wrap:anywhere}
+.missionMeta{font-size:11px;color:var(--muted);margin-top:3px}
+.missionStep{font-size:11px;color:var(--muted);padding-top:4px;overflow-wrap:anywhere}
+.missionEvidence{margin-top:8px;padding:8px;border:1px solid var(--line);border-radius:9px;background:#0b1521}
+.missionEvidence summary{font-size:11px;color:var(--accent);cursor:pointer}
+.missionEvidence pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;margin:7px 0;font:11px/1.45 ui-monospace,monospace;color:var(--text)}
+.taskEvidence{margin-top:8px;padding-top:7px;border-top:1px solid var(--line)}
+.taskEvidence button,.taskEvidence a{display:inline-block;margin:4px 6px 2px 0;padding:6px 8px;font-size:10px;border:1px solid var(--line);border-radius:8px;background:#101c29;color:var(--text);text-decoration:none}
+.missionAction{margin-top:9px;padding:7px 10px;font-size:11px;border-color:#39717a;background:#142b38}
+.missionAction:disabled{opacity:.65;cursor:default}
+.missionEmpty{font-size:12px;color:var(--muted)}
+#memoryPanel{margin:4px 0 12px;padding:11px;border:1px solid var(--line);border-radius:12px;background:#0d1723}
+#memoryHeader{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#memoryHeader strong{font-size:13px}#memoryHeader button{padding:6px 9px;font-size:11px}
+#memorySearch,#memoryKey{display:block;width:100%;margin-top:8px;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:#09131f;color:var(--text)}
+#memoryForm{display:grid;gap:6px;margin-top:8px;padding:9px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}
+#memoryForm label{font-size:11px;color:var(--muted)}
+#memoryValue{display:block;width:100%;min-height:70px;max-height:130px;margin-top:4px;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:#09131f;color:var(--text);resize:vertical}
+.memoryFormActions{display:flex;gap:8px}
+.memoryFormActions button{flex:1;padding:8px 10px;font-size:11px}
+.memoryFormActions button:disabled,.memoryCard button:disabled{opacity:.6}
+#memoryList{display:grid;gap:7px;margin-top:9px}
+.memoryCard{padding:9px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}
+.memoryCard strong{display:block;font-size:12px;overflow-wrap:anywhere}
+.memoryValueText{font-size:12px;margin-top:5px;white-space:pre-wrap;overflow-wrap:anywhere}
+.memoryMeta{font-size:10px;color:var(--muted);margin-top:5px}
+.memoryCard button{margin:7px 6px 0 0;padding:6px 9px;font-size:10px}
+#knowledgePanel{margin:4px 0 12px;padding:11px;border:1px solid var(--line);border-radius:12px;background:#0d1723}
+#knowledgePanel details>summary{font-size:13px;font-weight:700;cursor:pointer}
+.knowledgeHeader{display:flex;justify-content:flex-end;margin-top:7px}
+.knowledgeHeader button{padding:6px 9px;font-size:11px}
+#knowledgePanel p{margin:5px 0 8px}
+#knowledgeSearch,#knowledgeKindFilter,#knowledgeKind,#knowledgeTitle,#knowledgeProject{display:block;width:100%;margin-top:7px;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:#09131f;color:var(--text)}
+#knowledgeForm{display:grid;gap:6px;margin-top:9px;padding:9px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}
+#knowledgeForm label{font-size:11px;color:var(--muted)}
+#knowledgeContent{display:block;width:100%;min-height:90px;max-height:180px;margin-top:4px;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:#09131f;color:var(--text);resize:vertical}
+#knowledgeForm button{padding:8px 10px;font-size:11px}
+#knowledgeList{display:grid;gap:7px;margin-top:9px}
+.knowledgeCard{padding:9px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}
+.knowledgeCard strong{display:block;font-size:12px;overflow-wrap:anywhere}
+.knowledgeMeta{font-size:10px;color:var(--muted);margin-top:4px}
+.knowledgeContent{font-size:12px;margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere}
+.knowledgeCard button{margin:7px 6px 0 0;padding:6px 9px;font-size:10px}
+.knowledgeHistory{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;margin-top:7px;padding:8px;border:1px solid var(--line);border-radius:8px;background:#09131f;font:11px/1.45 ui-monospace,monospace}
 #loginError{color:#ffaaa8;min-height:20px}
+form#composer{display:grid;grid-template-columns:1fr;gap:8px;padding-top:10px;border-top:1px solid var(--line)}
+.attach-row{display:flex;align-items:center;gap:10px;min-height:34px;color:var(--muted);font-size:12px}
+.attach-button{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:9px;padding:7px 11px;color:var(--text);background:#101c29;font-weight:600}
+#imageInput{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+#attachmentName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#imagePreview{display:none;margin:0 0 8px;padding:8px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+#imagePreview img{display:block;max-width:100%;max-height:190px;object-fit:contain;border-radius:8px}
+#imagePreview button{margin-top:7px;padding:6px 10px;font-size:12px}
+.composer-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+@media(max-width:420px){.composer-row{grid-template-columns:minmax(0,1fr) auto}#send{padding:10px 12px}}
 </style>
 </head>
 <body>
@@ -42,19 +106,480 @@ textarea{resize:none;min-height:48px;max-height:130px;padding:12px;background:#0
 <section id="chat">
 <div id="log" aria-live="polite"></div>
 <div class="notice" id="notice" role="status"></div>
-<form id="composer"><textarea id="message" rows="1" maxlength="3000" placeholder="Converse com a Luma…" required></textarea><button id="send" type="submit">Enviar</button></form>
+<section id="missionPanel" aria-label="Missões da Luma">
+<div id="missionHeader"><strong>Missões</strong><button id="refreshMissions" type="button">Atualizar</button></div>
+<div id="missionList"><div class="missionEmpty">Carregando missões…</div></div>
+</section>
+<section id="missionStartPanel" aria-label="Criar uma missão">
+<strong>Nova missão</strong>
+<p>Descreva um objetivo complexo. A Luma prepara o plano no notebook e só executa depois da sua confirmação no terminal.</p>
+<form id="missionStartForm">
+<textarea id="missionGoal" maxlength="4000" rows="3" placeholder="Ex.: Desenvolva um organizador de estudos com calendário, tarefas e testes."></textarea>
+<button id="missionStartSubmit" type="submit">Enviar objetivo para a Luma</button>
+</form>
+<div id="missionStartRequests"><div class="missionEmpty">Nenhuma solicitação nova.</div></div>
+</section>
+<section id="memoryPanel" aria-label="Memória compartilhada">
+<div id="memoryHeader"><strong>Memória compartilhada</strong><button id="refreshMemory" type="button">Atualizar</button></div>
+<p>Fatos usados pela Luma no terminal, navegador e agentes. Atualize um registro ou remova-o quando não for mais válido.</p>
+<input id="memorySearch" type="search" maxlength="120" placeholder="Buscar por chave ou conteúdo…" aria-label="Buscar memória">
+<form id="memoryForm">
+<label for="memoryKey">Chave do fato</label>
+<input id="memoryKey" maxlength="80" autocomplete="off" placeholder="Ex.: projeto atual" required>
+<label for="memoryValue">Conteúdo</label>
+<textarea id="memoryValue" maxlength="600" rows="3" placeholder="Informação que a Luma deve lembrar…" required></textarea>
+<div class="memoryFormActions">
+<button id="memorySave" type="submit">Salvar fato</button>
+<button id="memoryCancel" type="button" hidden>Cancelar edição</button>
+</div>
+</form>
+<div id="memoryList" aria-live="polite"><div class="missionEmpty">Carregando memórias…</div></div>
+</section>
+<section id="knowledgePanel" aria-label="Memória organizada">
+<details id="knowledgeDetails">
+<summary>Memória organizada · projetos, decisões, preferências e aprendizados</summary>
+<div class="knowledgeHeader"><button id="refreshKnowledge" type="button">Atualizar</button></div>
+<p>Registros com histórico de revisões compartilhados entre Luma, terminal e agentes.</p>
+<input id="knowledgeSearch" type="search" maxlength="200" placeholder="Buscar título, projeto ou conteúdo…" aria-label="Buscar memória organizada">
+<select id="knowledgeKindFilter" aria-label="Filtrar por categoria">
+<option value="">Todas as categorias</option>
+<option value="project">Projeto</option>
+<option value="decision">Decisão</option>
+<option value="preference">Preferência</option>
+<option value="task">Tarefa</option>
+<option value="learning">Aprendizado</option>
+</select>
+<form id="knowledgeForm">
+<label for="knowledgeKind">Categoria</label>
+<select id="knowledgeKind" required>
+<option value="project">Projeto</option>
+<option value="decision">Decisão</option>
+<option value="preference">Preferência</option>
+<option value="task">Tarefa</option>
+<option value="learning">Aprendizado</option>
+</select>
+<label for="knowledgeTitle">Título</label>
+<input id="knowledgeTitle" maxlength="120" placeholder="Ex.: Luma — arquitetura" required>
+<label for="knowledgeProject">Projeto associado (opcional)</label>
+<input id="knowledgeProject" maxlength="120" placeholder="Ex.: IA-Suprema">
+<label for="knowledgeContent">Conteúdo</label>
+<textarea id="knowledgeContent" maxlength="4000" rows="4" placeholder="Informação organizada que a Luma deve consultar…" required></textarea>
+<div class="memoryFormActions">
+<button id="knowledgeSave" type="submit">Salvar registro</button>
+<button id="knowledgeCancel" type="button" hidden>Cancelar edição</button>
+</div>
+</form>
+<div id="knowledgeList" aria-live="polite"><div class="missionEmpty">Carregando memória organizada…</div></div>
+</details>
+</section>
+<form id="composer">
+<div id="imagePreview" aria-live="polite"></div>
+<div class="attach-row"><label class="attach-button" for="imageInput">＋ Enviar arquivo</label><input id="imageInput" type="file" accept="image/png,image/jpeg,image/webp,.txt,.md,.csv,.json,.pdf,.docx,.wav,.mp3,.m4a,.ogg,.mp4,.webm,.mov,.mkv"><span id="attachmentName">Imagem, documento, áudio ou vídeo · até 16 MiB</span></div>
+<div class="composer-row"><textarea id="message" rows="1" maxlength="3000" placeholder="Converse com a Luma…"></textarea><button id="send" type="submit">Enviar</button></div>
+</form>
 </section>
 </main>
 <script>
 const $=id=>document.getElementById(id);
 const api=async(path,options={})=>{const r=await fetch(path,{credentials:"same-origin",...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.detail||"Falha na conexão");return d};
 let busy=false;
-function add(role,text){const el=document.createElement("div");el.className="msg "+role;el.textContent=text;$("log").append(el);$("log").scrollTop=$("log").scrollHeight}
-function connected(){ $("login").style.display="none";$("chat").style.display="flex";$("logout").hidden=false; }
-async function load(){const d=await api("/api/luma/history");$("log").replaceChildren();for(const m of d.messages||[])add(m.role==="user"?"user":"assistant",m.content);connected();}
+let lastHistorySignature="";
+let syncTimer=null;
+let missionSyncTimer=null;
+let previewUrl=null;
+let sharedMemories=[];
+let editingMemoryKey=null;
+let structuredMemories=[];
+let editingKnowledgeIdentity=null;
+function add(role,text,scroll=true){const el=document.createElement("div");el.className="msg "+role;el.textContent=text;$("log").append(el);if(scroll)$("log").scrollTop=$("log").scrollHeight}
+function renderHistory(messages){const signature=JSON.stringify(messages||[]);if(signature===lastHistorySignature)return false;const nearBottom=$("log").scrollHeight-$("log").scrollTop-$("log").clientHeight<90;$("log").replaceChildren();for(const m of messages||[])add(m.role==="user"?"user":"assistant",m.content,false);lastHistorySignature=signature;if(nearBottom)$("log").scrollTop=$("log").scrollHeight;return true;}
+async function refreshHistory(force=false){if(busy&&!force)return;const d=await api("/api/luma/history");const changed=renderHistory(d.messages||[]);if(changed&&!busy&&($("notice").textContent.startsWith("Ação aguardando")||$("notice").textContent.startsWith("Reconectando")))$("notice").textContent="";}
+function startSync(){if(syncTimer!==null)clearInterval(syncTimer);syncTimer=setInterval(()=>{if(document.hidden||busy)return;refreshHistory().catch(()=>{$("notice").textContent="Reconectando à Luma…";});},1500);}
+function connected(){$("login").style.display="none";$("chat").style.display="flex";$("logout").hidden=false;}
+
+function renderMemoryList(){
+ const root=$("memoryList");root.replaceChildren();
+ const query=$("memorySearch").value.trim().toLocaleLowerCase();
+ const filtered=sharedMemories.filter(item=>
+  !query||(String(item.key||"").toLocaleLowerCase().includes(query)
+   ||String(item.value||"").toLocaleLowerCase().includes(query))
+ );
+ if(!filtered.length){
+  const empty=document.createElement("div");empty.className="missionEmpty";
+  empty.textContent=sharedMemories.length?"Nenhum fato corresponde à busca.":"Nenhum fato salvo ainda.";
+  root.append(empty);return;
+ }
+ for(const item of filtered.slice(0,100)){
+  const card=document.createElement("article");card.className="memoryCard";
+  const key=document.createElement("strong");key.textContent=item.key;card.append(key);
+  const value=document.createElement("div");value.className="memoryValueText";
+  value.textContent=item.value;card.append(value);
+  if(item.updated_at){
+   const updated=document.createElement("div");updated.className="memoryMeta";
+   updated.textContent="Atualizado: "+item.updated_at;card.append(updated);
+  }
+  const edit=document.createElement("button");edit.type="button";edit.textContent="Editar";
+  edit.addEventListener("click",()=>{
+   editingMemoryKey=String(item.key);
+   $("memoryKey").value=editingMemoryKey;
+   $("memoryKey").disabled=true;
+   $("memoryValue").value=String(item.value||"");
+   $("memorySave").textContent="Atualizar fato";
+   $("memoryCancel").hidden=false;
+   $("memoryValue").focus();
+   $("notice").textContent="Editando "+editingMemoryKey+". A chave fica bloqueada para atualizar o mesmo registro.";
+  });
+  const remove=document.createElement("button");remove.type="button";remove.textContent="Excluir";
+  remove.addEventListener("click",async()=>{
+   if(!window.confirm("Excluir definitivamente o fato “"+String(item.key)+"” da memória compartilhada?"))return;
+   remove.disabled=true;remove.textContent="Excluindo…";
+   try{
+    await api("/api/brain/memory?key="+encodeURIComponent(String(item.key)),{method:"DELETE"});
+    if(editingMemoryKey===item.key)resetMemoryEditor();
+    await refreshMemory();
+    $("notice").textContent="Fato excluído da memória compartilhada.";
+   }catch(err){
+    $("notice").textContent="Não foi possível excluir o fato: "+err.message;
+   }finally{remove.disabled=false;remove.textContent="Excluir";}
+  });
+  card.append(edit,remove);root.append(card);
+ }
+ if(filtered.length>100){
+  const note=document.createElement("div");note.className="missionEmpty";
+  note.textContent="Mostrando 100 de "+filtered.length+" fatos. Use a busca para encontrar outros.";
+  root.append(note);
+ }
+}
+async function refreshMemory(){
+ const data=await api("/api/brain/memory");
+ sharedMemories=Array.isArray(data.memories)?data.memories:[];
+ renderMemoryList();
+}
+function resetMemoryEditor(){
+ editingMemoryKey=null;
+ $("memoryForm").reset();
+ $("memoryKey").disabled=false;
+ $("memorySave").textContent="Salvar fato";
+ $("memoryCancel").hidden=true;
+}
+
+function knowledgeIdentity(record){
+ return [record.kind,record.title,record.project||""].join("\u0000");
+}
+function renderKnowledgeList(){
+ const root=$("knowledgeList");root.replaceChildren();
+ const query=$("knowledgeSearch").value.trim().toLocaleLowerCase();
+ const kind=$("knowledgeKindFilter").value;
+ const filtered=structuredMemories.filter(record=>
+  (!kind||record.kind===kind)
+  &&(!query||[record.title,record.project,record.content].some(value=>
+   String(value||"").toLocaleLowerCase().includes(query)))
+ );
+ if(!filtered.length){
+  const empty=document.createElement("div");empty.className="missionEmpty";
+  empty.textContent=structuredMemories.length?"Nenhum registro corresponde ao filtro.":"Nenhuma memória organizada cadastrada.";
+  root.append(empty);return;
+ }
+ const labels={project:"Projeto",decision:"Decisão",preference:"Preferência",task:"Tarefa",learning:"Aprendizado"};
+ for(const record of filtered.slice(0,50)){
+  const card=document.createElement("article");card.className="knowledgeCard";
+  const title=document.createElement("strong");title.textContent=record.title;card.append(title);
+  const meta=document.createElement("div");meta.className="knowledgeMeta";
+  meta.textContent=(labels[record.kind]||record.kind)
+   +(record.project?" · "+record.project:"")
+   +" · revisão "+String(record.revision||1);
+  card.append(meta);
+  const content=document.createElement("div");content.className="knowledgeContent";
+  content.textContent=record.content;card.append(content);
+  if(record.updated_at){
+   const updated=document.createElement("div");updated.className="knowledgeMeta";
+   updated.textContent="Atualizado: "+record.updated_at;card.append(updated);
+  }
+  const edit=document.createElement("button");edit.type="button";edit.textContent="Editar";
+  edit.addEventListener("click",()=>{
+   editingKnowledgeIdentity=knowledgeIdentity(record);
+   $("knowledgeKind").value=record.kind;$("knowledgeKind").disabled=true;
+   $("knowledgeTitle").value=record.title;$("knowledgeTitle").disabled=true;
+   $("knowledgeProject").value=record.project||"";$("knowledgeProject").disabled=true;
+   $("knowledgeContent").value=record.content;
+   $("knowledgeSave").textContent="Criar nova revisão";
+   $("knowledgeCancel").hidden=false;
+   $("knowledgeContent").focus();
+   $("notice").textContent="Editando "+record.title+". Categoria, título e projeto estão bloqueados para preservar a identidade do registro.";
+  });
+  const history=document.createElement("button");history.type="button";history.textContent="Histórico";
+  const historyBox=document.createElement("pre");historyBox.className="knowledgeHistory";historyBox.hidden=true;
+  history.addEventListener("click",async()=>{
+   if(!historyBox.hidden){historyBox.hidden=true;return;}
+   history.disabled=true;history.textContent="Carregando…";
+   try{
+    const data=await api("/api/luma/knowledge/"+encodeURIComponent(String(record.id))+"/revisions");
+    const revisions=data.revisions||[];
+    const prefix=data.truncated?"Mostrando as 50 revisões mais recentes.\n\n":"";
+    historyBox.textContent=prefix+(revisions.length?revisions.map(item=>
+     "Revisão "+item.revision+" · "+item.changed_at+"\n"+item.content
+    ).join("\n\n"):"Nenhuma revisão registrada.");
+    historyBox.hidden=false;
+   }catch(err){
+    historyBox.textContent="Não foi possível consultar o histórico: "+err.message;
+    historyBox.hidden=false;
+   }finally{history.disabled=false;history.textContent="Histórico";}
+  });
+  const remove=document.createElement("button");remove.type="button";remove.textContent="Excluir";
+  remove.addEventListener("click",async()=>{
+   const project=String(record.project||"");
+   if(!window.confirm("Excluir “"+record.title+"” da memória organizada? Todas as revisões antigas também serão apagadas."))return;
+   remove.disabled=true;remove.textContent="Excluindo…";
+   try{
+    const query=new URLSearchParams({
+     kind:String(record.kind),title:String(record.title),project
+    });
+    await api("/api/luma/knowledge?"+query.toString(),{method:"DELETE"});
+    if(editingKnowledgeIdentity===knowledgeIdentity(record))resetKnowledgeEditor();
+    await refreshKnowledge();
+    $("notice").textContent="Registro e histórico de revisões excluídos.";
+   }catch(err){
+    $("notice").textContent="Não foi possível excluir o registro: "+err.message;
+   }finally{remove.disabled=false;remove.textContent="Excluir";}
+  });
+  card.append(edit,history,remove,historyBox);root.append(card);
+ }
+ if(filtered.length>50){
+  const note=document.createElement("div");note.className="missionEmpty";
+  note.textContent="Mostrando 50 de "+filtered.length+" registros. Refine a busca.";
+  root.append(note);
+ }
+}
+async function refreshKnowledge(){
+ const data=await api("/api/luma/knowledge?limit=50");
+ structuredMemories=Array.isArray(data.records)?data.records:[];
+ renderKnowledgeList();
+}
+function resetKnowledgeEditor(){
+ editingKnowledgeIdentity=null;
+ $("knowledgeForm").reset();
+ $("knowledgeKind").disabled=false;
+ $("knowledgeTitle").disabled=false;
+ $("knowledgeProject").disabled=false;
+ $("knowledgeSave").textContent="Salvar registro";
+ $("knowledgeCancel").hidden=true;
+}
+async function refreshMissionStartRequests(){
+ const data=await api("/api/brain/mission-start-requests");
+ const root=$("missionStartRequests");root.replaceChildren();
+ const requests=data.requests||[];
+ if(!requests.length){const empty=document.createElement("div");empty.className="missionEmpty";empty.textContent="Nenhuma solicitação nova.";root.append(empty);return;}
+ for(const request of requests.slice(0,6)){
+  const card=document.createElement("article");card.className="missionCard";
+  const goal=document.createElement("strong");goal.textContent=request.goal||"Objetivo sem título";card.append(goal);
+  const line=document.createElement("div");line.className="missionMeta";
+  const labels={
+   pending:"Aguardando a Luma no notebook",
+   running:"Luma planejando ou executando após autorização",
+   created:"Missão criada no notebook",
+   rejected:"Solicitação recusada no terminal",
+   failed:"Falha ao preparar a missão"
+  };
+  line.textContent=(labels[request.state]||request.state)
+   +(request.mission_id?" · ID "+request.mission_id:"");
+  card.append(line);
+  if(request.error){const error=document.createElement("div");error.className="missionStep";error.textContent=request.error;card.append(error);}
+  if(request.result){const result=document.createElement("div");result.className="missionStep";result.textContent=request.result;card.append(result);}
+  root.append(card);
+ }
+}
+async function refreshMissions(){
+ const data=await api("/api/brain/missions");
+ const root=$("missionList");root.replaceChildren();
+ const missions=data.missions||[];
+ if(!missions.length){const empty=document.createElement("div");empty.className="missionEmpty";empty.textContent="Nenhuma missão registrada.";root.append(empty);return;}
+ for(const mission of missions.slice(0,8)){
+  const card=document.createElement("article");card.className="missionCard";
+  const title=document.createElement("strong");title.textContent=mission.goal||"Missão sem título";card.append(title);
+  const done=(mission.steps||[]).filter(step=>step.state==="completed").length;
+  const meta=document.createElement("div");meta.className="missionMeta";
+  meta.textContent=mission.id+" · "+mission.state+" · "+done+"/"+(mission.steps||[]).length+" etapas";
+  card.append(meta);
+  for(const step of (mission.steps||[]).slice(0,8)){
+   const line=document.createElement("div");line.className="missionStep";
+   line.textContent=(step.position+1)+". ["+step.state+"] "+step.title
+    +(step.kind?" · "+step.kind:"");card.append(line);
+   if(step.error){
+    const error=document.createElement("div");error.className="missionStep";
+    error.textContent="Pendência: "+String(step.error).slice(0,1200);card.append(error);
+   }
+   if(step.result){
+    const evidence=document.createElement("details");evidence.className="missionEvidence";
+    const summary=document.createElement("summary");summary.textContent="Ver resultado da etapa";evidence.append(summary);
+    const output=document.createElement("pre");
+    let resultText=String(step.result);
+    try{resultText=JSON.stringify(JSON.parse(resultText),null,2);}catch(_){}
+    output.textContent=resultText.slice(0,5000)+(resultText.length>5000?"\n… resultado truncado no painel; consulte o relatório completo.":"");
+    evidence.append(output);card.append(evidence);
+   }
+    const artifactNames=(step.artifacts||[]).map(item=>item.name+" ["+item.media_type+", "+String(item.sha256||"").slice(0,12)+"…]");
+    if(artifactNames.length){const shared=document.createElement("div");shared.className="missionStep";shared.textContent="Artefatos compartilhados: "+artifactNames.join(" · ");card.append(shared);}
+   const linkedTasks=[
+    ["implementation_task_id","Implementação"],
+    ["review_task_id","Revisão independente"]
+   ];
+   for(const [field,label] of linkedTasks){
+    const taskId=String(step[field]||"");
+    if(!/^[0-9a-f]{12}$/i.test(taskId))continue;
+    const taskBox=document.createElement("section");taskBox.className="taskEvidence";
+    const taskLabel=document.createElement("div");taskLabel.className="missionMeta";
+    taskLabel.textContent=label+" · "+taskId;taskBox.append(taskLabel);
+    const load=document.createElement("button");load.type="button";load.textContent="Ver evidências";
+    const details=document.createElement("pre");details.hidden=true;
+    load.addEventListener("click",async()=>{
+     if(load.disabled)return;
+     if(!details.hidden){details.hidden=true;return;}
+     load.disabled=true;load.textContent="Carregando…";
+     try{
+      const response=await api("/api/brain/tasks/"+encodeURIComponent(taskId)+"/report");
+      const task=response.task||{};
+      const report=[
+       "Agente: "+(task.agent_id||"não informado"),
+       "Estado: "+(task.state||"desconhecido"),
+       "Verificação: "+(task.diff_check||"não informada"),
+       task.error?"Erro: "+task.error:"",
+       "",
+       task.result||"Sem relatório textual.",
+       ...(task.events||[]).slice(-6).map(event=>"\n["+event.kind+"] "+JSON.stringify(event.payload||{}))
+      ].filter(Boolean).join("\n");
+      details.textContent=report.slice(0,9000)+(report.length>9000?"\n… relatório truncado.":"");
+      details.hidden=false;
+      if(task.has_patch&&!taskBox.querySelector("a")){
+       const download=document.createElement("a");
+       download.href="/api/brain/tasks/"+encodeURIComponent(taskId)+"/patch";
+       download.download="luma-task-"+taskId+".patch";
+       download.textContent="Baixar diff .patch";
+       taskBox.append(download);
+      }
+     }catch(err){
+      details.textContent="Falha ao consultar evidências: "+err.message;details.hidden=false;
+     }finally{load.disabled=false;load.textContent="Ver evidências";}
+    });
+    taskBox.append(load,details);card.append(taskBox);
+   }
+  }
+  if(mission.summary){const summary=document.createElement("div");summary.className="missionStep";summary.textContent=mission.summary;card.append(summary);}
+  if(["paused","failed","queued"].includes(mission.state)){
+   const resume=document.createElement("button");resume.type="button";resume.className="missionAction";
+   const request=mission.resume_request||{};
+   const requestActive=["pending","running"].includes(request.state);
+   resume.disabled=requestActive;
+   resume.textContent=request.state==="running"?"Retomada em execução no notebook":
+    request.state==="pending"?"Aguardando confirmação no notebook":
+    request.state==="rejected"||request.state==="failed"?"Tentar solicitar novamente":
+    "Solicitar retomada no notebook";
+   resume.addEventListener("click",async()=>{
+    resume.disabled=true;resume.textContent="Enviando solicitação…";
+    try{
+     const answer=await api("/api/brain/missions/"+encodeURIComponent(mission.id)+"/resume-request",{
+      method:"POST",body:JSON.stringify({})
+     });
+     const state=answer.request&&answer.request.state;
+     resume.textContent=state==="running"?"Retomada em execução no notebook":"Aguardando confirmação no notebook";
+     $("notice").textContent=answer.message||"A solicitação foi enviada ao terminal.";
+     await refreshMissions();
+    }catch(err){
+     resume.disabled=false;resume.textContent="Solicitar retomada no notebook";
+     $("notice").textContent="Não foi possível solicitar a retomada: "+err.message;
+    }
+   });
+   card.append(resume);
+  }
+  root.append(card);
+ }
+}
+function startSync(){if(syncTimer!==null)clearInterval(syncTimer);if(missionSyncTimer!==null)clearInterval(missionSyncTimer);syncTimer=setInterval(()=>{if(document.hidden||busy)return;refreshHistory().catch(()=>{$("notice").textContent="Reconectando à Luma…";});},1500);missionSyncTimer=setInterval(()=>{if(!document.hidden){refreshMissions().catch(()=>{});refreshMissionStartRequests().catch(()=>{});refreshMemory().catch(()=>{});refreshKnowledge().catch(()=>{});}},12000);}
+async function load(){const d=await api("/api/luma/history");renderHistory(d.messages||[]);connected();startSync();await refreshMissions().catch(()=>{});await refreshMissionStartRequests().catch(()=>{});await refreshMemory().catch(()=>{});await refreshKnowledge().catch(()=>{});}
+function clearImage(){if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}$("imageInput").value="";$("imagePreview").replaceChildren();$("imagePreview").style.display="none";$("attachmentName").textContent="Imagem, documento, áudio ou vídeo · até 16 MiB";}
+function selectedImage(){return $("imageInput").files&&$("imageInput").files[0]||null;}
+$("imageInput").addEventListener("change",()=>{const file=selectedImage();if(!file){clearImage();return;}if(file.size>16*1024*1024){clearImage();$("notice").textContent="O arquivo ultrapassa o limite de 16 MiB.";return;}if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}$("imagePreview").replaceChildren();if(file.type.startsWith("image/")){previewUrl=URL.createObjectURL(file);const img=document.createElement("img");img.src=previewUrl;img.alt="Prévia da imagem anexada";$("imagePreview").append(img);}else{const details=document.createElement("div");details.textContent=file.name+" · "+Math.max(1,Math.ceil(file.size/1024))+" KiB · conteúdo processado localmente";$("imagePreview").append(details);}const remove=document.createElement("button");remove.type="button";remove.textContent="Remover arquivo";remove.addEventListener("click",clearImage);$("imagePreview").append(remove);$("imagePreview").style.display="block";$("attachmentName").textContent=file.name;});
+function readImage(file){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(new Error("Não consegui ler o arquivo do celular."));reader.onload=()=>{const result=String(reader.result||"");const comma=result.indexOf(",");if(comma<0)return reject(new Error("Arquivo inválido."));resolve(result.slice(comma+1));};reader.readAsDataURL(file);});}
+$("refreshMissions").addEventListener("click",()=>refreshMissions().catch(err=>{$("notice").textContent="Missões: "+err.message;}));
+$("refreshMemory").addEventListener("click",()=>refreshMemory().catch(err=>{$("notice").textContent="Memória: "+err.message;}));
+$("refreshKnowledge").addEventListener("click",()=>refreshKnowledge().catch(err=>{$("notice").textContent="Memória organizada: "+err.message;}));
+$("knowledgeSearch").addEventListener("input",renderKnowledgeList);
+$("knowledgeKindFilter").addEventListener("change",renderKnowledgeList);
+$("knowledgeCancel").addEventListener("click",resetKnowledgeEditor);
+$("knowledgeForm").addEventListener("submit",async e=>{
+ e.preventDefault();
+ const payload={
+  kind:$("knowledgeKind").value,
+  title:$("knowledgeTitle").value.trim(),
+  project:$("knowledgeProject").value.trim(),
+  content:$("knowledgeContent").value.trim()
+ };
+ const button=$("knowledgeSave");
+ if(!payload.title||!payload.content||button.disabled)return;
+ const wasEditing=editingKnowledgeIdentity!==null;
+ button.disabled=true;button.textContent=wasEditing?"Criando revisão…":"Salvando…";
+ try{
+  const previous=wasEditing
+   ? structuredMemories.find(item=>knowledgeIdentity(item)===editingKnowledgeIdentity)
+   : null;
+  const saved=await api("/api/luma/knowledge",{method:"POST",body:JSON.stringify(payload)});
+  const unchanged=wasEditing&&previous
+   && Number(saved.record&&saved.record.revision)===Number(previous.revision);
+  resetKnowledgeEditor();
+  await refreshKnowledge();
+  $("notice").textContent=unchanged
+   ?"O conteúdo não mudou; a revisão existente foi mantida."
+   :wasEditing?"Nova revisão salva na memória compartilhada.":"Registro salvo na memória compartilhada.";
+ }catch(err){
+  $("notice").textContent="Não foi possível salvar o registro: "+err.message;
+ }finally{
+  button.disabled=false;button.textContent=editingKnowledgeIdentity!==null?"Criar nova revisão":"Salvar registro";
+ }
+});
+$("memorySearch").addEventListener("input",renderMemoryList);
+$("memoryCancel").addEventListener("click",resetMemoryEditor);
+$("memoryForm").addEventListener("submit",async e=>{
+ e.preventDefault();
+ const key=editingMemoryKey||$("memoryKey").value.trim();
+ const value=$("memoryValue").value.trim();
+ if(!key||!value||$("memorySave").disabled)return;
+ const wasEditing=editingMemoryKey!==null;
+ $("memorySave").disabled=true;$("memorySave").textContent=wasEditing?"Atualizando…":"Salvando…";
+ try{
+  await api("/api/brain/memory",{method:"POST",body:JSON.stringify({key,value})});
+  resetMemoryEditor();
+  await refreshMemory();
+  $("notice").textContent=wasEditing?"Fato atualizado na memória compartilhada.":"Fato salvo na memória compartilhada.";
+ }catch(err){
+  $("notice").textContent="Não foi possível salvar o fato: "+err.message;
+ }finally{
+  $("memorySave").disabled=false;
+  $("memorySave").textContent=editingMemoryKey!==null?"Atualizar fato":"Salvar fato";
+ }
+});
+
+$("missionStartForm").addEventListener("submit",async e=>{
+ e.preventDefault();
+ const goal=$("missionGoal").value.trim();
+ const button=$("missionStartSubmit");
+ if(!goal||button.disabled)return;
+ button.disabled=true;button.textContent="Enviando objetivo…";
+ try{
+  const result=await api("/api/brain/mission-start-requests",{
+   method:"POST",body:JSON.stringify({goal})
+  });
+  $("missionGoal").value="";
+  $("notice").textContent=result.message||"Objetivo enviado ao notebook.";
+  await refreshMissionStartRequests();
+ }catch(err){
+  $("notice").textContent="Não foi possível enviar o objetivo: "+err.message;
+ }finally{
+  button.disabled=false;button.textContent="Enviar objetivo para a Luma";
+ }
+});
 $("loginForm").addEventListener("submit",async e=>{e.preventDefault();$("loginError").textContent="Conectando…";try{await api("/api/login",{method:"POST",body:JSON.stringify({password:$("password").value})});await load();$("password").value="";}catch(err){$("loginError").textContent=err.message;}});
-$("composer").addEventListener("submit",async e=>{e.preventDefault();const message=$("message").value.trim();if(!message||busy)return;busy=true;$("send").disabled=true;$("message").disabled=true;$("message").value="";add("user",message);$("notice").textContent="Luma está processando…";try{const result=await api("/api/luma/chat",{method:"POST",body:JSON.stringify({message})});if(result.kind==="action")add("assistant","Preparei uma ação que precisa de autorização. Para manter este dispositivo somente como chat, revise e autorize essa ação no notebook.");else add("assistant",result.text||"Concluído.");}catch(err){add("assistant","Não consegui concluir: "+err.message);}finally{busy=false;$("send").disabled=false;$("message").disabled=false;$("message").focus();$("notice").textContent="";}});
-$("logout").addEventListener("click",async()=>{try{await api("/api/logout",{method:"POST",body:"{}"});}finally{location.reload();}});
+$("composer").addEventListener("submit",async e=>{e.preventDefault();const message=$("message").value.trim();const file=selectedImage();if((!message&&!file)||busy)return;busy=true;$("send").disabled=true;$("message").disabled=true;$("imageInput").disabled=true;const oldMessage=$("message").value;$("message").value="";$("notice").textContent="Enviando para a Luma…";try{const payload={message};let visible=message||"Analise o arquivo anexado.";if(file){payload.attachment_base64=await readImage(file);payload.attachment_mime=file.type;payload.attachment_name=file.name;visible+="\n[Arquivo anexado: "+file.name+"]";}add("user",visible);$("notice").textContent="Luma está processando o anexo localmente…";const result=await api("/api/luma/chat",{method:"POST",body:JSON.stringify(payload)});clearImage();await refreshHistory(true);$("notice").textContent=result.kind==="action"?"Ação aguardando autorização no notebook.":"Arquivo processado e conversa sincronizada.";}catch(err){if($("message").value==="")$("message").value=oldMessage;await refreshHistory(true).catch(()=>{});$("notice").textContent="Não consegui concluir: "+err.message;}finally{busy=false;$("send").disabled=false;$("message").disabled=false;$("imageInput").disabled=false;$("message").focus();}});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden){refreshHistory().catch(()=>{});refreshMemory().catch(()=>{});refreshKnowledge().catch(()=>{});}});
+$("logout").addEventListener("click",async()=>{if(syncTimer!==null)clearInterval(syncTimer);if(missionSyncTimer!==null)clearInterval(missionSyncTimer);try{await api("/api/logout",{method:"POST",body:"{}"});}finally{location.reload();}});
 </script>
 </body>
 </html>

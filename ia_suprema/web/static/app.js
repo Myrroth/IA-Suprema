@@ -72,7 +72,7 @@
   }
   function renderAgents() {
     const query = ($("#agentSearch").value || "").toLowerCase();
-    const visible = state.agents.filter((agent) => (agent.name + " " + agent.description + " " + agent.category).toLowerCase().includes(query));
+    const visible = state.agents.filter((agent) => (agent.name + " " + agent.description + " " + agent.category + " " + (agent.capabilities || []).join(" ") + " " + (agent.limitations || []).join(" ") + " " + (agent.cost_note || "")).toLowerCase().includes(query));
     $("#agentGrid").innerHTML = visible.map((agent) => {
       const tone = tones[agent.id] || "cyan";
       const status = agent.running ? '<span class="agent-status active">● EM SESSÃO</span>' :
@@ -86,11 +86,23 @@
       const action = agent.installed
         ? '<button class="agent-action" data-start="' + escapeHtml(agent.id) + '" ' + (agent.id === "ollama" && (!agent.models || !agent.models.length) ? "disabled" : "") + '>' + actionLabel + ' ↗</button>'
         : '<button class="agent-action" data-copy="' + escapeHtml(agent.id) + '">Copiar instalação ⧉</button>';
+      const capabilities = (agent.capabilities || []).join(" · ") || "Não declaradas";
+      const limitations = (agent.limitations || []).join(" ");
+      const cost = agent.cost_note || "Custo não consultado.";
+      const costModel = {
+        account_plan_or_usage: "CONTA / PLANO",
+        provider_or_model: "PROVEDOR / MODELO",
+        local_hardware_only: "LOCAL / HARDWARE"
+      }[agent.cost_model] || "NÃO VERIFICADO";
       return '<article class="agent-card ' + (agent.running ? "running" : "") + '">' +
         '<div class="agent-top"><div class="agent-logo ' + tone + '">' + (icons[agent.id] || "✧") + '</div>' +
         '<div class="agent-heading"><h3>' + escapeHtml(agent.name) + '</h3><p>' + escapeHtml(agent.category.toUpperCase()) + '</p></div>' + status + '</div>' +
         '<p class="agent-description">' + escapeHtml(agent.description) + '</p>' +
-        '<p class="agent-note">' + escapeHtml(agent.note) + '</p>' + models +
+        '<p class="agent-note">' + escapeHtml(agent.note) + '</p>' +
+        '<div class="agent-meta"><b>CAPACIDADES</b><p>' + escapeHtml(capabilities) + '</p>' +
+        '<b>CUSTO · ' + escapeHtml(costModel) + '</b><p>' + escapeHtml(cost) + '</p>' +
+        '<b>LIMITAÇÕES</b><p>' + escapeHtml(limitations || "Consulte a documentação do provedor.") + '</p></div>' +
+        models +
         '<div class="agent-foot">' + action + '<a class="docs-link" href="' + escapeHtml(agent.docs_url) + '" target="_blank" rel="noopener">Docs ↗</a></div>' +
         (!agent.installed ? '<div class="install-command" data-copy="' + escapeHtml(agent.id) + '" title="Clique para copiar">' + escapeHtml(agent.install_command) + '</div>' : "") +
         '</article>';

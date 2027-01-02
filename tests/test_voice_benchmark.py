@@ -1,6 +1,85 @@
+import tempfile
 import unittest
+import wave
+from pathlib import Path
 
-from scripts.voice_benchmark import (edit_distance, normalize_for_score, score_transcript, WAKE_CASES, NEGATIVE_WAKE_CASES, TTS_TEXT)
+from scripts.voice_benchmark import (
+    COMMAND_CASES, NEGATIVE_WAKE_CASES, RECORDING_CASES, TTS_TEXT,
+    WAKE_CASES, edit_distance, evaluate_asr, normalize_for_score,
+    recording_inventory, require_complete_recordings, score_transcript,
+)
+
+
+class VoiceBenchmarkCompletenessTests(unittest.TestCase):
+    def _write_valid_wav(self, path: Path) -> None:
+        with wave.open(str(path), "wb") as output:
+            output.setnchannels(1)
+            output.setsampwidth(2)
+            output.setframerate(16000)
+            output.writeframes(bytes(320))
+
+    def test_reference_manifest_contains_exactly_31_recordings(self):
+        self.assertEqual(len(COMMAND_CASES), 19)
+        self.assertEqual(len(WAKE_CASES), 6)
+        self.assertEqual(len(NEGATIVE_WAKE_CASES), 6)
+        self.assertEqual(len(RECORDING_CASES), 31)
+
+    def test_inventory_reports_29_of_31_and_names_the_two_missing_files(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            for case_id, _ in RECORDING_CASES[:-2]:
+                self._write_valid_wav(directory / f"{case_id}.wav")
+
+            inventory = recording_inventory(directory)
+
+        self.assertEqual(inventory["required"], 31)
+        self.assertEqual(inventory["valid"], 29)
+        self.assertEqual(
+            inventory["missing"],
+            [f"{case_id}.wav" for case_id, _ in RECORDING_CASES[-2:]],
+        )
+        self.assertEqual(inventory["invalid"], [])
+
+    def test_invalid_existing_reference_is_not_counted_as_complete(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            for case_id, _ in RECORDING_CASES:
+                (directory / f"{case_id}.wav").write_bytes(b"not a wav")
+            inventory = recording_inventory(directory)
+
+        self.assertEqual(inventory["valid"], 0)
+        self.assertEqual(len(inventory["invalid"]), 31)
+        self.assertEqual(inventory["missing"], [])
+
+    def test_evaluation_fails_closed_and_lists_missing_recordings(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            for case_id, _ in RECORDING_CASES[:-2]:
+                self._write_valid_wav(directory / f"{case_id}.wav")
+
+            with self.assertRaisesRegex(RuntimeError, "29/31"):
+                require_complete_recordings(directory)
+
+    def test_asr_evaluation_refuses_an_incomplete_set_before_running_models(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            for case_id, _ in RECORDING_CASES[:-2]:
+                self._write_valid_wav(directory / f"{case_id}.wav")
+
+            with self.assertRaisesRegex(RuntimeError, "29/31"):
+                evaluate_asr(directory, production_only=True)
+
+    def test_complete_valid_reference_set_passes_preflight(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            for case_id, _ in RECORDING_CASES:
+                self._write_valid_wav(directory / f"{case_id}.wav")
+
+            inventory = require_complete_recordings(directory)
+
+        self.assertEqual(inventory["valid"], 31)
+        self.assertEqual(inventory["missing"], [])
+        self.assertEqual(inventory["invalid"], [])
 
 
 class VoiceBenchmarkMetricTests(unittest.TestCase):

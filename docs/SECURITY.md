@@ -29,7 +29,26 @@ incompletas ou nenhum elemento acessível.
 
 O leitor usa os pacotes opcionais `at-spi2-core` e `python-atspi` no Arch/CachyOS.
 A instalação desses pacotes não concede, por si só, permissão de controle do mouse/teclado.
-Captura de tela e envio de eventos de entrada ainda não fazem parte desta etapa.
+
+A captura visual usa XDG ScreenCast/PipeWire e o controle de entrada usa XDG RemoteDesktop;
+ambos exigem consentimento próprio do portal KDE. Cada clique, rolagem ou atalho continua
+exigindo confirmação individual na TUI e é seguido por uma nova inspeção/captura de
+verificação. A Luma não tenta contornar o portal nem usa fallback por coordenadas sem a
+permissão correspondente.
+
+A restauração entre sessões é opcional e começa desligada. O usuário precisa executar
+`/controle-visual persist on`; a Luma só a solicita quando a interface RemoteDesktop é v2,
+o pacote `xdg-desktop-portal-kde` é 6.6.6 ou superior e uma gravação/remoção de teste no
+Secret Service funciona. A decisão final continua no diálogo do KDE. O token retornado,
+de uso único, fica somente no KDE Wallet/Secret Service via `secret-tool`, nunca no
+`settings.json`; depois de restaurar, a Luma substitui o token pelo novo recebido.
+
+`/controle-visual persist off`, `/controle-visual off`, `/tela off` e a revogação por voz
+desligam a autorização local e removem o token do cofre quando a opção persistente estava
+ativa. A API XDG usada pela Luma não expõe uma operação para excluir diretamente o registro
+interno de permissão persistente do portal; para removê-lo também, o usuário precisa usar
+os controles de permissão/compartilhamento do KDE. A Luma não declara uma revogação total
+desse registro somente por apagar seu token local.
 
 ## Aplicativos e comandos
 Não há shell genérico nem shell=True. Aplicativos externos, jogos, Godot e terminais são iniciados em scopes irmãos do systemd, separados do cgroup de 4 GiB da IA; se a separação não for possível, a inicialização do aplicativo é recusada. A allowlist de diagnósticos contém Git status/log/diff, versões do Python e Godot e uname. Abrir aplicativos usa arquivos .desktop. Abrir projetos Godot exige project.godot numa pasta aprovada. Não há sudo, instalação de pacotes, alteração de permissões ou execução de scripts gerados pelo modelo.
@@ -45,3 +64,16 @@ O lançador exige cgroup v2 e systemd do usuário, aplicando MemoryHigh=3584M, M
 
 ## Limites da primeira versão
 As ferramentas são validadas por allowlist; autonomia contínua executa um subconjunto local sem confirmação por etapa. Shell genérico, sudo, exclusão permanente, compras e envio externo não são concedidos. Ações que removem dados ou não pertencem à allowlist autônoma continuam protegidas.
+
+
+## Anexos enviados pelo celular
+
+A página HTTPS `/mobile` aceita um arquivo por mensagem. O servidor valida MIME, extensão, assinatura e tamanho antes de processar: até 16 MiB no total e 8 MiB para imagens. Imagens são encaminhadas ao modelo visual local; documentos TXT/Markdown/CSV/JSON, DOCX e PDFs são extraídos para texto (PDF até 25 páginas); áudio é convertido e transcrito com Whisper local até 120 segundos, desde que haja pelo menos 1 GiB livre no cgroup; vídeo é limitado a 90 segundos e gera apenas um quadro de amostra, não análise integral de movimento nem transcrição da trilha sonora. A extração de PDF exige poppler; áudio/vídeo exigem ffmpeg.
+
+O arquivo original é processado em diretório temporário com modo 0700, arquivo modo 0600 e removido ao fim da requisição. O conteúdo extraído é identificado como dado de arquivo não confiável. O histórico pode guardar o texto extraído/transcrição, mas não mantém uma cópia persistente do arquivo binário. Use HTTPS e a senha do servidor; não exponha o serviço à internet pública.
+
+Na ponte Android, a inspeção de acessibilidade omite nós editáveis e protegidos por senha, não percorre seus descendentes e não usa seus valores como alvos de clique por texto. A digitação remota rejeita campos de senha. A leitura de notificações omite itens `VISIBILITY_SECRET` e mascara códigos numéricos em contextos reconhecidos de OTP/PIN/senha/verificação. Essas heurísticas reduzem exposição acidental, mas não substituem as permissões concedidas pelo usuário nem garantem detectar todo segredo.
+
+## Diagnóstico de controle desktop/Android
+
+O diagnóstico de prontidão do Evolution é uma consulta de pré-requisitos, não uma sessão de controle. Ele verifica disponibilidade de componentes locais e heartbeat do companion, mas não abre o XDG RemoteDesktop/ScreenCast, não pede consentimento ao KDE, não lê a tela/árvore AT-SPI e não envia comandos ao Android. A sessão visual continua dependente de consentimento explícito e renovado; comandos Android continuam passando pelo token pareado, heartbeat e validações do companion. O resumo não divulga IDs ou nomes de dispositivos. Um estado "pronto para teste" nunca deve ser apresentado como prova de que uma ação física ocorreu.

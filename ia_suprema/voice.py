@@ -1,17 +1,20 @@
 from __future__ import annotations
 
 import json
+import os
 import queue
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unicodedata
 import wave
+from contextlib import contextmanager
 from pathlib import Path
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 from .formatting import speech_text
 
@@ -23,6 +26,8 @@ TTS_SAMPLE_RATE = 24000
 WAKE_PHRASES = ("ei luma", "hey luma", "luma", "ei luna", "hey luna", "luna", "ei lu ma", "hey lu ma", "lu ma")
 CONFIRM_PHRASES = {"confirmar acao", "confirmar e executar", "confirmo a acao"}
 CANCEL_PHRASES = {"cancelar acao", "cancela acao", "cancelar", "cancela"}
+FOLLOWUP_END_PHRASES = {"encerrar conversa", "finalizar conversa", "fim da conversa", "voltar ao modo de ativacao", "voltar para o modo de ativacao"}
+FOLLOWUP_WINDOW_SECONDS = 25.0
 MAX_UTTERANCE_FRAMES = 600  # 60 seconds at 100 ms per frame.
 VOSK_ENDPOINT_START_MAX = 5.0
 VOSK_ENDPOINT_SILENCE = 0.75
@@ -47,6 +52,73 @@ TTS_VOICE = "F"
 TTS_SPEED = 0.95
 TTS_SEMITONES = 0.0
 TTS_PITCH_RANGE = 1.0
+
+_STATE_HOME = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state")))
+AUDIO_DIAGNOSTICS_PATH = _STATE_HOME / "ia-suprema" / "audio-backend.log"
+_AUDIO_DIAGNOSTICS_MAX_BYTES = 256 * 1024
+_NATIVE_AUDIO_STDERR_LOCK = threading.RLock()
+
+
+@contextmanager
+def _capture_native_audio_stderr() -> Iterator[None]:
+    """Keep native ALSA/JACK/PortAudio diagnostics out of the live terminal UI.
+
+    Native libraries write directly to file descriptor 2, bypassing
+    contextlib.redirect_stderr(). Their output is retained in a small state
+    log so genuine backend problems remain diagnosable.
+    """
+    with _NATIVE_AUDIO_STDERR_LOCK:
+        log_handle = None
+        saved_stderr_fd = None
+        redirected = False
+        try:
+            AUDIO_DIAGNOSTICS_PATH.parent.mkdir(parents=True, exist_ok=True)
+            if (
+                AUDIO_DIAGNOSTICS_PATH.exists()
+                and AUDIO_DIAGNOSTICS_PATH.stat().st_size > _AUDIO_DIAGNOSTICS_MAX_BYTES
+            ):
+                AUDIO_DIAGNOSTICS_PATH.write_bytes(b"")
+            log_handle = AUDIO_DIAGNOSTICS_PATH.open("ab", buffering=0)
+        except OSError:
+            # Audio must continue to work even when the state directory is
+            # unavailable. In that case, discard only native backend chatter.
+            try:
+                log_handle = open(os.devnull, "wb", buffering=0)
+            except OSError:
+                log_handle = None
+
+        try:
+            try:
+                sys.stderr.flush()
+                if log_handle is not None:
+                    saved_stderr_fd = os.dup(2)
+                    os.dup2(log_handle.fileno(), 2)
+                    redirected = True
+            except OSError:
+                if saved_stderr_fd is not None:
+                    os.close(saved_stderr_fd)
+                    saved_stderr_fd = None
+
+            yield
+        finally:
+            try:
+                sys.stderr.flush()
+            except Exception:
+                pass
+            if redirected and saved_stderr_fd is not None:
+                try:
+                    os.dup2(saved_stderr_fd, 2)
+                finally:
+                    os.close(saved_stderr_fd)
+            if log_handle is not None:
+                log_handle.close()
+
+
+def _quiet_native_audio_call(function, *args, **kwargs):
+    """Call one PortAudio operation without letting native stderr corrupt the TUI."""
+    with _capture_native_audio_stderr():
+        return function(*args, **kwargs)
+
 
 
 def build_whisper_command(
@@ -173,6 +245,8 @@ def parse_voice_utterance(text: str, *, waiting_for_command: bool = False,
             remainder = " ".join(original_words[wake_word_count:]).strip()
             if confirmation_pending:
                 return parse_voice_utterance(remainder, confirmation_pending=True)
+            if normalize_phrase(remainder) in FOLLOWUP_END_PHRASES:
+                return "end_followup", ""
             return ("command", remainder) if remainder else ("wake", "")
 
     if confirmation_pending:
@@ -182,6 +256,8 @@ def parse_voice_utterance(text: str, *, waiting_for_command: bool = False,
             return "cancel", ""
         return "ignore", ""
     if waiting_for_command:
+        if phrase in FOLLOWUP_END_PHRASES:
+            return "end_followup", ""
         return "command", text.strip()
     return "ignore", ""
 
@@ -202,6 +278,8 @@ class VoiceController:
         self._stop = threading.Event()
         self._running = threading.Event()
         self._confirmation_pending = False
+        self._followup_lock = threading.Lock()
+        self._followup_deadline = 0.0
         self._thread: threading.Thread | None = None
         self._speech_process: subprocess.Popen[bytes] | None = None
         self._asr_process: subprocess.Popen[bytes] | None = None
@@ -209,6 +287,7 @@ class VoiceController:
         self._tts_lock = threading.Lock()
         self._speech_stop = threading.Event()
         self._speaking = threading.Event()
+        self._last_speech_end = 0.0
         self._speech_stream = None
         self._tts_audio = None
         self._tts_voice = None
@@ -223,6 +302,30 @@ class VoiceController:
 
     def set_confirmation_pending(self, pending: bool) -> None:
         self._confirmation_pending = bool(pending)
+        if pending:
+            self.close_followup_window()
+
+    def open_followup_window(self, seconds: float = FOLLOWUP_WINDOW_SECONDS) -> bool:
+        """Allow one natural follow-up without repeating the wake word."""
+        if self._confirmation_pending or not self.running:
+            return False
+        try:
+            duration = min(FOLLOWUP_WINDOW_SECONDS, max(1.0, float(seconds)))
+        except (TypeError, ValueError):
+            duration = FOLLOWUP_WINDOW_SECONDS
+        with self._followup_lock:
+            self._followup_deadline = time.monotonic() + duration
+        self._emit("followup_open", str(int(duration)))
+        return True
+
+    def close_followup_window(self) -> None:
+        with self._followup_lock:
+            self._followup_deadline = 0.0
+
+    def _followup_remaining(self, now: float | None = None) -> float:
+        now = time.monotonic() if now is None else now
+        with self._followup_lock:
+            return max(0.0, self._followup_deadline - now)
 
     def set_input_device(self, device_index: int | None) -> None:
         """Choose a PyAudio input device; restart the listener to apply it."""
@@ -239,6 +342,7 @@ class VoiceController:
 
     def stop(self) -> None:
         self._stop.set()
+        self.close_followup_window()
         self._speech_stop.set()
         with self._speech_lock:
             if self._speech_process and self._speech_process.poll() is None:
@@ -249,8 +353,8 @@ class VoiceController:
             self._asr_process = None
             if self._speech_stream is not None:
                 try:
-                    self._speech_stream.stop_stream()
-                    self._speech_stream.close()
+                    _quiet_native_audio_call(self._speech_stream.stop_stream)
+                    _quiet_native_audio_call(self._speech_stream.close)
                 except Exception:
                     pass
                 self._speech_stream = None
@@ -275,15 +379,19 @@ class VoiceController:
             stream = self._speech_stream
             if stream is not None:
                 try:
-                    stream.stop_stream()
-                    stream.close()
+                    _quiet_native_audio_call(stream.stop_stream)
+                    _quiet_native_audio_call(stream.close)
                 except Exception:
                     pass
                 self._speech_stream = None
         self._speaking.clear()
 
     def speak(
-        self, text: str, on_progress: Callable[[float], None] | None = None
+        self,
+        text: str,
+        on_progress: Callable[[float], None] | None = None,
+        *,
+        open_followup: bool = False,
     ) -> bool:
         """Speak Markdown as plain text and optionally report playback progress."""
         if not self.running:
@@ -291,13 +399,17 @@ class VoiceController:
         message = " ".join(speech_text(text).split())[:700]
         if not message:
             return False
+        self.close_followup_window()
         if TTS_MODEL_PATH.is_file():
-            self._start_neural_speech(message, on_progress)
+            self._start_neural_speech(message, on_progress, open_followup)
             return True
-        return self._speak_espeak(message, on_progress)
+        return self._speak_espeak(message, on_progress, open_followup)
 
     def _start_neural_speech(
-        self, message: str, on_progress: Callable[[float], None] | None = None
+        self,
+        message: str,
+        on_progress: Callable[[float], None] | None = None,
+        open_followup: bool = False,
     ) -> None:
         with self._speech_lock:
             self._speech_stop.set()
@@ -305,8 +417,8 @@ class VoiceController:
                 self._speech_process.terminate()
             if self._speech_stream is not None:
                 try:
-                    self._speech_stream.stop_stream()
-                    self._speech_stream.close()
+                    _quiet_native_audio_call(self._speech_stream.stop_stream)
+                    _quiet_native_audio_call(self._speech_stream.close)
                 except Exception:
                     pass
                 self._speech_stream = None
@@ -315,14 +427,17 @@ class VoiceController:
             self._speaking.set()
             threading.Thread(
                 target=self._play_neural_speech,
-                args=(message, stop_event, on_progress),
+                args=(message, stop_event, on_progress, open_followup),
                 name="luma-neural-speech",
                 daemon=True,
             ).start()
 
     def _play_neural_speech(
-        self, message: str, stop_event: threading.Event,
+        self,
+        message: str,
+        stop_event: threading.Event,
         on_progress: Callable[[float], None] | None = None,
+        open_followup: bool = False,
     ) -> None:
         audio = None
         stream = None
@@ -344,8 +459,8 @@ class VoiceController:
             if stop_event.is_set() or self._stop.is_set():
                 return
             pcm = (np.clip(waveform, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
-            audio = pyaudio.PyAudio()
-            stream = audio.open(
+            audio = _quiet_native_audio_call(pyaudio.PyAudio)
+            stream = _quiet_native_audio_call(audio.open,
                 format=pyaudio.paInt16,
                 channels=1,
                 rate=TTS_SAMPLE_RATE,
@@ -354,7 +469,7 @@ class VoiceController:
             )
             with self._speech_lock:
                 if stop_event.is_set() or self._stop.is_set():
-                    stream.close()
+                    _quiet_native_audio_call(stream.close)
                     stream = None
                     return
                 self._speech_stream = stream
@@ -376,32 +491,39 @@ class VoiceController:
         finally:
             if stream is not None:
                 try:
-                    stream.stop_stream()
-                    stream.close()
+                    _quiet_native_audio_call(stream.stop_stream)
+                    _quiet_native_audio_call(stream.close)
                 except Exception:
                     pass
             if audio is not None:
                 try:
-                    audio.terminate()
+                    _quiet_native_audio_call(audio.terminate)
                 except Exception:
                     pass
+            completed = False
             with self._speech_lock:
                 if self._speech_stream is stream:
                     self._speech_stream = None
                 if self._tts_audio is audio:
                     self._tts_audio = None
                 if self._speech_stop is stop_event and not fallback_needed:
+                    completed = not stop_event.is_set() and not self._stop.is_set()
                     self._speaking.clear()
 
         # Start the fallback only after neural playback has released its
-        # stream; this keeps interruption and microphone state consistent.
-        if fallback_needed and not self._stop.is_set():
-            started = self._speak_espeak(message, on_progress)
+        # stream; it opens the follow-up window when that playback really ends.
+        if fallback_needed and not self._stop.is_set() and not stop_event.is_set():
+            started = self._speak_espeak(message, on_progress, open_followup)
             if not started and on_progress is not None:
                 on_progress(1.0)
+        elif completed and open_followup:
+            self.open_followup_window()
 
     def _speak_espeak(
-        self, message: str, on_progress: Callable[[float], None] | None = None
+        self,
+        message: str,
+        on_progress: Callable[[float], None] | None = None,
+        open_followup: bool = False,
     ) -> bool:
         executable = shutil.which("espeak-ng")
         if not executable or not self.running or self._stop.is_set():
@@ -420,15 +542,18 @@ class VoiceController:
             self._speaking.set()
         threading.Thread(
             target=self._feed_speech,
-            args=(process, message, on_progress),
+            args=(process, message, on_progress, open_followup),
             name="luma-speech",
             daemon=True,
         ).start()
         return True
 
     def _feed_speech(
-        self, process: subprocess.Popen[bytes], message: str,
+        self,
+        process: subprocess.Popen[bytes],
+        message: str,
         on_progress: Callable[[float], None] | None = None,
+        open_followup: bool = False,
     ) -> None:
         started = time.monotonic()
         estimated_seconds = max(1.0, len(message.split()) * 60.0 / 145.0)
@@ -459,11 +584,17 @@ class VoiceController:
             except OSError:
                 pass
         finally:
+            completed = False
             with self._speech_lock:
                 if self._speech_process is process:
                     self._speech_process = None
                 if self._speech_process is None and self._speech_stream is None:
                     self._speaking.clear()
+                    if process.returncode == 0 and not self._stop.is_set():
+                        self._last_speech_end = time.monotonic()
+                        completed = True
+            if completed and open_followup:
+                self.open_followup_window()
 
     def _transcribe_with_whisper(self, frames: list[bytes]) -> str:
         executable = shutil.which("whisper-cli")
@@ -534,6 +665,20 @@ class VoiceController:
     def _emit(self, event: str, payload: str = "") -> None:
         self.events.put((event, payload))
 
+    def _handle_speech_echo(self, phrase: str) -> bool:
+        """Ignore speaker echo during playback and its short acoustic tail."""
+        speaking = self._speaking.is_set()
+        last_speech_end = getattr(self, "_last_speech_end", 0.0)
+        echo_tail = last_speech_end > 0.0 and time.monotonic() - last_speech_end < 0.8
+        if not speaking and not echo_tail:
+            return False
+        if is_wake_trigger(phrase):
+            if speaking:
+                self.stop_speaking()
+                self._emit("interrupted")
+            self._emit("wake")
+        return True
+
     def _handle_phrase(self, phrase: str, *, waiting: bool) -> tuple[bool, float]:
         action, payload = parse_voice_utterance(
             phrase, waiting_for_command=waiting,
@@ -559,7 +704,18 @@ class VoiceController:
             import pyaudio
             from vosk import KaldiRecognizer, Model, SetLogLevel
         except ImportError as exc:
-            self._emit("error", f"Dependência de áudio ausente: {exc.name}. Reinstale as dependências opcionais de voz.")
+            if exc.name == "pyaudio":
+                detail = (
+                    "PyAudio não está visível no ambiente virtual da Luma. No CachyOS/Arch, "
+                    "execute 'sudo pacman -S --needed python-pyaudio portaudio' e depois "
+                    "'bash scripts/install_arch.sh' para habilitar os módulos nativos do sistema no venv."
+                )
+            else:
+                detail = (
+                    f"Módulo Python '{exc.name}' ausente. Execute 'bash scripts/install_arch.sh' "
+                    "para instalar o extra de voz do projeto."
+                )
+            self._emit("error", f"Dependência de áudio ausente: {exc.name}. {detail}")
             return
         try:
             SetLogLevel(-1)
@@ -570,7 +726,7 @@ class VoiceController:
             waiting = False
             waiting_until = 0.0
             utterance_frames: list[bytes] = []
-            audio = pyaudio.PyAudio()
+            audio = _quiet_native_audio_call(pyaudio.PyAudio)
             stream = None
             try:
                 stream_options = {
@@ -583,12 +739,12 @@ class VoiceController:
                 if self.input_device_index is not None:
                     stream_options["input_device_index"] = self.input_device_index
                 try:
-                    stream = audio.open(**stream_options)
+                    stream = _quiet_native_audio_call(audio.open, **stream_options)
                 except (OSError, ValueError) as exc:
                     if self.input_device_index is None:
                         raise
                     stream_options.pop("input_device_index", None)
-                    stream = audio.open(**stream_options)
+                    stream = _quiet_native_audio_call(audio.open, **stream_options)
                     self._emit(
                         "microphone_fallback",
                         f"O microfone escolhido não abriu ({exc}). "
@@ -597,6 +753,11 @@ class VoiceController:
                 self._running.set()
                 self._emit("listening")
                 while not self._stop.is_set():
+                    if not waiting and not self._confirmation_pending:
+                        followup_remaining = self._followup_remaining()
+                        if followup_remaining > 0:
+                            waiting = True
+                            waiting_until = time.monotonic() + followup_remaining
                     try:
                         frame = stream.read(1600, exception_on_overflow=False)
                     except OSError as exc:
@@ -649,45 +810,54 @@ class VoiceController:
                                     self._emit("wake")
 
                     if waveform_complete:
-                        if phrase and self._speaking.is_set():
-                            heard_action, _ = parse_voice_utterance(
-                                phrase, confirmation_pending=self._confirmation_pending
-                            )
-                            if (
-                                heard_action in {"wake", "command", "confirm", "cancel"}
-                                or is_wake_trigger(phrase)
-                            ):
-                                self.stop_speaking()
-                                self._emit("interrupted")
+                        if phrase and self._handle_speech_echo(phrase):
+                            wake_triggered = is_wake_trigger(phrase)
+                            if wake_triggered:
+                                waiting = True
+                                waiting_until = time.monotonic() + 30
+                            # Never accept confirmation phrases captured from Luma's own
+                            # speakers. Only a fresh wake word can interrupt active TTS.
+                            recognizer.Reset()
+                            utterance_frames.clear()
+                            continue
 
                         if self._confirmation_pending:
                             if phrase:
                                 waiting, waiting_until = self._handle_phrase(phrase, waiting=waiting)
                         elif waiting:
-                            # Vosk has already detected the wake phrase. Whisper's
-                            # output may include a phonetic mishearing of "Luma";
-                            # remove that prefix before the request reaches the agent.
-                            transcript = self._transcribe_with_whisper(utterance_frames) or phrase
-                            cleaned = normalize_common_asr_mishearing(normalize_known_software_terms(strip_asr_wake_prefix(transcript)))
-                            if cleaned:
-                                self._emit("command", cleaned)
+                            # A short follow-up window accepts natural replies without
+                            # repeating the wake word. An explicit end phrase returns
+                            # immediately to wake-word-only listening.
+                            action, _ = parse_voice_utterance(phrase, waiting_for_command=True)
+                            if action == "end_followup":
+                                self.close_followup_window()
                                 waiting, waiting_until = False, 0.0
-                                self._emit("listening")
+                                self._emit("followup_ended")
                             else:
-                                # Empty audio or only the wake phrase is not a
-                                # command. Keep a short command window open rather
-                                # than submitting an empty or hallucinated request.
-                                waiting, waiting_until = True, time.monotonic() + 10
+                                transcript = self._transcribe_with_whisper(utterance_frames) or phrase
+                                cleaned = normalize_common_asr_mishearing(normalize_known_software_terms(strip_asr_wake_prefix(transcript)))
+                                if cleaned:
+                                    self._emit("command", cleaned)
+                                    self.close_followup_window()
+                                    waiting, waiting_until = False, 0.0
+                                    self._emit("listening")
+                                else:
+                                    waiting, waiting_until = True, time.monotonic() + 10
                         elif phrase:
                             action, payload = parse_voice_utterance(phrase)
                             if action == "wake":
                                 self._emit("wake")
                                 waiting, waiting_until = True, time.monotonic() + 30
+                            elif action == "end_followup":
+                                self.close_followup_window()
+                                waiting, waiting_until = False, 0.0
+                                self._emit("followup_ended")
                             elif action == "command":
                                 transcript = self._transcribe_with_whisper(utterance_frames) or phrase
                                 cleaned = normalize_common_asr_mishearing(normalize_known_software_terms(strip_asr_wake_prefix(transcript)))
                                 if cleaned:
                                     self._emit("command", cleaned)
+                                    self.close_followup_window()
                                 else:
                                     self._emit("wake")
                                     waiting, waiting_until = True, time.monotonic() + 30
@@ -705,17 +875,18 @@ class VoiceController:
 
                     if waiting and time.monotonic() > waiting_until:
                         waiting = False
+                        self.close_followup_window()
                         utterance_frames.clear()
                         recognizer.Reset()
                         self._emit("listening")
             finally:
                 if stream is not None:
                     try:
-                        stream.stop_stream()
-                        stream.close()
+                        _quiet_native_audio_call(stream.stop_stream)
+                        _quiet_native_audio_call(stream.close)
                     except OSError:
                         pass
-                audio.terminate()
+                _quiet_native_audio_call(audio.terminate)
         except Exception as exc:
             self._emit("error", str(exc))
         finally:

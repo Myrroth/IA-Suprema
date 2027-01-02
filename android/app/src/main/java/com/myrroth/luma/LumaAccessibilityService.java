@@ -77,6 +77,8 @@ public class LumaAccessibilityService extends AccessibilityService {
     private void collectMatches(AccessibilityNodeInfo node, String wanted,
                                 List<AccessibilityNodeInfo> matches, int depth) {
         if (node == null || depth > 20 || matches.size() > 5) return;
+        // Never use the current value of an editable/password field as a remote target.
+        if (node.isEditable() || node.isPassword()) return;
         CharSequence text = node.getText();
         CharSequence description = node.getContentDescription();
         if ((equalsText(text, wanted) || equalsText(description, wanted)) && node.isVisibleToUser()) {
@@ -95,8 +97,10 @@ public class LumaAccessibilityService extends AccessibilityService {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) throw new IllegalStateException("Não há janela acessível ativa.");
         AccessibilityNodeInfo focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
-        if (focused == null || !focused.isEditable() || !focused.isEnabled()) {
-            throw new IllegalStateException("Nenhum campo de texto editável está focado.");
+        if (focused == null || !AccessibilityContentPolicy.canType(
+                focused.isEditable(), focused.isEnabled(), focused.isPassword())) {
+            throw new IllegalStateException(
+                    "O campo focado não é editável, está desabilitado ou é protegido por senha.");
         }
         Bundle bundle = new Bundle();
         bundle.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
@@ -116,18 +120,21 @@ public class LumaAccessibilityService extends AccessibilityService {
 
     private void collectVisibleText(AccessibilityNodeInfo node, JSONArray items, int depth) throws Exception {
         if (node == null || depth > 20 || items.length() >= 150) return;
-        if (node.isVisibleToUser()) {
+        if (AccessibilityContentPolicy.canExposeText(
+                node.isVisibleToUser(), node.isEditable(), node.isPassword())) {
             CharSequence text = node.getText();
             CharSequence description = node.getContentDescription();
-            String value = text == null ? "" : text.toString().trim();
-            String desc = description == null ? "" : description.toString().trim();
+            String value = AccessibilityContentPolicy.safeText(text, false, 500);
+            String desc = AccessibilityContentPolicy.safeText(description, false, 500);
             if (!value.isEmpty() || !desc.isEmpty()) {
                 items.put(new JSONObject()
-                        .put("text", value.substring(0, Math.min(value.length(), 500)))
-                        .put("description", desc.substring(0, Math.min(desc.length(), 500)))
+                        .put("text", value)
+                        .put("description", desc)
                         .put("class", String.valueOf(node.getClassName())));
             }
         }
+        // Editable/password subtrees may expose values through descendants; do not traverse them.
+        if (node.isEditable() || node.isPassword()) return;
         for (int i = 0; i < node.getChildCount() && items.length() < 150; i++) {
             collectVisibleText(node.getChild(i), items, depth + 1);
         }

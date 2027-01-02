@@ -15,6 +15,8 @@ Vosk small pt-BR permanece ativo para detectar exclusivamente a palavra de ativa
 
 A detecção parcial da palavra de ativação também funciona durante a escuta normal, não apenas enquanto a Luma fala. As variantes fonéticas “luna” e “lu ma” também são aceitas somente no início da frase; “minha prima” e “a lua” não devem ativar a assistente. Quando a ativação é detectada no início de uma frase, a gravação continua até o final da fala para que comandos ditos em sequência (“Luma, abra o navegador”) não sejam perdidos. Variantes fonéticas comuns são aceitas somente como prefixo de ativação. O Vosk usa tempos de encerramento tolerantes a pausas (quando a versão instalada expõe `SetEndpointerDelays`): 5 s de silêncio inicial, 0,75 s de silêncio final e limite de 25 s por enunciado; versões antigas mantêm os padrões internos.
 
+Depois que a reprodução de cada resposta falada termina, a Luma abre uma janela curta de continuação de até 25 segundos. O prazo só começa após o áudio terminar; síntese interrompida ou falha de reprodução não abre a janela. Durante esse intervalo, você pode fazer a próxima pergunta sem repetir “Luma”; se não houver fala, o listener volta automaticamente ao modo de palavra de ativação. Diga **“Luma, encerrar conversa”** para fechar o intervalo antes do prazo. A janela é cancelada assim que uma ação ou permissão exige confirmação; nesse caso, “confirmar ação” e “cancelar ação” continuam protegidos pelo fluxo normal. A janela abre novamente após a próxima resposta, desde que não haja aprovação pendente.
+
 O botão **Microfone** permite selecionar explicitamente uma entrada, por exemplo o microfone do fone de ouvido. A escolha fica salva em `~/.config/ia-suprema/settings.json`. Se o dispositivo escolhido desaparecer ou não puder ser aberto, a Luma tenta voltar ao microfone padrão do sistema e informa a troca. O benchmark usa a mesma entrada salva.
 
 A Luma remove da transcrição variantes comuns em que o Whisper pode escrever o nome de ativação incorretamente, por exemplo “lu na” e “lu ma”, sem aceitar variantes do nome antigo. Essa limpeza só ocorre depois que o Vosk já detectou a palavra de ativação; não altera comandos digitados nem falas normais. Se a transcrição contiver somente o nome de ativação, ela não será enviada como pedido vazio: o período para falar o comando permanece aberto.
@@ -33,17 +35,19 @@ python scripts/voice_benchmark.py all
 
 O teste grava 19 comandos, seis chamadas positivas para Luma e seis frases negativas (incluindo “minha prima”, “a lua”, “uma pergunta” e uma frase que começa com o nome antigo “Suprema”), usando o microfone selecionado no botão **Microfone**. As seis frases extras repetem os termos que deram mais erros na avaliação anterior. Compara WER (erro por palavra), CER (erro por caractere), correspondência exata, tempo de transcrição, taxa de detecção, tempo até detectar a palavra e falsos alarmes do Vosk. Também gera três amostras WAV da voz feminina com parâmetros diferentes. Os arquivos e relatórios ficam em `~/.local/share/ia-suprema/voice-benchmark/`.
 
-Para repetir só as gravações, use `python scripts/voice_benchmark.py record`. Para repetir somente a avaliação, use `python scripts/voice_benchmark.py evaluate`. Para recriar as amostras de fala, use `python scripts/voice_benchmark.py tts`.
+Para completar somente o que estiver faltando, use `python scripts/voice_benchmark.py record-missing`: as gravações válidas existentes são preservadas e apenas arquivos ausentes, vazios ou incompatíveis são refeitos. Para regravar intencionalmente todas as referências, use `python scripts/voice_benchmark.py record`. Para repetir somente a avaliação, use `python scripts/voice_benchmark.py evaluate`; ela exige as 31 gravações WAV válidas e informa os IDs ausentes/inválidos antes de comparar. Para recriar as amostras de fala, use `python scripts/voice_benchmark.py tts`.
 
 WER e CER são taxas de erro, não taxas de acerto. A comparação só mede o microfone, o ambiente, as frases e o modelo do seu computador; não representa uma taxa universal. A qualidade natural da voz de saída precisa ser comparada ouvindo os três WAVs, porque duração e volume não medem naturalidade.
 
 ## Inspeção visual do desktop
 Ative **Acesso visual ao desktop** no painel ou diga “Luma, ative acesso visual ao desktop”.
-Depois, pergunte “Luma, olhe minha tela e diga o que está aberto”. A primeira etapa usa
-AT-SPI em modo somente-leitura: identifica nomes de janelas e controles, funções e estados,
-mas não coleta valores digitados, texto corrido de páginas ou senhas. Para revogar a permissão,
-desmarque o controle ou diga “Luma, revogue acesso visual ao desktop”. Captura de tela,
-cliques e digitação ainda não estão implementados.
+A inspeção AT-SPI identifica janelas e controles, funções e estados, sem coletar valores digitados,
+texto corrido de páginas ou senhas. No KDE Wayland, captura por pixels e entrada remota são
+recursos separados do portal XDG: use `/tela on` para solicitar a captura e `/controle-visual on`
+para solicitar mouse/teclado. Cada ação visual exige confirmação individual e é verificada por
+uma nova captura; não é controle autônomo. As permissões do portal valem somente na sessão atual.
+Para revogar, use `/tela off`, `/controle-visual off` ou diga “Luma, revogue acesso visual ao desktop”.
+Consulte `docs/VISION.md` para dependências, comandos e limites.
 
 ## Fala de saída
 A voz neural tiny-voca pt-BR oferece uma voz feminina e uma masculina em um modelo ONNX de aproximadamente 21,4 MB. A Luma usa a voz feminina por padrão. ONNX Runtime executa em CPU, sem PyTorch ou GPU. eSpeak NG continua disponível como alternativa quando o modelo neural ou suas dependências não estão disponíveis.

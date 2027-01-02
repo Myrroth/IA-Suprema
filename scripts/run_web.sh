@@ -8,5 +8,5 @@ if ! command -v uv >/dev/null 2>&1; then
   exit 1
 fi
 
-uv sync --extra web
-exec uv run --extra web ia-suprema-web --workspace "$ROOT_DIR" "$@"
+bash "$ROOT_DIR/scripts/prepare_web_environment.sh"
+exec uv run --extra web --extra desktop --extra voice ia-suprema-web --workspace "$ROOT_DIR" "$@"

@@ -4,11 +4,15 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.net.Uri;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.provider.OpenableColumns;
 import android.text.InputType;
+import android.util.Base64;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
@@ -17,11 +21,14 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
     private static final int REQUEST_NOTIFICATIONS = 410;
+    private static final int REQUEST_ATTACHMENT = 411;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private SecureStore store;
     private LinearLayout root;
@@ -32,6 +39,18 @@ public class MainActivity extends Activity {
     private EditText composer;
     private TextView status;
     private Button connectButton;
+    private static volatile MainActivity foregroundActivity;
+
+    public static boolean isInForeground() { return foregroundActivity != null; }
+
+    public static void refreshVisibleConversation() {
+        MainActivity activity = foregroundActivity;
+        if (activity != null) {
+            activity.runOnUiThread(() -> {
+                if (activity.messageList != null) activity.loadHistory();
+            });
+        }
+    }
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -106,7 +125,8 @@ public class MainActivity extends Activity {
         root = baseLayout();
         LinearLayout header = horizontal();
         TextView logo = addText(header, "LUMA  /  CHAT COMPARTILHADO", 16, Color.rgb(123, 216, 223));
-        header.addView(logo, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        logo.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         Button logout = button("Sair");
         header.addView(logout);
         root.addView(header);
@@ -126,6 +146,8 @@ public class MainActivity extends Activity {
         composer.setMaxLines(4);
         composer.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         controls.addView(composer, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button attach = button("Anexar");
+        controls.addView(attach);
         Button send = button("Enviar");
         controls.addView(send);
         root.addView(controls);
@@ -149,6 +171,7 @@ public class MainActivity extends Activity {
             stopService(new Intent(this, MobileAgentService.class));
             status.setText("Conexão contínua parada.");
         });
+        attach.setOnClickListener(v -> pickAttachment());
         send.setOnClickListener(v -> sendMessage());
         logout.setOnClickListener(v -> logout());
         loadHistory();
@@ -217,6 +240,95 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> addMessage("assistant", "Falha: " + error.getMessage()));
             }
         });
+    }
+
+
+    private void pickAttachment() {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        picker.addCategory(Intent.CATEGORY_OPENABLE);
+        picker.setType("*/*");
+        picker.putExtra(Intent.EXTRA_MIME_TYPES, AttachmentUtils.PICKER_MIME_TYPES);
+        try {
+            startActivityForResult(Intent.createChooser(picker, "Escolher arquivo para a Luma"),
+                    REQUEST_ATTACHMENT);
+        } catch (Exception error) {
+            status.setText("Não foi possível abrir o seletor de arquivos: " + error.getMessage());
+        }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_ATTACHMENT || resultCode != RESULT_OK
+                || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        String message = composer == null ? "" : composer.getText().toString().trim();
+        if (composer != null) composer.setText("");
+        status.setText("Lendo e validando o arquivo selecionado…");
+        io.execute(() -> {
+            String name = "arquivo";
+            try {
+                name = attachmentDisplayName(uri);
+                String mime = AttachmentUtils.mimeFor(name, getContentResolver().getType(uri));
+                byte[] bytes = readAttachment(uri, mime);
+                String encoded = Base64.encodeToString(bytes, Base64.NO_WRAP);
+                String finalName = name;
+                JSONObject result = api().sendAttachment(message, encoded, mime, finalName);
+                String answer = result.optString("text", "A Luma não retornou texto.");
+                if ("action".equals(result.optString("kind"))) {
+                    answer = "A Luma preparou uma ação. Autorize-a na interface do notebook antes da execução.";
+                }
+                String finalAnswer = answer;
+                String caption = (message.isEmpty() ? "" : message + "\n")
+                        + "📎 Arquivo enviado: " + finalName;
+                runOnUiThread(() -> {
+                    addMessage("user", caption);
+                    addMessage("assistant", finalAnswer);
+                    status.setText("Arquivo processado pela Luma.");
+                });
+            } catch (Exception error) {
+                String detail = error.getMessage() == null ? "falha desconhecida" : error.getMessage();
+                String restoreMessage = message;
+                runOnUiThread(() -> {
+                    if (composer != null && composer.getText().length() == 0 && !restoreMessage.isEmpty()) {
+                        composer.setText(restoreMessage);
+                    }
+                    status.setText("Falha ao enviar anexo: " + detail);
+                    addMessage("assistant", "Não consegui enviar o arquivo: " + detail);
+                });
+            }
+        });
+    }
+
+    private String attachmentDisplayName(Uri uri) {
+        try (Cursor cursor = getContentResolver().query(
+                uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (column >= 0) {
+                    String value = cursor.getString(column);
+                    if (value != null && !value.trim().isEmpty()) return value.trim();
+                }
+            }
+        } catch (Exception ignored) { }
+        String fallback = uri.getLastPathSegment();
+        return fallback == null || fallback.trim().isEmpty() ? "arquivo" : fallback;
+    }
+
+    private byte[] readAttachment(Uri uri, String mime) throws Exception {
+        try (InputStream input = getContentResolver().openInputStream(uri);
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            if (input == null) throw new java.io.IOException("O Android não conseguiu abrir o arquivo.");
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                if (output.size() + count > AttachmentUtils.MAX_FILE_BYTES) {
+                    throw new java.io.IOException("O arquivo ultrapassa o limite de 16 MiB.");
+                }
+                output.write(buffer, 0, count);
+            }
+            AttachmentUtils.validateSize(output.size(), mime);
+            return output.toByteArray();
+        }
     }
 
     private LumaApi api() throws Exception {
@@ -294,6 +406,21 @@ public class MainActivity extends Activity {
         view.setTextColor(Color.rgb(229, 252, 255));
         view.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(23, 55, 67)));
         return view;
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        foregroundActivity = this;
+    }
+
+    @Override protected void onStop() {
+        if (foregroundActivity == this) foregroundActivity = null;
+        super.onStop();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (messageList != null) loadHistory();
     }
 
     @Override protected void onDestroy() {

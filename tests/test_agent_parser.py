@@ -26,16 +26,20 @@ class AssistantPayloadTests(unittest.TestCase):
         self.assertEqual(result[-1]["content"], "latest")
 
     def test_response_schema_restricts_tool_names(self):
-        allowed = RESPONSE_FORMAT["schema"]["properties"]["tool"]["enum"]
+        allowed = next(branch["properties"]["tool"]["enum"] for branch in RESPONSE_FORMAT["schema"]["oneOf"] if branch["properties"]["kind"].get("const") == "action")
         self.assertIn("open_project", allowed)
         self.assertNotIn("run_shell", allowed)
 
-    def test_response_schema_requires_all_protocol_fields(self):
-        self.assertEqual(
-            RESPONSE_FORMAT["schema"]["required"],
-            ["kind", "text", "tool", "arguments", "reason"],
-        )
-        self.assertFalse(RESPONSE_FORMAT["schema"]["additionalProperties"])
+    def test_response_schema_separates_message_and_action(self):
+        message, action = RESPONSE_FORMAT["schema"]["oneOf"]
+        self.assertEqual(message["properties"]["kind"], {"const": "message"})
+        self.assertEqual(message["properties"]["tool"], {"const": ""})
+        self.assertEqual(message["properties"]["reason"], {"const": ""})
+        self.assertFalse(message["properties"]["arguments"]["additionalProperties"])
+        self.assertEqual(action["properties"]["kind"], {"const": "action"})
+        self.assertEqual(action["properties"]["text"], {"const": ""})
+        self.assertFalse(message["additionalProperties"])
+        self.assertFalse(action["additionalProperties"])
 
     def test_message_payload(self):
         self.assertEqual(parse_assistant_payload('{"kind":"message","text":"Olá!"}'), {"kind": "message", "text": "Olá!"})
@@ -53,6 +57,27 @@ class AssistantPayloadTests(unittest.TestCase):
     def test_invalid_action_shape_is_not_executable(self):
         result = parse_assistant_payload('{"kind":"action","tool":"run_shell","arguments":{"cmd":"whoami"}}')
         self.assertEqual(result["kind"], "message")
+
+    def test_message_with_tool_fields_is_downgraded_to_safe_non_execution(self):
+        raw = '{"kind":"message","text":"Criei o arquivo.","tool":"create_file","arguments":{"path":"/tmp/x","content":"x"},"reason":"Criar"}'
+        result = parse_assistant_payload(raw)
+        self.assertEqual(result["kind"], "message")
+        self.assertIn("Não executei", result["text"])
+        self.assertNotIn("Criei o arquivo", result["text"])
+
+    def test_action_with_user_facing_text_is_not_executable(self):
+        raw = '{"kind":"action","text":"Já criei o arquivo.","tool":"create_file","arguments":{"path":"/tmp/x","content":"x"},"reason":"Criar"}'
+        result = parse_assistant_payload(raw)
+        self.assertEqual(result["kind"], "message")
+        self.assertIn("Não executei", result["text"])
+
+    def test_action_requires_nonempty_tool_and_reason(self):
+        for raw in (
+            '{"kind":"action","text":"","tool":"","arguments":{},"reason":"x"}',
+            '{"kind":"action","text":"","tool":"create_file","arguments":{},"reason":""}',
+        ):
+            self.assertEqual(parse_assistant_payload(raw)["kind"], "message")
+
 
 if __name__ == "__main__":
     unittest.main()

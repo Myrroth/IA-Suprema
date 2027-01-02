@@ -8,7 +8,7 @@ from pathlib import Path
 from ia_suprema.config import Settings
 from ia_suprema.memory import ConversationMemory
 import ia_suprema.tools as tools_module
-from ia_suprema.tools import SafetyError, ToolExecutor
+from ia_suprema.tools import SafetyError, TOOL_CATALOG, ToolExecutor
 
 class ToolSecurityTests(unittest.TestCase):
 
@@ -54,8 +54,17 @@ class ToolSecurityTests(unittest.TestCase):
     def test_agent_inventory_distinguishes_detected_clis_from_delegation_connectors(self):
         fake_manager = Mock()
         fake_manager.catalog.return_value = [
-            {"id": "codex", "name": "Codex", "installed": True, "executable": "/usr/bin/codex"},
-            {"id": "claude", "name": "Claude Code", "installed": True, "executable": "/usr/bin/claude"},
+            {
+                "id": "codex", "name": "Codex", "installed": True, "executable": "/usr/bin/codex",
+                "capabilities": ["coding", "test_execution"],
+                "limitations": ["Login é verificado no início da tarefa."],
+                "cost_model": "account_plan_or_usage", "cost_note": "Plano/conta; preço exato não consultado.",
+            },
+            {
+                "id": "claude", "name": "Claude Code", "installed": True, "executable": "/usr/bin/claude",
+                "capabilities": ["coding"], "limitations": ["CLI sem conector neste fluxo."],
+                "cost_model": "account_plan_or_usage", "cost_note": "Plano/conta; preço não consultado.",
+            },
         ]
         fake_manager._find_executable.side_effect = lambda name: (
             "/usr/bin/" + name if name == "codex" else None
@@ -70,6 +79,10 @@ class ToolSecurityTests(unittest.TestCase):
         self.assertTrue(agents["codex"]["usable_for_task_delegation"])
         self.assertEqual(agents["codex"]["authentication_status"], "not_checked")
         self.assertFalse(agents["codex"]["connector_handshake_verified"])
+        self.assertEqual(agents["codex"]["capabilities"], ["coding", "test_execution"])
+        self.assertEqual(agents["codex"]["cost_model"], "account_plan_or_usage")
+        self.assertIn("preço exato não consultado", agents["codex"]["cost_note"])
+        self.assertTrue(agents["claude"]["limitations"])
         self.assertTrue(agents["claude"]["installed"])
         self.assertFalse(agents["claude"]["usable_for_task_delegation"])
 
@@ -409,6 +422,36 @@ class ToolSecurityTests(unittest.TestCase):
         result = self.tools.execute("search_text", {"path": str(self.root), "query": "answer"})
         self.assertIn("source.py:1", result)
 
+    def test_inspect_project_tree_lists_nested_files_and_excludes_generated_directories(self):
+        source = self.root / "src" / "nested"
+        source.mkdir(parents=True)
+        (source / "module.py").write_text("value = 1\n", encoding="utf-8")
+        (self.root / "README.md").write_text("# Project\n", encoding="utf-8")
+        (self.root / "node_modules").mkdir()
+        (self.root / "node_modules" / "dependency.js").write_text("ignored\n", encoding="utf-8")
+        (self.root / ".git").mkdir()
+        (self.root / ".git" / "config").write_text("ignored\n", encoding="utf-8")
+
+        result = self.tools.execute("inspect_project_tree", {"path": str(self.root)})
+
+        self.assertIn("[PASTA] src/", result)
+        self.assertIn("[PASTA] src/nested/", result)
+        self.assertIn("[ARQUIVO] src/nested/module.py", result)
+        self.assertIn("[ARQUIVO] README.md", result)
+        self.assertNotIn("node_modules/dependency.js", result)
+        self.assertNotIn(".git/config", result)
+        self.assertIn("Pastas: 2 | Arquivos: 2", result)
+        self.assertIn("Diretórios ignorados", result)
+        self.assertIn("INVENTÁRIO COMPLETO", result)
+
+    def test_inspect_project_tree_cannot_escape_approved_roots(self):
+        outside = tempfile.TemporaryDirectory()
+        try:
+            with self.assertRaises(SafetyError):
+                self.tools.execute("inspect_project_tree", {"path": outside.name})
+        finally:
+            outside.cleanup()
+
     def test_external_apps_use_a_separate_systemd_scope(self):
         with patch("ia_suprema.tools.shutil.which", return_value="/usr/bin/systemd-run"):
             with patch("ia_suprema.tools.subprocess.Popen") as popen:
@@ -483,6 +526,48 @@ class ToolSecurityTests(unittest.TestCase):
         result = tools.execute("forget_fact", {"key": "Projeto"})
         self.assertIsNone(memory.recall("Projeto"))
         self.assertIn("Memória removida", result)
+
+    def test_structured_memory_tools_create_search_and_delete_exact_records(self):
+        memory = ConversationMemory(self.root / "memory.sqlite3")
+        tools = ToolExecutor(Settings(approved_roots=[str(self.root)]), memory)
+        result = tools.execute("remember_knowledge", {
+            "kind": "decision", "title": "SQLite local",
+            "content": "Manter os dados no computador.",
+            "project": "IA-Suprema",
+        })
+        records = memory.search_knowledge("SQLite")
+        self.assertEqual(len(records), 1)
+        self.assertIn("revisão 1", result)
+        history = tools.execute("get_knowledge_history", {"record_id": str(records[0]["id"])})
+        self.assertIn("Manter os dados no computador", history)
+        removed = tools.execute("forget_knowledge", {
+            "kind": "decision", "title": "SQLite local", "project": "IA-Suprema",
+        })
+        self.assertIn("Memória removida", removed)
+        self.assertEqual(memory.search_knowledge("SQLite"), [])
+
+    def test_structured_memory_tools_reject_credentials(self):
+        memory = ConversationMemory(self.root / "memory.sqlite3")
+        tools = ToolExecutor(Settings(approved_roots=[str(self.root)]), memory)
+        with self.assertRaises(SafetyError):
+            tools.validate("remember_knowledge", {
+                "kind": "preference", "title": "Senha Wi-Fi",
+                "content": "Senha: palavra-secreta-2026",
+                "project": "",
+            })
+
+    def test_structured_memory_search_is_read_only_and_fails_closed_without_store(self):
+        memory = ConversationMemory(self.root / "memory.sqlite3")
+        memory.remember_knowledge("learning", "Contexto", "A Luma usa SQLite.")
+        tools = ToolExecutor(Settings(approved_roots=[str(self.root)]), memory)
+        output = tools.execute("search_knowledge", {
+            "query": "SQLite", "kind": "all", "project": "",
+        })
+        self.assertIn("A Luma usa SQLite", output)
+        with self.assertRaises(SafetyError):
+            ToolExecutor(Settings()).execute("search_knowledge", {
+                "query": "", "kind": "all", "project": "",
+            })
 
     def test_remember_fact_rejects_password_values(self):
         cases = (
@@ -692,6 +777,560 @@ class ToolSecurityTests(unittest.TestCase):
         self.assertEqual(payload["state"], "completed")
         self.assertEqual(payload["result"], "Implementação concluída.")
         self.assertEqual(payload["diff_check"], "passed")
+
+
+    def test_visual_desktop_control_requires_both_explicit_permissions_and_approval(self):
+        settings = Settings(
+            full_home_access=False, screen_capture_enabled=True,
+            desktop_visual_control_enabled=False,
+        )
+        tools = ToolExecutor(settings)
+        arguments = {
+            "action": "click", "x": 120, "y": 80, "key": "", "scroll_y": 0,
+        }
+        with self.assertRaisesRegex(SafetyError, "controle visual está desativado"):
+            tools.execute("control_desktop_visual", arguments)
+
+        settings.desktop_visual_control_enabled = True
+        with patch.object(tools.desktop_portal, "control", return_value="clique enviado") as control:
+            result = tools.execute("control_desktop_visual", arguments)
+        self.assertEqual(result, "clique enviado")
+        control.assert_called_once_with("click", x=120, y=80, key="", scroll_y=0)
+
+    def test_visual_desktop_control_rejects_out_of_frame_coordinates_and_unsafe_shortcuts(self):
+        tools = ToolExecutor(Settings(
+            full_home_access=False, screen_capture_enabled=True,
+            desktop_visual_control_enabled=True,
+        ))
+        with self.assertRaisesRegex(SafetyError, "x precisa ser"):
+            tools.validate("control_desktop_visual", {
+                "action": "click", "x": 1200, "y": 80, "key": "", "scroll_y": 0,
+            })
+        with self.assertRaisesRegex(SafetyError, "Tecla não permitida"):
+            tools.validate("control_desktop_visual", {
+                "action": "press_key", "x": 0, "y": 0, "key": "CTRL+ALT+DELETE", "scroll_y": 0,
+            })
+
+    def test_code_improvement_team_uses_distinct_implementer_and_read_only_reviewer(self):
+        tools = ToolExecutor(Settings(full_home_access=False))
+        tools._tool_list_available_agents = Mock(return_value=json.dumps({
+            "delegatable_agents": ["goose", "codex"],
+        }))
+        submitted = []
+        tasks = {
+            "111111111111": {
+                "id": "111111111111", "state": "completed", "agent_id": "goose",
+                "branch": "ia-suprema/task-111111111111", "diff_check": "passed",
+                "result": "Implementei a correção e os testes passaram.",
+                "diff": "diff --git a/module.py b/module.py\n+value = 42",
+            },
+            "222222222222": {
+                "id": "222222222222", "state": "completed", "agent_id": "codex",
+                "diff_check": "review-only", "diff": "",
+                "result": "APROVADO COM RESSALVAS: adicionar teste para entrada vazia.",
+            },
+        }
+        def submit(prompt, agent_id):
+            submitted.append((prompt, agent_id))
+            task_id = "111111111111" if len(submitted) == 1 else "222222222222"
+            return {"task": {"id": task_id, "state": "queued"}}
+        def wait(task_id, *, permission_handler=None):
+            self.assertIs(permission_handler, tools.task_permission_handler)
+            return tasks[task_id]
+        tools.task_submitter = submit
+        tools.task_waiter = wait
+        tools.task_permission_handler = lambda _permission: True
+
+        result = json.loads(tools._tool_delegate_code_team(
+            "Corrija o erro e acrescente testes de regressão.", "auto"
+        ))
+
+        self.assertEqual([agent for _prompt, agent in submitted], ["goose", "codex"])
+        self.assertIn("[AUTOAPERFEIÇOAMENTO — IMPLEMENTAÇÃO]", submitted[0][0])
+        self.assertIn("[REVISÃO DE CÓDIGO — SOMENTE LEITURA]", submitted[1][0])
+        self.assertIn("diff --git a/module.py", submitted[1][0])
+        self.assertEqual(result["decision"], "review-ready")
+        self.assertEqual(result["implementation"]["task_id"], "111111111111")
+        self.assertTrue(result["review"]["read_only_verified"])
+        self.assertIn("integrate_delegated_task", result["merge_policy"])
+
+    def test_code_improvement_team_blocks_unverified_implementation_and_reviewer_writes(self):
+        tools = ToolExecutor(Settings(full_home_access=False))
+        tools._tool_list_available_agents = Mock(return_value=json.dumps({
+            "delegatable_agents": ["goose", "codex"],
+        }))
+        tools.task_submitter = lambda prompt, agent_id: {
+            "task": {"id": "111111111111" if agent_id == "goose" else "222222222222"}
+        }
+        implementation = {
+            "id": "111111111111", "state": "completed", "agent_id": "goose",
+            "diff_check": "failed", "diff": "unverified change",
+        }
+        tools.task_waiter = lambda task_id, **_kwargs: implementation
+        tools.task_permission_handler = lambda _permission: True
+        blocked = json.loads(tools._tool_delegate_code_team("Faça a melhoria.", "auto"))
+        self.assertEqual(blocked["decision"], "blocked")
+        self.assertIsNone(blocked["review"])
+
+        implementation["diff_check"] = "passed"
+        implementation["result"] = "Teste passou."
+        review = {
+            "id": "222222222222", "state": "completed", "agent_id": "codex",
+            "diff_check": "failed: revisor modificou arquivos",
+            "diff": "diff --git a/unauthorized.txt b/unauthorized.txt",
+            "result": "APROVADO",
+        }
+        tools.task_waiter = lambda task_id, **_kwargs: implementation if task_id == "111111111111" else review
+        report = json.loads(tools._tool_delegate_code_team("Faça a melhoria.", "auto"))
+        self.assertEqual(report["decision"], "review-incomplete")
+        self.assertTrue(report["review"]["unexpected_changes"])
+        self.assertFalse(report["review"]["read_only_verified"])
+
+    def test_tool_executor_records_latency_and_success_metrics(self):
+        memory = ConversationMemory(self.root / "metrics.sqlite3")
+        tools = ToolExecutor(
+            Settings(approved_roots=[str(self.root)], full_home_access=False),
+            memory,
+        )
+        tools.execute("list_directory", {"path": str(self.root)})
+        report = tools.execute("analyze_tool_metrics", {})
+        self.assertIn("list_directory", report)
+        metrics = {item["tool"]: item for item in memory.tool_metrics_summary()}
+        self.assertEqual(metrics["list_directory"]["calls"], 1)
+        self.assertEqual(metrics["list_directory"]["failures"], 0)
+        self.assertGreaterEqual(metrics["list_directory"]["average_ms"], 0)
+
+    def test_desktop_control_is_opt_in_and_uses_exact_approved_target(self):
+        tools = ToolExecutor(Settings(full_home_access=False, desktop_access_enabled=False))
+        arguments = {
+            "window_name": "Brave",
+            "control_name": "Nova guia",
+            "action": "activate",
+        }
+        with self.assertRaisesRegex(SafetyError, "acesso visual ao desktop está desativado"):
+            tools.execute("control_desktop", arguments)
+
+        tools.settings.desktop_access_enabled = True
+        before = "JANELA: Brave\n- frame: Brave\\n  - push button: Nova guia [habilitado]"
+        after = before + "\n  - label: Página inicial [visível]"
+        with patch.object(
+            tools_module, "inspect_accessible_window", side_effect=[before, after]
+        ) as inspect, patch.object(
+            tools_module, "control_accessible_desktop",
+            return_value="AT-SPI aceitou a solicitação de ativação.",
+        ) as control:
+            result = tools.execute("control_desktop", arguments)
+        self.assertIn("mudança observável", result)
+        self.assertIn("não prova por si só", result)
+        self.assertEqual(inspect.call_count, 2)
+        self.assertEqual(inspect.call_args_list[0].kwargs, {"window_name": "Brave"})
+        self.assertEqual(inspect.call_args_list[1].kwargs, {"window_name": "Brave"})
+        control.assert_called_once_with(
+            window_name="Brave", control_name="Nova guia", action="activate", text=""
+        )
+
+    def test_desktop_control_refuses_incomplete_pre_action_snapshot(self):
+        tools = ToolExecutor(Settings(full_home_access=False, desktop_access_enabled=True))
+        with patch.object(
+            tools_module, "inspect_accessible_window",
+            return_value="JANELA: Brave\n… inspeção reduzida pelos limites de profundidade/tamanho.",
+        ), patch.object(tools_module, "control_accessible_desktop") as control:
+            with self.assertRaisesRegex(SafetyError, "snapshot AT-SPI anterior"):
+                tools.execute("control_desktop", {
+                    "window_name": "Brave", "control_name": "Nova guia", "action": "activate",
+                })
+        control.assert_not_called()
+
+    def test_desktop_control_reports_unconfirmed_when_post_action_inspection_fails(self):
+        tools = ToolExecutor(Settings(full_home_access=False, desktop_access_enabled=True))
+        before = "JANELA: Brave\n- frame: Brave\\n  - push button: Nova guia [habilitado]"
+        with patch.object(
+            tools_module, "inspect_accessible_window",
+            side_effect=[before, RuntimeError("AT-SPI indisponível")],
+        ), patch.object(
+            tools_module, "control_accessible_desktop",
+            return_value="AT-SPI aceitou a solicitação de ativação.",
+        ):
+            result = tools.execute("control_desktop", {
+                "window_name": "Brave", "control_name": "Nova guia", "action": "activate",
+            })
+        self.assertIn("Verificação pós-ação indisponível", result)
+        self.assertIn("Resultado não confirmado", result)
+
+    def test_desktop_control_reports_no_observable_change_without_claiming_success(self):
+        tools = ToolExecutor(Settings(full_home_access=False, desktop_access_enabled=True))
+        snapshot = "JANELA: Brave\n- frame: Brave\\n  - entry: Pesquisar [com foco]"
+        with patch.object(
+            tools_module, "inspect_accessible_window", side_effect=[snapshot, snapshot]
+        ), patch.object(
+            tools_module, "control_accessible_desktop",
+            return_value="AT-SPI aceitou a solicitação de preenchimento.",
+        ):
+            result = tools.execute("control_desktop", {
+                "window_name": "Brave", "control_name": "Pesquisar",
+                "action": "set_text", "text": "CachyOS",
+            })
+        self.assertIn("nenhum nome, função ou estado acessível mudou", result)
+        self.assertIn("conteúdo do campo não foi confirmado", result)
+        self.assertNotIn("CachyOS", result)
+
+    def test_desktop_control_requires_text_only_for_set_text(self):
+        tools = ToolExecutor(Settings(full_home_access=False, desktop_access_enabled=True))
+        with self.assertRaisesRegex(SafetyError, "exige o argumento text"):
+            tools.validate("control_desktop", {
+                "window_name": "Brave",
+                "control_name": "Pesquisar",
+                "action": "set_text",
+            })
+        with self.assertRaisesRegex(SafetyError, "não aceita texto"):
+            tools.validate("control_desktop", {
+                "window_name": "Brave",
+                "control_name": "Nova guia",
+                "action": "activate",
+                "text": "não permitido",
+            })
+
+
+    def test_manage_window_requires_opt_in_and_valid_action(self):
+        tools = ToolExecutor(Settings(full_home_access=False, desktop_access_enabled=False))
+        arguments = {"window_name": "Brave", "action": "close"}
+        with self.assertRaisesRegex(SafetyError, "acesso visual ao desktop está desativado"):
+            tools.execute("manage_window", arguments)
+
+        tools.settings.desktop_access_enabled = True
+        with self.assertRaisesRegex(SafetyError, "Ação de janela não permitida"):
+            tools.validate("manage_window", {"window_name": "Brave", "action": "kill"})
+
+        with patch.object(
+            tools_module, "control_accessible_window",
+            return_value="Janela 'Brave' fechada pela ação AT-SPI.",
+        ) as manage:
+            result = tools.execute("manage_window", arguments)
+
+        self.assertIn("fechada", result)
+        manage.assert_called_once_with(window_name="Brave", action="close")
+
+    def test_research_team_starts_two_distinct_agents_before_waiting_and_returns_one_report(self):
+        events = []
+        submissions = {
+            "goose": {"task": {"id": "111111111111", "state": "queued"}},
+            "codex": {"task": {"id": "222222222222", "state": "queued"}},
+        }
+        results = {
+            "111111111111": {
+                "id": "111111111111", "state": "completed", "agent_id": "goose",
+                "result": "Fontes oficiais: https://example.test/primary",
+                "diff": "", "branch": "ia-suprema/task-111111111111",
+            },
+            "222222222222": {
+                "id": "222222222222", "state": "completed", "agent_id": "codex",
+                "result": "Verificação independente: confirmou a fonte e achou uma ressalva.",
+                "diff": "", "branch": "ia-suprema/task-222222222222",
+            },
+        }
+
+        def submit(prompt, agent_id):
+            events.append("submit:" + agent_id)
+            return submissions[agent_id]
+
+        def wait(task_id, *, permission_handler=None):
+            events.append("wait:" + task_id)
+            return results[task_id]
+
+        self.tools.task_submitter = submit
+        self.tools.task_waiter = wait
+        self.tools.task_permission_handler = lambda _permission: False
+        with patch.object(
+            self.tools, "_tool_list_available_agents",
+            return_value=json.dumps({"delegatable_agents": ["codex", "goose"]}),
+        ):
+            report = json.loads(self.tools.execute("delegate_research_team", {
+                "prompt": "Investigue o estado da tecnologia e verifique fontes.",
+                "agent_ids": "auto",
+            }))
+
+        self.assertEqual(events[:2], ["submit:goose", "submit:codex"])
+        self.assertEqual(set(events[2:]), {"wait:111111111111", "wait:222222222222"})
+        self.assertEqual(report["team_size"], 2)
+        self.assertEqual(report["completed"], 2)
+        self.assertFalse(report["partial"])
+        agents = {item["agent_id"]: item for item in report["agents"]}
+        self.assertEqual(agents["goose"]["role"], "pesquisador principal")
+        self.assertEqual(agents["codex"]["role"], "verificador independente")
+        self.assertIn("uma única resposta", report["synthesis_instructions"])
+        self.assertFalse(any(item["unexpected_changes"] for item in report["agents"]))
+
+    def test_research_team_refuses_duplicate_or_unavailable_agents(self):
+        with self.assertRaisesRegex(SafetyError, "dois IDs de agentes distintos"):
+            self.tools.validate("delegate_research_team", {
+                "prompt": "Investigue.", "agent_ids": "codex,codex",
+            })
+
+        self.tools.task_submitter = Mock()
+        self.tools.task_waiter = Mock()
+        self.tools.task_permission_handler = Mock()
+        with patch.object(
+            self.tools, "_tool_list_available_agents",
+            return_value=json.dumps({"delegatable_agents": ["codex"]}),
+        ):
+            with self.assertRaisesRegex(SafetyError, "dois agentes distintos"):
+                self.tools.execute("delegate_research_team", {
+                    "prompt": "Investigue.", "agent_ids": "auto",
+                })
+        self.tools.task_submitter.assert_not_called()
+
+    def test_research_team_marks_unexpected_file_changes_and_partial_results(self):
+        self.tools.task_submitter = Mock(side_effect=[
+            {"task": {"id": "111111111111", "state": "queued"}},
+            {"task": {"id": "222222222222", "state": "queued"}},
+        ])
+        self.tools.task_waiter = Mock(side_effect=[
+            {
+                "id": "111111111111", "state": "completed",
+                "result": "Relatório A.", "diff": "diff --git a/a.py b/a.py",
+            },
+            {
+                "id": "222222222222", "state": "running",
+                "result": "Relatório parcial.", "diff": "", "wait_timed_out": True,
+            },
+        ])
+        self.tools.task_permission_handler = lambda _permission: False
+        with patch.object(
+            self.tools, "_tool_list_available_agents",
+            return_value=json.dumps({"delegatable_agents": ["codex", "goose"]}),
+        ):
+            report = json.loads(self.tools.execute("delegate_research_team", {
+                "prompt": "Compare duas abordagens.", "agent_ids": "codex,goose",
+            }))
+        self.assertTrue(report["partial"])
+        self.assertTrue(report["agents"][0]["unexpected_changes"])
+        self.assertIn("somente leitura", report["agents"][0]["warning"])
+        self.assertTrue(report["agents"][1]["wait_timed_out"])
+        self.assertIn("não terminou", report["agents"][1]["warning"].lower())
+
+    def test_research_team_preserves_codex_report_when_goose_fails_context_limit(self):
+        submitted_prompts = {}
+        tasks = {
+            "goose": {"task": {"id": "111111111111", "state": "queued"}},
+            "codex": {"task": {"id": "222222222222", "state": "queued"}},
+        }
+
+        def submit(prompt, agent_id):
+            submitted_prompts[agent_id] = prompt
+            return tasks[agent_id]
+
+        def wait(task_id, *, permission_handler=None):
+            if task_id == "111111111111":
+                return {
+                    "id": task_id, "state": "failed", "agent_id": "goose",
+                    "error": "Context length exceeded: 4096 tokens.", "result": "", "diff": "",
+                }
+            return {
+                "id": task_id, "state": "completed", "agent_id": "codex",
+                "result": "Fonte verificada: https://example.org/history",
+                "diff": "",
+            }
+
+        self.tools.task_submitter = submit
+        self.tools.task_waiter = wait
+        self.tools.task_permission_handler = lambda _permission: False
+        with patch.object(
+            self.tools, "_tool_list_available_agents",
+            return_value=json.dumps({"delegatable_agents": ["codex", "goose"]}),
+        ):
+            report = json.loads(self.tools.execute("delegate_research_team", {
+                "prompt": "Investigue os Illuminati da Baviera.", "agent_ids": "auto",
+            }))
+
+        self.assertEqual(set(submitted_prompts), {"goose", "codex"})
+        self.assertTrue(all(len(item) <= 6000 for item in submitted_prompts.values()))
+        self.assertTrue(all("até 1.800 caracteres" in item for item in submitted_prompts.values()))
+        self.assertEqual(report["completed"], 1)
+        self.assertTrue(report["partial"])
+        agents = {item["agent_id"]: item for item in report["agents"]}
+        self.assertEqual(agents["goose"]["state"], "failed")
+        self.assertIn("4096 tokens", agents["goose"]["error"])
+        self.assertIn("https://example.org/history", agents["codex"]["result"])
+
+    def test_inspect_window_requires_desktop_opt_in_and_returns_window_metadata(self):
+        tools = ToolExecutor(Settings(approved_roots=[], desktop_access_enabled=False))
+        with self.assertRaisesRegex(SafetyError, "acesso visual ao desktop está desativado"):
+            tools.execute("inspect_window", {"window_name": "Brave"})
+
+        tools.settings.desktop_access_enabled = True
+        with patch(
+            "ia_suprema.tools.inspect_accessible_window",
+            return_value="JANELA: Brave",
+        ) as inspect:
+            result = tools.execute("inspect_window", {"window_name": "Brave"})
+
+        self.assertEqual(result, "JANELA: Brave")
+        inspect.assert_called_once_with(window_name="Brave")
+
+    def _verified_publication_tasks(self):
+        task_id = "111111111111"
+        review_id = "222222222222"
+        worktree = self.root / ".suprema-worktrees" / task_id
+        worktree.mkdir(parents=True)
+        implementation = {
+            "id": task_id,
+            "state": "completed",
+            "agent_id": "goose",
+            "diff_check": "passed",
+            "diff": "diff --git a/module.py b/module.py\\n+return True",
+            "branch": "ia-suprema/task-" + task_id,
+            "worktree": str(worktree),
+            "workspace": str(self.root),
+            "result": "Implementei a melhoria e os testes passaram.",
+        }
+        review = {
+            "id": review_id,
+            "state": "completed",
+            "agent_id": "codex",
+            "diff_check": "review-only",
+            "diff": "",
+            "result": "APROVADO. Sem ressalvas.",
+        }
+        self.tools.task_reader = lambda requested: {
+            task_id: implementation,
+            review_id: review,
+        }.get(requested)
+        arguments = {
+            "task_id": task_id,
+            "review_task_id": review_id,
+            "repo": "Myrroth/IA-Suprema",
+            "base": "feat/web-control-prototype",
+            "title": "Melhorias verificadas",
+            "body": "Resumo, testes e revisão independente.",
+        }
+        return implementation, review, arguments
+
+    def test_verified_pr_publication_requires_distinct_clean_approval(self):
+        implementation, review, arguments = self._verified_publication_tasks()
+
+        self.tools.validate("github_publish_verified_pr", arguments)
+
+        review["result"] = "APROVADO COM RESSALVAS: falta cobrir um caso."
+        with self.assertRaisesRegex(SafetyError, "sem ressalvas"):
+            self.tools.validate("github_publish_verified_pr", arguments)
+
+        review["result"] = "REPROVADO: regressão de segurança."
+        with self.assertRaisesRegex(SafetyError, "sem ressalvas"):
+            self.tools.validate("github_publish_verified_pr", arguments)
+
+        review["result"] = "APROVADO. Sem ressalvas."
+        review["agent_id"] = "goose"
+        with self.assertRaisesRegex(SafetyError, "agentes distintos"):
+            self.tools.validate("github_publish_verified_pr", arguments)
+
+        review["agent_id"] = "codex"
+        implementation["diff_check"] = "failed"
+        with self.assertRaisesRegex(SafetyError, "concluída, testada e verificada"):
+            self.tools.validate("github_publish_verified_pr", arguments)
+
+    def test_verified_pr_publication_pushes_and_opens_pr_after_confirmation(self):
+        _implementation, _review, arguments = self._verified_publication_tasks()
+        self.tools._tool_github_push_branch = Mock(return_value="Branch publicada.")
+        self.tools._tool_github_create_pr = Mock(return_value="Pull request criado: https://github.com/Myrroth/IA-Suprema/pull/99")
+
+        result = self.tools.execute("github_publish_verified_pr", arguments)
+
+        self.assertIn("Branch publicada.", result)
+        self.assertIn("Pull request criado:", result)
+        self.tools._tool_github_push_branch.assert_called_once()
+        self.tools._tool_github_create_pr.assert_called_once_with(
+            "Myrroth/IA-Suprema",
+            "ia-suprema/task-111111111111",
+            "feat/web-control-prototype",
+            "Melhorias verificadas",
+            "Resumo, testes e revisão independente.",
+        )
+
+
+    def test_trusted_research_tools_use_the_saved_domain_allowlist(self):
+        self.tools.settings.trusted_research_domains = ["docs.python.org"]
+        with patch(
+            "ia_suprema.research.search_trusted_web", return_value="Fonte oficial."
+        ) as search, patch(
+            "ia_suprema.research.fetch_trusted_webpage", return_value="Página verificada."
+        ) as fetch:
+            self.assertEqual(
+                self.tools._tool_trusted_web_search("Python dataclasses"),
+                "Fonte oficial.",
+            )
+            self.assertEqual(
+                self.tools._tool_trusted_web_fetch("https://docs.python.org/library/dataclasses.html"),
+                "Página verificada.",
+            )
+        search.assert_called_once_with("Python dataclasses", ["docs.python.org"])
+        fetch.assert_called_once_with(
+            "https://docs.python.org/library/dataclasses.html", ["docs.python.org"]
+        )
+
+    def test_trusted_research_tools_are_exposed_in_catalog_as_read_only(self):
+        names = {item["name"] for item in TOOL_CATALOG}
+        self.assertIn("trusted_web_search", names)
+        self.assertIn("trusted_web_fetch", names)
+        self.assertEqual(
+            next(item for item in TOOL_CATALOG if item["name"] == "trusted_web_search")["arguments"],
+            {"query": "termos da pesquisa factual"},
+        )
+        self.assertEqual(
+            next(item for item in TOOL_CATALOG if item["name"] == "trusted_web_fetch")["arguments"],
+            {"url": "URL de fonte aprovada"},
+        )
+
+
+    def test_trusted_source_tools_are_wired_and_open_is_not_autonomous(self):
+        from ia_suprema.agent import AUTONOMOUS_TOOL_NAMES
+
+        names = {item["name"] for item in TOOL_CATALOG}
+        self.assertIn("list_trusted_sources", names)
+        self.assertIn("open_trusted_source", names)
+        self.assertIn("list_trusted_sources", AUTONOMOUS_TOOL_NAMES)
+        self.assertNotIn("open_trusted_source", AUTONOMOUS_TOOL_NAMES)
+
+        with patch(
+            "ia_suprema.research.list_trusted_sources",
+            return_value="Fontes registradas.",
+        ) as listing:
+            self.assertEqual(
+                self.tools.execute(
+                    "list_trusted_sources", {"query": "Python", "limit": "5"}
+                ),
+                "Fontes registradas.",
+            )
+        listing.assert_called_once_with("Python", "5")
+
+        with patch(
+            "ia_suprema.research.open_trusted_source",
+            return_value="Fonte aberta no Brave.",
+        ) as opening:
+            self.assertEqual(
+                self.tools.execute(
+                    "open_trusted_source", {"source_id": "0123456789ab"}
+                ),
+                "Fonte aberta no Brave.",
+            )
+        opening.assert_called_once_with(
+            "0123456789ab", self.tools.settings.trusted_research_domains
+        )
+
+    def test_trusted_source_tools_reject_invalid_ids_and_limits(self):
+        with self.assertRaisesRegex(SafetyError, "ID de fonte inválido"):
+            self.tools.validate("open_trusted_source", {"source_id": "../bad"})
+        with self.assertRaisesRegex(SafetyError, "limite de fontes"):
+            self.tools.validate(
+                "list_trusted_sources", {"query": "", "limit": "999"}
+            )
+        with self.assertRaisesRegex(SafetyError, "filtro de fontes"):
+            self.tools.validate(
+                "list_trusted_sources", {"query": "x" * 121, "limit": "5"}
+            )
+        with self.assertRaisesRegex(SafetyError, "filtro de fontes"):
+            self.tools.validate(
+                "list_trusted_sources", {"query": ["not", "text"], "limit": "5"}
+            )
 
 if __name__ == "__main__":
     unittest.main()

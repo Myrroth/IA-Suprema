@@ -1,17 +1,62 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from ia_suprema.config import Settings
+from ia_suprema.research_audit import ResearchEvidenceStore
 from ia_suprema.research import (
-    _SearchParser, _ensure_no_publish_secrets, _validate_public_url,
-    github_create_pr, github_inspect_repository, github_list_commits,
-    github_read_file, github_push_branch,
+    _PageMetadataParser, _SearchParser, _TrustedRedirect, _ensure_no_publish_secrets,
+    _format_source_date, _url_is_trusted, _validate_public_url, fetch_trusted_webpage,
+    github_create_pr, github_inspect_repository, github_list_commits, github_read_file,
+    github_push_branch, search_trusted_web, search_web,
 )
 
 
 class ResearchSafetyTests(unittest.TestCase):
+
+    def test_default_trusted_domains_are_present_and_custom_lists_are_sanitized(self):
+        defaults = Settings().trusted_research_domains
+        self.assertIn("gov.br", defaults)
+        self.assertIn("docs.python.org", defaults)
+        self.assertEqual(
+            Settings.clean_trusted_research_domains([
+                " GOV.BR. ", "docs.python.org", "https://evil.example",
+                "*.example.com", "127.0.0.1", "gov.br",
+            ]),
+            ["gov.br", "docs.python.org"],
+        )
+        self.assertEqual(Settings.clean_trusted_research_domains([]), [])
+
+
+    def test_trusted_domain_allowlist_is_sanitized_and_persisted_on_load(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config_dir = root / "config"
+            data_dir = root / "data"
+            model_dir = data_dir / "models"
+            config_dir.mkdir()
+            (config_dir / "settings.json").write_text(
+                json.dumps({
+                    "trusted_research_domains": [
+                        " GOV.BR. ", "docs.python.org", "https://evil.example", "*.example.com",
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            with patch("ia_suprema.config.APP_CONFIG_DIR", config_dir), \
+                 patch("ia_suprema.config.APP_DATA_DIR", data_dir), \
+                 patch("ia_suprema.config.MODEL_DIR", model_dir):
+                settings = Settings.load()
+            self.assertEqual(
+                settings.trusted_research_domains,
+                ["gov.br", "docs.python.org"],
+            )
+            persisted = json.loads((config_dir / "settings.json").read_text(encoding="utf-8"))
+            self.assertEqual(persisted["trusted_research_domains"], ["gov.br", "docs.python.org"])
+
     def test_private_and_local_addresses_are_rejected(self):
         for url in (
             "http://127.0.0.1/",
@@ -49,6 +94,228 @@ class ResearchSafetyTests(unittest.TestCase):
         self.assertEqual(parser.items[0]["title"], "Example title")
         self.assertEqual(parser.items[0]["url"], "https://example.org/page")
         self.assertEqual(parser.snippets[0], "Useful summary")
+
+    def test_search_falls_back_to_bing_rss_when_duckduckgo_has_no_parseable_results(self):
+        bing = """<?xml version="1.0" encoding="utf-8"?>
+        <rss version="2.0"><channel><item>
+        <title>Illuminati da Baviera - fonte histórica</title>
+        <link>https://example.org/illuminati</link>
+        <description>Adam Weishaupt fundou a sociedade em 1776.</description>
+        </item></channel></rss>"""
+        with patch(
+            "ia_suprema.research._download_search_page",
+            side_effect=["<html><body>HTML alterado</body></html>", bing],
+        ) as download:
+            result = search_web("Illuminati história")
+        self.assertIn("provedor: Bing RSS", result)
+        self.assertIn("Illuminati da Baviera", result)
+        self.assertIn("https://example.org/illuminati", result)
+        self.assertIn("Adam Weishaupt", result)
+        self.assertEqual(download.call_count, 2)
+
+    def test_search_uses_wikipedia_api_after_empty_duckduckgo_and_bing(self):
+        wikipedia = json.dumps({
+            "query": {"search": [{
+                "title": "Illuminati",
+                "snippet": "Sociedade secreta fundada em <span>1776</span>.",
+            }]}
+        })
+        with patch(
+            "ia_suprema.research._download_search_page",
+            side_effect=[
+                "<html></html>",
+                "<rss><channel></channel></rss>",
+                wikipedia,
+            ],
+        ) as download:
+            result = search_web("Illuminati")
+        self.assertIn("provedor: Wikipédia", result)
+        self.assertIn("Illuminati", result)
+        self.assertIn("https://pt.wikipedia.org/wiki/Illuminati", result)
+        self.assertIn("1776", result)
+        self.assertEqual(download.call_count, 3)
+
+    def test_search_reports_provider_failures_without_claiming_topic_does_not_exist(self):
+        with patch(
+            "ia_suprema.research._download_search_page",
+            side_effect=TimeoutError("rede indisponível"),
+        ):
+            result = search_web("Illuminati")
+        self.assertIn("PESQUISA INDISPONÍVEL", result)
+        self.assertIn("DuckDuckGo", result)
+        self.assertIn("Bing RSS", result)
+        self.assertIn("Wikipédia", result)
+        self.assertIn("rede indisponível", result)
+        self.assertIn("não prova", result)
+
+    def test_search_preserves_the_400_character_query_limit(self):
+        with self.assertRaisesRegex(ValueError, "1 e 400"):
+            search_web("x" * 401)
+
+
+    def test_trusted_domain_sanitizer_rejects_urls_wildcards_paths_and_ips(self):
+        self.assertEqual(
+            Settings.clean_trusted_research_domains([
+                " GOV.BR. ", "docs.python.org", "https://evil.example",
+                "*.example.com", "192.168.1.1", "docs.python.org",
+                "bad/domain", 123,
+            ]),
+            ["gov.br", "docs.python.org"],
+        )
+
+    def test_trusted_domain_match_requires_a_label_boundary(self):
+        domains = ["reuters.com"]
+        self.assertTrue(_url_is_trusted("https://www.reuters.com/world", domains))
+        self.assertTrue(_url_is_trusted("https://reuters.com", domains))
+        self.assertFalse(_url_is_trusted("https://evil-reuters.com/news", domains))
+        self.assertFalse(_url_is_trusted("https://reuters.com.evil.example/news", domains))
+
+    def test_trusted_search_filters_results_to_allowlisted_domains(self):
+        results = [
+            {"title": "Official documentation", "url": "https://docs.python.org/3/library/",
+             "snippet": "Python reference."},
+            {"title": "Lookalike", "url": "https://docs.python.org.evil.example/fake",
+             "snippet": "Untrusted."},
+            {"title": "Impostor", "url": "https://evil-docs.python.org.example/fake",
+             "snippet": "Untrusted."},
+        ]
+        with tempfile.TemporaryDirectory() as temporary:
+            audit = ResearchEvidenceStore(Path(temporary) / "audit.sqlite3")
+            with patch("ia_suprema.research._research_audit_store", return_value=audit), \
+                 patch("ia_suprema.research._duckduckgo_search", return_value=results) as search:
+                answer = search_trusted_web("Python documentation", ["docs.python.org"])
+            self.assertIn("ID DA FONTE:", answer)
+            self.assertIn("Official documentation", answer)
+            self.assertIn("docs.python.org", answer)
+            self.assertNotIn("Lookalike", answer)
+            self.assertNotIn("Impostor", answer)
+            saved = audit.list_sources("Python documentation")
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(saved[0]["state"], "discovered")
+            self.assertEqual(saved[0]["url"], "https://docs.python.org/3/library/")
+            search.assert_called_once()
+
+    def test_trusted_search_fails_closed_when_allowlist_is_empty(self):
+        with patch("ia_suprema.research._duckduckgo_search") as search:
+            answer = search_trusted_web("história", [])
+        self.assertIn("PESQUISA CONFIÁVEL DESATIVADA", answer)
+        search.assert_not_called()
+
+    def test_trusted_search_does_not_label_generic_results_as_reliable(self):
+        with patch("ia_suprema.research._duckduckgo_search", return_value=[
+            {"title": "Unknown blog", "url": "https://random.example/post", "snippet": "claim"}
+        ]), patch("ia_suprema.research._bing_rss_search", return_value=[]), \
+             patch("ia_suprema.research._wikipedia_search", return_value=[]):
+            answer = search_trusted_web("uma alegação", ["gov.br", "who.int"])
+        self.assertIn("NENHUMA FONTE NA ALLOWLIST", answer)
+        self.assertNotIn("Unknown blog", answer)
+
+    def test_trusted_redirect_rejects_a_public_but_unapproved_destination(self):
+        handler = _TrustedRedirect(["docs.python.org"])
+        request = SimpleNamespace()
+        with patch("ia_suprema.research._validate_public_url", side_effect=lambda value: value):
+            with self.assertRaisesRegex(ValueError, "fora da lista confiável"):
+                handler.redirect_request(
+                    request, None, 302, "Found", {}, "https://unapproved.example/next"
+                )
+
+    def test_page_metadata_parser_extracts_title_author_and_publication_dates(self):
+        parser = _PageMetadataParser()
+        parser.feed(
+            '<html><head><title>Relatório oficial</title>'
+            '<meta name="author" content="Equipe Editorial">'
+            '<meta property="article:published_time" content="2026-12-01T10:30:00Z">'
+            '<meta property="article:modified_time" content="2026-12-02T12:00:00Z">'
+            '<meta property="og:site_name" content="Portal Oficial">'
+            '</head></html>'
+        )
+        metadata = parser.finish()
+        self.assertEqual(metadata["title"], "Relatório oficial")
+        self.assertEqual(metadata["author"], "Equipe Editorial")
+        self.assertEqual(metadata["published"], "2026-12-01T10:30:00Z")
+        self.assertEqual(metadata["modified"], "2026-12-02T12:00:00Z")
+        self.assertEqual(metadata["site_name"], "Portal Oficial")
+        self.assertEqual(
+            _format_source_date(metadata["published"]),
+            "2026-12-01T10:30:00+00:00",
+        )
+        self.assertEqual(
+            _format_source_date(""),
+            "não fornecida pela página",
+        )
+
+    def test_trusted_fetch_reports_page_metadata_and_final_url(self):
+        class Headers:
+            def get_content_type(self):
+                return "text/html"
+            def get_content_charset(self):
+                return "utf-8"
+
+        class Response:
+            headers = Headers()
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self, _limit):
+                return (
+                    b"<html><head><title>Documento</title>"
+                    b'<meta name="author" content="Autoria oficial">'
+                    b'<meta property="article:published_time" content="2026-11-30">'
+                    b"</head><body><p>Texto comprovado.</p></body></html>"
+                )
+            def geturl(self):
+                return "https://docs.python.org/3/reference/"
+
+        opener = SimpleNamespace(open=Mock(return_value=Response()))
+        with tempfile.TemporaryDirectory() as temporary:
+            audit = ResearchEvidenceStore(Path(temporary) / "audit.sqlite3")
+            with patch("ia_suprema.research._research_audit_store", return_value=audit), \
+                 patch("ia_suprema.research._validate_public_url", side_effect=lambda value: value), \
+                 patch("ia_suprema.research.urllib.request.build_opener", return_value=opener):
+                result = fetch_trusted_webpage(
+                    "https://docs.python.org/3/reference/", ["docs.python.org"]
+                )
+            self.assertIn("ID DA FONTE REGISTRADA:", result)
+            self.assertIn("URL FINAL VALIDADA: https://docs.python.org/3/reference/", result)
+            self.assertIn("TÍTULO: Documento", result)
+            self.assertIn("AUTOR: Autoria oficial", result)
+            self.assertIn("DATA DE PUBLICAÇÃO", result)
+            self.assertIn("2026-11-30T00:00:00", result)
+            self.assertIn("DATA DO ACONTECIMENTO", result)
+            self.assertIn("Texto comprovado.", result)
+            saved = audit.list_sources("", 5)
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(saved[0]["state"], "fetched")
+            self.assertEqual(saved[0]["published_at"], "2026-11-30")
+            self.assertEqual(len(saved[0]["content_sha256"]), 64)
+
+    def test_trusted_fetch_rejects_unapproved_initial_and_final_domains(self):
+        class Headers:
+            def get_content_type(self):
+                return "text/html"
+            def get_content_charset(self):
+                return "utf-8"
+
+        class Response:
+            headers = Headers()
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self, _limit):
+                return b"<html><body>redirect target</body></html>"
+            def geturl(self):
+                return "https://evil.example/redirected"
+
+        opener = SimpleNamespace(open=Mock(return_value=Response()))
+        with patch("ia_suprema.research._validate_public_url", side_effect=lambda value: value), \
+             patch("ia_suprema.research.urllib.request.build_opener", return_value=opener):
+            with self.assertRaisesRegex(ValueError, "destino final saiu da allowlist"):
+                fetch_trusted_webpage("https://docs.python.org/start", ["docs.python.org"])
+        with patch("ia_suprema.research._validate_public_url", side_effect=lambda value: value):
+            with self.assertRaisesRegex(ValueError, "fora da allowlist"):
+                fetch_trusted_webpage("https://evil.example/page", ["docs.python.org"])
 
     def test_remote_file_read_decodes_base64(self):
         payload = '{"type":"file","encoding":"base64","content":"cHJpbnQoJ2hpJyk=","html_url":"https://github.com/o/r/blob/main/a.py"}'

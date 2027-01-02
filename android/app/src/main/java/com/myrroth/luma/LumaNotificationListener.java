@@ -34,13 +34,17 @@ public class LumaNotificationListener extends NotificationListenerService {
             int count = Math.min(active.length, 20);
             for (int i = 0; i < count; i++) {
                 Notification notification = active[i].getNotification();
-                if (notification == null || notification.extras == null) continue;
+                if (notification == null || notification.extras == null
+                        || notification.visibility == Notification.VISIBILITY_SECRET) continue;
                 CharSequence titleValue = notification.extras.getCharSequence(Notification.EXTRA_TITLE);
                 CharSequence textValue = notification.extras.getCharSequence(Notification.EXTRA_TEXT);
                 CharSequence bigValue = notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
-                String title = titleValue == null ? "" : titleValue.toString();
-                String text = textValue == null ? "" : textValue.toString();
-                String big = bigValue == null ? "" : bigValue.toString();
+                String title = NotificationPrivacyPolicy.redactAuthenticationCodes(
+                        titleValue == null ? "" : titleValue.toString(), 300);
+                String text = NotificationPrivacyPolicy.redactAuthenticationCodes(
+                        textValue == null ? "" : textValue.toString(), 1000);
+                String big = NotificationPrivacyPolicy.redactAuthenticationCodes(
+                        bigValue == null ? "" : bigValue.toString(), 1500);
                 notifications.put(new JSONObject()
                         .put("package", active[i].getPackageName())
                         .put("title", title.substring(0, Math.min(title.length(), 300)))

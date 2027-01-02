@@ -51,6 +51,30 @@ python scripts/evaluate.py \
 ```
 
 Os relatórios registram taxa de acerto, tempo total, latência média, p50 e p95, e orçamento usado. Os três testes devem usar o mesmo modelo, computador, pasta de teste e condições. Isso permite descobrir se 768 tokens melhoram as respostas o suficiente para justificar a demora.
+## Comparação entre versões e recursos
+
+Os relatórios da evolução também registram commit/branch local, versão do Python, endpoint, rótulo informado e horário UTC. O avaliador amostra, quando disponível, o RSS dos processos llama-server/Ollama em `/proc`, o consumo/CPU do cgroup v2 e o RSS/CPU do próprio avaliador. Campos `null` significam que o contador não estava disponível; eles não devem ser tratados como zero nem como consumo medido do modelo.
+
+Crie uma linha de base:
+
+```bash
+python scripts/evaluate.py --workspace "$HOME/Projetos/luma-eval-sandbox" --thinking-budget 0 --repeat 1 --label "Qwen base" --output "$HOME/.local/share/ia-suprema/evaluations/base.json"
+```
+
+Depois de alterar prompt, runtime, modelo ou ferramentas, execute a mesma matriz e compare:
+
+```bash
+python scripts/evaluate.py --workspace "$HOME/Projetos/luma-eval-sandbox" --thinking-budget 0 --repeat 1 --label "candidato" --baseline-report "$HOME/.local/share/ia-suprema/evaluations/base.json" --output "$HOME/.local/share/ia-suprema/evaluations/candidato.json"
+```
+
+O campo `baseline_comparison` mostra deltas de precisão, latência e recursos disponíveis. Uma queda superior a 1 ponto percentual na precisão ou aumento superior a 10% no p95 marca `rollback_candidate`; melhoria exige precisão não inferior e redução de pelo menos 5% no p95. Resultados mistos/inconclusivos pedem revisão. O laboratório não troca modelos, reverte arquivos nem faz checkout automaticamente: usa evidências para orientar uma reversão manual e segura. Repita a avaliação em condições equivalentes; uma comparação com temperatura, modelo, hardware ou tarefas diferentes não é conclusiva.
+
+## Integração com o Evolution Engine
+
+O painel e o ledger dos experimentos estão descritos em [docs/EVOLUTION_ENGINE.md](EVOLUTION_ENGINE.md). O runner autônomo da primeira etapa executa ciclos reais de otimização de instruções: cria uma baseline quando necessário, pede uma proposta estruturada ao modelo local, avalia o complemento no benchmark completo e só o promove quando as métricas demonstram melhoria. A execução é acionada no painel e pode ser parada.
+
+Essa etapa não é fine-tuning: o modelo GGUF e seus pesos permanecem intactos. O runner não altera código-fonte nem delega automaticamente a CLIs/agentes; ele cobre apenas mudanças de prompt, enquanto executores específicos para ferramentas, runtime, voz e LoRA ainda precisam ser construídos. A aprovação do prompt não representa treinamento de pesos nem integração de código.
+
 ## Como interpretar 1.500 ciclos
 
 A meta é um processo de melhoria controlada, não executar o mesmo prompt 1.500 vezes. Cada ciclo supervisionado deve:
@@ -80,6 +104,12 @@ python scripts/evaluate.py \
 Cada repetição executa todos os casos do arquivo `evals/tasks.json`. Com 42 casos, `--repeat 10` significa até 420 solicitações ao modelo; `--repeat 1500` significa até 58.500. Isso **não** atualiza os pesos do modelo. Checkpoints são gravados no intervalo configurado para que o relatório sobreviva a interrupções.
 
 Os casos que criam ou movem arquivos são avaliados pela intenção e pelos argumentos, sem executar a ação real. A avaliação não deve ser apontada para uma pasta com dados importantes; use uma pasta de teste descartável.
+
+## Ferramentas nativas e limites do modelo local
+
+O prompt de produção atualmente expõe o catálogo compacto de ferramentas e exige a resposta JSON própria da Luma (`kind/text/tool/arguments/reason`). Isso mede a seleção e os argumentos, mas não equivale ao mecanismo OpenAI de function calling nativo. Antes de substituir o formato atual, compare um protótipo isolado com o mesmo GGUF, template de chat, contexto, catálogo permitido e benchmark.
+
+O llama.cpp oferece function calling no `llama-server` com `--jinja`; a eficiência e a qualidade dependem do template Jinja e do parser/fallback. A documentação do Qwen3.5 descreve parsers específicos, como `qwen3_coder`, para ambientes SGLang/vLLM. Esses exemplos não garantem compatibilidade automática do llama.cpp instalado neste Acer. A chamada nativa só deve ser habilitada após teste de compatibilidade e regressão contra o protocolo atual; não troque o modo de produção com base apenas na documentação.
 
 ## Fine-tuning real (LoRA)
 

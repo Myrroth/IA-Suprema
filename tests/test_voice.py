@@ -1,9 +1,12 @@
+import os
 import tempfile
+import time
 import unittest
 import zipfile
+from unittest.mock import patch
 from pathlib import Path
 from scripts.download_voice_model import find_model_dir, is_vosk_model, safe_extract
-from ia_suprema.voice import (parse_voice_utterance, normalize_phrase, strip_asr_wake_prefix, is_wake_trigger, normalize_known_software_terms, normalize_common_asr_mishearing, configure_vosk_recognizer, VOSK_ENDPOINT_START_MAX, VOSK_ENDPOINT_SILENCE, VOSK_ENDPOINT_MAX, LIVE_WHISPER_PROFILE, WHISPER_PROMPT)
+from ia_suprema.voice import (parse_voice_utterance, normalize_phrase, strip_asr_wake_prefix, is_wake_trigger, normalize_known_software_terms, normalize_common_asr_mishearing, configure_vosk_recognizer, VoiceController, VOSK_ENDPOINT_START_MAX, VOSK_ENDPOINT_SILENCE, VOSK_ENDPOINT_MAX, LIVE_WHISPER_PROFILE, WHISPER_PROMPT, _capture_native_audio_stderr, _quiet_native_audio_call)
 
 class VoiceParsingTests(unittest.TestCase):
     def test_luma_wake_word_alone(self):
@@ -213,6 +216,130 @@ class VoiceParsingTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 safe_extract(archive, root)
             self.assertFalse((Path(temporary) / "outside.txt").exists())
+
+
+class NativeAudioDiagnosticsTests(unittest.TestCase):
+    def test_native_stderr_is_logged_and_terminal_stderr_is_restored_on_error(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            log_path = Path(temporary) / "audio-backend.log"
+            with patch("ia_suprema.voice.AUDIO_DIAGNOSTICS_PATH", log_path):
+                before = os.fstat(2)
+                with self.assertRaisesRegex(RuntimeError, "stream setup failed"):
+                    with _capture_native_audio_stderr():
+                        os.write(2, b"ALSA diagnostic from PortAudio\\n")
+                        raise RuntimeError("stream setup failed")
+                after = os.fstat(2)
+
+            self.assertEqual((before.st_dev, before.st_ino), (after.st_dev, after.st_ino))
+            self.assertIn("ALSA diagnostic from PortAudio", log_path.read_text())
+
+    def test_native_audio_call_preserves_return_values_and_real_exceptions(self):
+        self.assertEqual(_quiet_native_audio_call(lambda: "opened"), "opened")
+
+        def fail():
+            raise OSError("microphone unavailable")
+
+        with self.assertRaisesRegex(OSError, "microphone unavailable"):
+            _quiet_native_audio_call(fail)
+
+
+class VoiceEchoSafetyTests(unittest.TestCase):
+    def test_tts_echo_cannot_confirm_or_cancel_a_pending_action(self):
+        controller = VoiceController()
+        controller._speaking.set()
+        with patch.object(controller, "stop_speaking") as stop:
+            self.assertTrue(controller._handle_speech_echo("confirmar ação"))
+            self.assertTrue(controller._handle_speech_echo("cancelar ação"))
+            stop.assert_not_called()
+            self.assertTrue(controller._speaking.is_set())
+
+    def test_only_a_wake_word_interrupts_tts_and_emits_wake(self):
+        controller = VoiceController()
+        controller._speaking.set()
+        with patch.object(controller, "stop_speaking") as stop:
+            self.assertTrue(controller._handle_speech_echo("Luma"))
+            stop.assert_called_once()
+        self.assertEqual(controller.events.get_nowait(), ("interrupted", ""))
+        self.assertEqual(controller.events.get_nowait(), ("wake", ""))
+
+
+    def test_recent_tts_echo_cannot_confirm_after_playback_ends(self):
+        controller = VoiceController()
+        controller._last_speech_end = time.monotonic()
+        self.assertTrue(controller._handle_speech_echo("confirmar ação"))
+        self.assertTrue(controller.events.empty())
+        self.assertTrue(controller._handle_speech_echo("Luma"))
+        self.assertEqual(controller.events.get_nowait(), ("wake", ""))
+
+
+    def test_echo_cooldown_is_inactive_before_first_tts_playback(self):
+        controller = VoiceController()
+        self.assertFalse(controller._handle_speech_echo("confirmar ação"))
+
+
+class VoiceFollowupWindowTests(unittest.TestCase):
+    def test_followup_window_is_bounded_and_expires(self):
+        controller = VoiceController()
+        controller._running.set()
+        with patch("ia_suprema.voice.time.monotonic", return_value=100.0):
+            self.assertTrue(controller.open_followup_window(12))
+            self.assertEqual(controller._followup_remaining(), 12.0)
+        with patch("ia_suprema.voice.time.monotonic", return_value=111.0):
+            self.assertEqual(controller._followup_remaining(), 1.0)
+        with patch("ia_suprema.voice.time.monotonic", return_value=113.0):
+            self.assertEqual(controller._followup_remaining(), 0.0)
+
+    def test_confirmation_pending_closes_followup(self):
+        controller = VoiceController()
+        controller._running.set()
+        with patch("ia_suprema.voice.time.monotonic", return_value=100.0):
+            controller.open_followup_window(20)
+            controller.set_confirmation_pending(True)
+            self.assertEqual(controller._followup_remaining(), 0.0)
+
+    def test_followup_end_phrase_returns_to_wake_word_mode(self):
+        self.assertEqual(
+            parse_voice_utterance("encerrar conversa", waiting_for_command=True),
+            ("end_followup", ""),
+        )
+        self.assertEqual(parse_voice_utterance("Luma, encerrar conversa"), ("end_followup", ""))
+        self.assertEqual(
+            parse_voice_utterance("continuar o que estávamos fazendo", waiting_for_command=True),
+            ("command", "continuar o que estávamos fazendo"),
+        )
+
+
+
+    def test_followup_opens_only_after_completed_espeak_playback(self):
+        class FakeStdin:
+            def write(self, _data):
+                pass
+            def close(self):
+                pass
+
+        class FakeProcess:
+            def __init__(self, returncode):
+                self.stdin = FakeStdin()
+                self.returncode = returncode
+            def poll(self):
+                return self.returncode
+            def wait(self, timeout=None):
+                return self.returncode
+
+        controller = VoiceController()
+        controller._running.set()
+        successful = FakeProcess(0)
+        controller._speech_process = successful
+        with patch("ia_suprema.voice.time.monotonic", return_value=100.0):
+            controller._feed_speech(successful, "Tudo certo.", open_followup=True)
+        self.assertGreater(controller._followup_remaining(now=100.0), 0.0)
+
+        controller.close_followup_window()
+        failed = FakeProcess(1)
+        controller._speech_process = failed
+        with patch("ia_suprema.voice.time.monotonic", return_value=200.0):
+            controller._feed_speech(failed, "Falha.", open_followup=True)
+        self.assertEqual(controller._followup_remaining(now=200.0), 0.0)
 
 if __name__ == "__main__":
     unittest.main()

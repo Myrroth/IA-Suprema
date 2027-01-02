@@ -60,6 +60,16 @@ public final class LumaApi {
                 new JSONObject().put("message", message));
     }
 
+    public JSONObject sendAttachment(String message, String base64, String mime, String name) throws Exception {
+        JSONObject body = new JSONObject()
+                .put("message", message == null ? "" : message)
+                .put("attachment_base64", base64)
+                .put("attachment_mime", mime)
+                .put("attachment_name", name);
+        // Audio/video uploads can require local media extraction before inference.
+        return requestJson("/api/luma/chat", "POST", sessionCookie, "", body, 180000);
+    }
+
     public JSONObject status() throws Exception {
         return requestJson("/api/luma/status", "GET", sessionCookie, "", null);
     }
@@ -82,7 +92,12 @@ public final class LumaApi {
     }
 
     private JSONObject requestJson(String path, String method, String cookie, String bearer, JSONObject body) throws Exception {
-        HttpURLConnection connection = open(path, method, cookie, bearer);
+        return requestJson(path, method, cookie, bearer, body, READ_TIMEOUT_MS);
+    }
+
+    private JSONObject requestJson(String path, String method, String cookie, String bearer,
+                                   JSONObject body, int readTimeoutMs) throws Exception {
+        HttpURLConnection connection = open(path, method, cookie, bearer, readTimeoutMs);
         try {
             if (body != null) writeBody(connection, body);
             int code = connection.getResponseCode();
@@ -93,11 +108,16 @@ public final class LumaApi {
     }
 
     private HttpURLConnection open(String path, String method, String cookie, String bearer) throws Exception {
+        return open(path, method, cookie, bearer, READ_TIMEOUT_MS);
+    }
+
+    private HttpURLConnection open(String path, String method, String cookie, String bearer,
+                                   int readTimeoutMs) throws Exception {
         URL url = new URL(baseUrl + path);
         if (!"https".equalsIgnoreCase(url.getProtocol())) throw new IOException("A conexão da Luma exige HTTPS.");
         HttpURLConnection connection = (HttpURLConnection) url.openConnection();
         connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
-        connection.setReadTimeout(READ_TIMEOUT_MS);
+        connection.setReadTimeout(readTimeoutMs);
         connection.setRequestMethod(method);
         connection.setRequestProperty("Accept", "application/json");
         if (cookie != null && !cookie.isEmpty()) connection.setRequestProperty("Cookie", cookie);
