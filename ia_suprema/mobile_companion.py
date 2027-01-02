@@ -17,6 +17,9 @@ from .config import APP_DATA_DIR
 DEFAULT_STORE_PATH = APP_DATA_DIR / "mobile_companion.sqlite3"
 _ACTIVE_WINDOW_SECONDS = 90
 _COMMAND_TTL_SECONDS = 20
+_COMMAND_RESULT_GRACE_SECONDS = 120
+_COMMAND_RESULT_RETENTION_SECONDS = 30 * 24 * 60 * 60
+_MAX_RETAINED_COMMAND_RESULTS = 500
 
 _COMMAND_SCHEMAS: dict[str, set[str]] = {
     "launch_app": {"package_name"},
@@ -101,6 +104,7 @@ class MobileCompanionStore:
                     ON commands(device_id, state, created_at);
                 """
             )
+            self._prune_terminal_commands(db, time.time())
         try:
             os.chmod(self.path, 0o600)
         except OSError:
@@ -233,11 +237,33 @@ class MobileCompanionStore:
                     return self._enqueue(db, str(row["id"]), action, cleaned)
             return None
 
+    @staticmethod
+    def _prune_terminal_commands(db: sqlite3.Connection, now: float) -> None:
+        """Keep command results bounded without deleting results still being awaited."""
+        terminal_states = "('completed', 'failed')"
+        db.execute(
+            "DELETE FROM commands WHERE state IN " + terminal_states + " AND updated_at < ?",
+            (now - _COMMAND_RESULT_RETENTION_SECONDS,),
+        )
+        db.execute(
+            """
+            DELETE FROM commands
+            WHERE id IN (
+                SELECT id FROM commands
+                WHERE state IN ('completed', 'failed') AND updated_at < ?
+                ORDER BY updated_at DESC, created_at DESC, id DESC
+                LIMIT -1 OFFSET ?
+            )
+            """,
+            (now - _COMMAND_RESULT_GRACE_SECONDS, _MAX_RETAINED_COMMAND_RESULTS),
+        )
+
     def _enqueue(
         self, db: sqlite3.Connection, device_id: str, action: str, arguments: dict[str, str]
     ) -> dict[str, str]:
         command_id = uuid.uuid4().hex
         now = time.time()
+        self._prune_terminal_commands(db, now)
         db.execute(
             "INSERT INTO commands(id, device_id, action, arguments, state, created_at, updated_at) "
             "VALUES (?, ?, ?, ?, 'pending', ?, ?)",
@@ -292,7 +318,10 @@ class MobileCompanionStore:
                 "AND EXISTS (SELECT 1 FROM devices WHERE id=? AND revoked_at IS NULL)",
                 ("completed" if ok else "failed", time.time(), serialized, command_id, device_id, device_id),
             )
-            return cursor.rowcount == 1
+            if cursor.rowcount == 1:
+                self._prune_terminal_commands(db, time.time())
+                return True
+            return False
 
     def wait_for_result(
         self, device_id: str, command_id: str, *, timeout: float = 30.0
