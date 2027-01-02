@@ -185,7 +185,7 @@ class DesktopAccessibilityTests(unittest.TestCase):
         result = control_accessible_desktop(
             "Editor", "Salvar", "activate", accessibility_module=FakeAtspi
         )
-        self.assertIn("ativado", result)
+        self.assertIn("aceitou a solicitação de ativação", result)
         self.assertTrue(button.action_interface.called)
 
     def test_fills_non_sensitive_entry_without_reading_its_value(self):
@@ -198,7 +198,7 @@ class DesktopAccessibilityTests(unittest.TestCase):
             "Brave", "Pesquisar", "set_text", "CachyOS",
             accessibility_module=FakeAtspi,
         )
-        self.assertIn("preenchido", result)
+        self.assertIn("aceitou a solicitação de preenchimento", result)
         self.assertEqual(entry.editable_interface.value, "CachyOS")
         self.assertEqual(entry.text_reads, 0)
 
