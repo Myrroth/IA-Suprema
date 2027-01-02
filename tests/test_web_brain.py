@@ -558,10 +558,10 @@ class AgentProtocolProbeTests(unittest.TestCase):
         argv = list(spawn.await_args.args)
         self.assertIn("--unshare-all", argv)
         self.assertIn("--ro-bind", argv)
-        self.assertIn(["--ro-bind", str(root), "/workspace"], [
+        self.assertIn(["--ro-bind", str(root), "/tmp/luma-workspace"], [
             argv[index:index + 3] for index in range(len(argv) - 2)
         ])
-        self.assertNotIn(["--bind", str(root), "/workspace"], [
+        self.assertNotIn(["--bind", str(root), "/tmp/luma-workspace"], [
             argv[index:index + 3] for index in range(len(argv) - 2)
         ])
         self.assertIn("sudo", argv)
