@@ -267,7 +267,7 @@ class AgentFlowTests(unittest.TestCase):
         }
         agent._pending_action = pending
         result = (
-            "AT-SPI aceitou a solicitação de ativação.\\n"
+            "AT-SPI aceitou a solicitação de ativação.\n"
             "Verificação pós-ação: nenhum nome, função ou estado acessível mudou; resultado não confirmado."
         )
         with patch.object(agent.tools, "execute", return_value=result) as execute:

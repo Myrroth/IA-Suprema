@@ -898,8 +898,8 @@ class ToolSecurityTests(unittest.TestCase):
             tools.execute("control_desktop", arguments)
 
         tools.settings.desktop_access_enabled = True
-        before = "JANELA: Brave\\n- frame: Brave\\n  - push button: Nova guia [habilitado]"
-        after = before + "\\n  - label: Página inicial [visível]"
+        before = "JANELA: Brave\n- frame: Brave\\n  - push button: Nova guia [habilitado]"
+        after = before + "\n  - label: Página inicial [visível]"
         with patch.object(
             tools_module, "inspect_accessible_window", side_effect=[before, after]
         ) as inspect, patch.object(
@@ -920,7 +920,7 @@ class ToolSecurityTests(unittest.TestCase):
         tools = ToolExecutor(Settings(full_home_access=False, desktop_access_enabled=True))
         with patch.object(
             tools_module, "inspect_accessible_window",
-            return_value="JANELA: Brave\\n… inspeção reduzida pelos limites de profundidade/tamanho.",
+            return_value="JANELA: Brave\n… inspeção reduzida pelos limites de profundidade/tamanho.",
         ), patch.object(tools_module, "control_accessible_desktop") as control:
             with self.assertRaisesRegex(SafetyError, "snapshot AT-SPI anterior"):
                 tools.execute("control_desktop", {
@@ -930,7 +930,7 @@ class ToolSecurityTests(unittest.TestCase):
 
     def test_desktop_control_reports_unconfirmed_when_post_action_inspection_fails(self):
         tools = ToolExecutor(Settings(full_home_access=False, desktop_access_enabled=True))
-        before = "JANELA: Brave\\n- frame: Brave\\n  - push button: Nova guia [habilitado]"
+        before = "JANELA: Brave\n- frame: Brave\\n  - push button: Nova guia [habilitado]"
         with patch.object(
             tools_module, "inspect_accessible_window",
             side_effect=[before, RuntimeError("AT-SPI indisponível")],
@@ -946,7 +946,7 @@ class ToolSecurityTests(unittest.TestCase):
 
     def test_desktop_control_reports_no_observable_change_without_claiming_success(self):
         tools = ToolExecutor(Settings(full_home_access=False, desktop_access_enabled=True))
-        snapshot = "JANELA: Brave\\n- frame: Brave\\n  - entry: Pesquisar [com foco]"
+        snapshot = "JANELA: Brave\n- frame: Brave\\n  - entry: Pesquisar [com foco]"
         with patch.object(
             tools_module, "inspect_accessible_window", side_effect=[snapshot, snapshot]
         ), patch.object(
