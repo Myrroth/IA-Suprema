@@ -1315,13 +1315,15 @@ class AgentProtocol:
             sandbox_command = [
                 bwrap, "--die-with-parent", "--new-session", "--unshare-all",
                 "--ro-bind", "/", "/",
+                # Mount the host worktree before masking /home; projects commonly
+                # live below the user's home directory.
+                "--tmpfs", "/workspace",
+                mount_flag, str(workspace), "/workspace",
                 "--tmpfs", "/tmp",
                 "--dir", "/tmp/luma-agent-home",
                 "--dir", "/tmp/luma-agent-cache",
                 "--tmpfs", "/home",
                 "--tmpfs", "/run",
-                "--tmpfs", "/workspace",
-                mount_flag, str(workspace), "/workspace",
                 "--proc", "/proc",
                 "--dev", "/dev",
                 "--clearenv",
@@ -2104,16 +2106,19 @@ class BrainService:
             self.store.event(tid, "started", {"agent": task["agent_id"]})
             try:
                 args = self._commands()[task["agent_id"]]
-                client = AgentProtocol(
-                    args, Path(task["worktree"]), task["agent_id"],
-                    lambda kind, payload: self.store.event(tid, kind, payload),
-                    lambda provider, method, params: self._permission(tid, provider, method, params),
-                )
-                result = await client.run(self._task_prompt(task))
-                worktree = Path(task["worktree"])
                 prompt_marker = str(task.get("prompt", "")).lstrip()
                 is_research = prompt_marker.startswith("[EQUIPE DE PESQUISA — SOMENTE LEITURA]")
                 is_review = prompt_marker.startswith("[REVISÃO DE CÓDIGO — SOMENTE LEITURA]")
+                worktree = Path(task["worktree"])
+                client = AgentProtocol(
+                    args, worktree, task["agent_id"],
+                    lambda kind, payload: self.store.event(tid, kind, payload),
+                    lambda provider, method, params: self._permission(tid, provider, method, params),
+                )
+                # Research and review terminals have a read-only worktree mount;
+                # implementation terminals can only write inside their task worktree.
+                client.read_only = is_research or is_review
+                result = await client.run(self._task_prompt(task))
                 project_checks = None if (is_research or is_review) else self._run_ia_suprema_checks(worktree)
 
                 # Test in a disposable copy, never in the agent's original worktree.
