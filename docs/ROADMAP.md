@@ -182,8 +182,10 @@ A missão concluída registra execução e revisão das etapas. Ela não faz mer
 - [x] Registrar automaticamente conclusões dos ciclos na base de conhecimento do laboratório.
 - [x] Conectar o runner Evolution ao avaliador confiável por suíte, em workspace descartável, com processo único, medição do cgroup e evidência de segurança obrigatória.
 - [x] Conectar pesquisa, implementação isolada e revisão independente ao ciclo multiagente, com gates de diff, suíte, perfil de competência e autorização humana.
+- [x] Selecionar casos-alvo automaticamente a partir de falhas repetidas e latência observada, alternando o foco entre tentativas sem depender de IDs inventados pelo modelo.
+- [x] Exigir ganho funcional ou ganho material de recurso (mínimo 5%) com qualidade medida mínima de 70% para aprovar otimizações somente de recurso.
 - [ ] Adicionar histórico de custo somente quando houver dados reais de provedores/uso.
 - [ ] Executar ciclos no Acer e validar a UI/SQLite no serviço CachyOS real.
 - [ ] Preparar LoRA somente após dataset revisado, treinamento externo, métricas separadas e export validado.
 
-**Limite desta entrega:** o Evolution Engine administra e audita experimentos; ainda não conduz autonomamente a implementação ou a execução do avaliador. Aprovar um resultado não aplica alterações no repositório, não faz merge e não modifica pesos.
+**Limite desta entrega:** o Evolution Engine executa o avaliador local e pode coordenar pesquisa somente leitura, implementação isolada e revisão independente quando houver conectores elegíveis, orçamento de memória confirmado e autorização. Uma candidata aprovada no ledger não é integrada automaticamente ao repositório, não faz merge e não modifica os pesos do modelo.
