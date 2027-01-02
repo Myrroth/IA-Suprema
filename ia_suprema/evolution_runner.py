@@ -58,10 +58,6 @@ PROPOSAL_FORMAT = {
             "hypothesis": {"type": "string", "maxLength": 500},
             "rules": {"type": "string", "maxLength": 900},
             "rationale": {"type": "string", "maxLength": 700},
-            "target_cases": {
-                "type": "array", "items": {"type": "string", "maxLength": 100},
-                "minItems": 1, "maxItems": 5, "uniqueItems": True,
-            },
             "change_mechanism": {"type": "string", "minLength": 12, "maxLength": 180},
             "success_criterion": {"type": "string", "minLength": 12, "maxLength": 180},
         },
@@ -401,19 +397,51 @@ def _latency_diagnostics(report: dict[str, Any]) -> dict[str, Any]:
 
 
 def _proposal_target_cases(report: dict[str, Any]) -> list[str]:
-    """Only let a proposal target observed failures or measured slow cases."""
+    """Rank only observed failures and slow cases, prioritizing repeat failures."""
     results = report.get("results") if isinstance(report.get("results"), list) else []
-    selected: list[str] = []
-    for item in results:
-        if isinstance(item, dict) and item.get("passed") is False and item.get("case"):
-            case_id = str(item["case"])
-            if case_id not in selected:
-                selected.append(case_id)
+    failure_counts: dict[str, int] = {}
+    slowest_seconds: dict[str, float] = {}
+    first_seen: dict[str, int] = {}
+    for index, item in enumerate(results):
+        if not isinstance(item, dict) or not item.get("case"):
+            continue
+        case_id = str(item["case"])[:100]
+        first_seen.setdefault(case_id, index)
+        seconds = item.get("seconds")
+        if isinstance(seconds, (int, float)) and not isinstance(seconds, bool):
+            slowest_seconds[case_id] = max(
+                slowest_seconds.get(case_id, 0.0), max(0.0, float(seconds))
+            )
+        if item.get("passed") is False:
+            failure_counts[case_id] = failure_counts.get(case_id, 0) + 1
+
+    failed = sorted(
+        failure_counts,
+        key=lambda case_id: (
+            -failure_counts[case_id],
+            -slowest_seconds.get(case_id, 0.0),
+            first_seen.get(case_id, 10**9),
+            case_id,
+        ),
+    )
+    selected = list(failed)
     for item in _latency_diagnostics(report).get("slowest_cases", []):
-        case_id = str(item.get("case") or "")
+        case_id = str(item.get("case") or "")[:100]
         if case_id and case_id not in selected:
             selected.append(case_id)
     return selected[:8]
+
+
+def _proposal_attempt_targets(eligible: list[str], attempt_number: int) -> list[str]:
+    """Rotate the evidence-backed case focus across retries without model-authored IDs."""
+    cases = list(dict.fromkeys(str(item) for item in eligible if str(item)))
+    if not cases:
+        return []
+    count = min(5, len(cases))
+    if len(cases) <= count:
+        return cases
+    offset = (max(0, int(attempt_number) - 1) * count) % len(cases)
+    return [cases[(offset + index) % len(cases)] for index in range(count)]
 
 
 _AGENT_VOICE_PIPELINE_TERMS = re.compile(
@@ -1143,8 +1171,9 @@ def _propose(
         raise ValueError("Esta competência não possui executor de instruções habilitado.")
     suite = suite or benchmark_suite_for_area(area)
     system = (
-        "Você é o pesquisador de otimização de prompts da Luma. Sua saída JSON contém hypothesis, rules e rationale, "
-        "e deve também incluir target_cases, change_mechanism e success_criterion quando houver falhas medidas. "
+        "Você é o pesquisador de otimização de prompts da Luma. Sua saída JSON contém hypothesis, rules e rationale; "
+        "pode incluir change_mechanism e success_criterion. O executor escolhe target_cases diretamente dos resultados "
+        "e alterna os casos de foco nas tentativas; nunca gere IDs de casos. "
         "Proponha instruções pequenas, testáveis e "
         "específicas para reduzir as falhas listadas. O escopo é somente instruções de prompt. "
         "Não alegue alterar código, runtime, memória, ferramentas, agentes, voz, modelo ou integrações. "
@@ -1156,8 +1185,9 @@ def _propose(
         "O escopo é melhorar o comportamento da competência-alvo usando as instruções existentes. "
         "Nunca recomende que toda solicitação execute uma ferramenta. "
         "A hipótese deve ter até 500 caracteres, rules até 900 e rationale até 700. "
-        "target_cases deve listar somente IDs de casos com falha ou lentidão observada (1 a 5); "
-        "change_mechanism e success_criterion devem ser específicos e verificáveis (12 a 180 caracteres). "
+        "Não gere nem selecione target_cases: o executor os fixa usando IDs medidos desta suíte. "
+        "change_mechanism e success_criterion, quando informados, devem ser específicos e verificáveis "
+        "(12 a 180 caracteres). "
         "Nunca invente casos, falhas, medições ou resultados. "
         "Retorne exclusivamente um objeto JSON simples, sem Markdown, cercas de código ou texto externo."
     )
@@ -1170,8 +1200,9 @@ def _propose(
         + json.dumps(_failure_summary(baseline), ensure_ascii=False) + "\n"
         "Diagnóstico por execução e casos mais lentos: "
         + json.dumps(_latency_diagnostics(baseline), ensure_ascii=False) + "\n"
-        "IDs elegíveis para uma proposta: "
+        "IDs elegíveis observados (não invente outros): "
         + json.dumps(_proposal_target_cases(baseline), ensure_ascii=False) + "\n"
+        "O executor escolhe automaticamente até cinco IDs para cada tentativa; não inclua target_cases no JSON. "
         "Instruções adicionais já aprovadas: " + (active_prompt or "(nenhuma)") + "\n"
         "O contrato de resposta já está definido e não deve ser alterado: não acrescente, renomeie ou remova propriedades, "
         "não mude o envelope de saída e não imponha uma serialização/rota universal para todas as tarefas. "
@@ -1205,21 +1236,27 @@ def _propose(
         history = (previous_attempts + rejected_this_round)[-15:]
         retry_note = ""
         model_history = _proposal_history_for_model(history)
+        eligible_targets = _proposal_target_cases(baseline)
+        attempt_targets = _proposal_attempt_targets(eligible_targets, attempt_number)
         if rejected_this_round:
             retry_note = (
-                "\nA tentativa anterior foi recusada. Orientação: "
+                "\nA tentativa anterior foi recusada: "
                 + _proposal_retry_guidance(rejected_this_round[-1]["result"])
-                + " Não copie a tentativa anterior nem transforme esta orientação em uma regra de saída. "
-                "Escolha uma abordagem comportamental diferente. "
+                + " Abandone o mecanismo anterior, não apenas sua redação. "
+                "A lista mechanisms_to_avoid do histórico é uma proibição para esta tentativa. "
+                "Escolha um mecanismo novo sustentado pelos casos de foco desta tentativa. "
+                "Se não houver mecanismo distinto apoiado por evidência, não invente uma correção. "
                 "Respeite: hypothesis <= 500 caracteres, rules <= 900, rationale <= 700. "
                 "Retorne somente o objeto JSON.\n"
             )
         user = (
             base_user
+            + "Casos de foco desta tentativa, escolhidos pelo executor: "
+            + json.dumps(attempt_targets, ensure_ascii=False) + "\n"
             + "Resumo neutro do histórico (sem exemplos textuais): "
             + json.dumps(model_history, ensure_ascii=False)
             + retry_note
-            + "\nCrie uma hipótese realmente nova, testável no benchmark fixo, e um sufixo cumulativo. "
+            + "\nCrie uma hipótese realmente nova, testável no benchmark fixo e limitada aos casos de foco. "
             "hypothesis deve ter no máximo 500 caracteres; rules no máximo 900; rationale no máximo 700. "
             "rules deve conter apenas instruções em português para a competência-alvo. "
             "Não inclua cabeçalhos, Markdown, cercas de código ou explicações fora do JSON. Não invente resultados."
@@ -1247,28 +1284,20 @@ def _propose(
             hypothesis = raw_hypothesis.strip()
             rules = raw_rules.strip()
             rationale = raw_rationale.strip()
-            raw_targets = proposal.get("target_cases", [])
-            if not isinstance(raw_targets, list) or any(not isinstance(item, str) for item in raw_targets):
-                raise ValueError("target_cases precisa ser uma lista de IDs textuais.")
-            target_cases = list(dict.fromkeys(item.strip() for item in raw_targets if item.strip()))
-            change_mechanism = proposal.get("change_mechanism", "")
-            success_criterion = proposal.get("success_criterion", "")
-            if not isinstance(change_mechanism, str) or not isinstance(success_criterion, str):
-                raise ValueError("change_mechanism e success_criterion precisam ser textos.")
-            eligible_targets = _proposal_target_cases(baseline)
-            if baseline.get("results") and eligible_targets:
-                if not 1 <= len(target_cases) <= 5 or any(item not in eligible_targets for item in target_cases):
-                    raise ValueError("A proposta deve selecionar de 1 a 5 casos-alvo da lista de falhas/lentidão observadas.")
-                if not 12 <= len(change_mechanism.strip()) <= 180:
-                    raise ValueError("change_mechanism deve descrever uma mudança específica em 12 a 180 caracteres.")
-                if not 12 <= len(success_criterion.strip()) <= 180:
-                    raise ValueError("success_criterion deve definir um critério verificável em 12 a 180 caracteres.")
-            else:
-                # Legacy/manual callers without per-case evidence keep backwards-compatible defaults.
-                change_mechanism = change_mechanism.strip() or hypothesis[:180]
-                success_criterion = success_criterion.strip() or (
-                    "Melhorar os casos-alvo sem regredir acurácia, p95, CPU ou memória."
-                )
+            # Case IDs come only from measured results; the language model never owns this field.
+            target_cases = attempt_targets
+            raw_mechanism = proposal.get("change_mechanism", "")
+            raw_criterion = proposal.get("success_criterion", "")
+            change_mechanism = (
+                raw_mechanism.strip()
+                if isinstance(raw_mechanism, str) and 12 <= len(raw_mechanism.strip()) <= 180
+                else " ".join((hypothesis, rules)).strip()[:180].rstrip()
+            )
+            success_criterion = (
+                raw_criterion.strip()
+                if isinstance(raw_criterion, str) and 12 <= len(raw_criterion.strip()) <= 180
+                else "Melhorar os casos-alvo sem regredir qualidade, latência p95, CPU ou memória."
+            )
             change_mechanism = change_mechanism.strip()
             success_criterion = success_criterion.strip()
             if len(hypothesis) > 500:
