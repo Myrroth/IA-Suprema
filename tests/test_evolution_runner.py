@@ -33,6 +33,7 @@ from ia_suprema.evolution_runner import (
     _reports_comparable,
     _latency_diagnostics,
     _proposal_target_cases,
+    _proposal_attempt_targets,
     PROPOSAL_FORMAT,
     _set_status,
     _sync_dashboard_baseline,
@@ -1286,6 +1287,64 @@ class EvolutionRunnerTests(unittest.TestCase):
             "e posição sintática, sem alterar prioridade de contexto ou intenção."
         )
         self.assertFalse(_repeats_previous_strategy(distinct, previous))
+
+    def test_proposal_targets_prioritize_repeated_failures_before_slow_cases(self):
+        report = {
+            "results": [
+                {"case": "failed-often", "passed": False, "seconds": 1.0},
+                {"case": "slow-success", "passed": True, "seconds": 12.0},
+                {"case": "failed-once", "passed": False, "seconds": 0.5},
+                {"case": "failed-often", "passed": False, "seconds": 1.2},
+            ]
+        }
+        targets = _proposal_target_cases(report)
+        self.assertEqual(targets[:3], ["failed-often", "failed-once", "slow-success"])
+
+    def test_proposal_attempt_targets_rotate_evidence_focus_without_inventing_ids(self):
+        eligible = [f"case-{index}" for index in range(8)]
+        first = _proposal_attempt_targets(eligible, 1)
+        second = _proposal_attempt_targets(eligible, 2)
+        third = _proposal_attempt_targets(eligible, 3)
+        self.assertEqual(first, eligible[:5])
+        self.assertEqual(second, ["case-5", "case-6", "case-7", "case-0", "case-1"])
+        self.assertEqual(third, ["case-2", "case-3", "case-4", "case-5", "case-6"])
+        self.assertTrue(all(item in eligible for item in first + second + third))
+
+    def test_prompt_proposal_uses_engine_selected_case_ids_when_model_omits_them(self):
+        import json
+
+        proposal_data = {
+            "hypothesis": "Separar datas do evento e da publicação reduz erros nos casos de pesquisa prioritários.",
+            "rules": "Em pesquisas, diferencie a data em que o fato ocorreu da data em que a fonte foi publicada ou atualizada.",
+            "rationale": "A regra trata a confusão temporal sem alterar o formato de resposta.",
+        }
+        area = {
+            "id": "research", "name": "Pesquisa e conhecimento",
+            "focus": "Fontes, evidências, datas, comparação e incerteza factual.",
+        }
+        baseline = {
+            "suite": "research",
+            "results": [
+                {"case": "event-date-confusion", "passed": False, "seconds": 2.0},
+                {"case": "slow-source-comparison", "passed": True, "seconds": 12.0},
+            ],
+            "resource_metrics": {},
+        }
+        with patch(
+            "ia_suprema.evolution_runner.request_model",
+            return_value=json.dumps(proposal_data),
+        ) as request:
+            proposal = _propose(
+                "http://127.0.0.1:12345", area, baseline, "", [], 256, suite="research"
+            )
+        self.assertEqual(
+            proposal["target_cases"],
+            ["event-date-confusion", "slow-source-comparison"],
+        )
+        self.assertTrue(proposal["change_mechanism"])
+        self.assertTrue(proposal["success_criterion"])
+        self.assertNotIn("target_cases", proposal_data)
+        self.assertIn("não inclua target_cases", request.call_args.args[2])
 
     def test_latency_diagnostics_identify_per_run_outliers_and_target_cases(self):
         report = {"results": [
