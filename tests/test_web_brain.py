@@ -545,7 +545,7 @@ class AgentProtocolProbeTests(unittest.TestCase):
                         "sessionId": "session-id", "command": "sudo",
                         "args": ["-n", "id"], "cwd": str(root),
                     })
-                    await asyncio.sleep(0)
+                    await protocol.terminals[created["terminalId"]]["reader"]
                     output = await protocol._terminal_request("terminal/output", {
                         "sessionId": "session-id", "terminalId": created["terminalId"],
                     })
@@ -558,7 +558,12 @@ class AgentProtocolProbeTests(unittest.TestCase):
         argv = list(spawn.await_args.args)
         self.assertIn("--unshare-all", argv)
         self.assertIn("--ro-bind", argv)
-        self.assertIn(["--ro-bind", str(root), "/workspace"][0], argv)
+        self.assertIn(["--ro-bind", str(root), "/workspace"], [
+            argv[index:index + 3] for index in range(len(argv) - 2)
+        ])
+        self.assertNotIn(["--bind", str(root), "/workspace"], [
+            argv[index:index + 3] for index in range(len(argv) - 2)
+        ])
         self.assertIn("sudo", argv)
         self.assertEqual(argv[-3:], ["sudo", "-n", "id"])
         self.assertIn("uid=0(root)", output["output"])
