@@ -440,7 +440,7 @@ def _proposal_attempt_targets(eligible: list[str], attempt_number: int) -> list[
     count = min(5, len(cases))
     if len(cases) <= count:
         return cases
-    offset = max(0, int(attempt_number) - 1) % len(cases)
+    offset = (max(0, int(attempt_number) - 1) * count) % len(cases)
     return [cases[(offset + index) % len(cases)] for index in range(count)]
 
 
