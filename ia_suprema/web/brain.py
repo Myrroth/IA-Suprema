@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -41,6 +42,14 @@ ACP = {
 }
 CODEX = ("codex", "app-server")
 TASK_TIMEOUT = 30 * 60
+MAX_TERMINALS_PER_TASK = 4
+MAX_TERMINAL_OUTPUT_BYTES = 1024 * 1024
+DEFAULT_TERMINAL_OUTPUT_BYTES = 64 * 1024
+TERMINAL_COMMAND_TIMEOUT_SECONDS = 300
+TERMINAL_ENV_ALLOWLIST = frozenset({
+    "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TERM",
+    "NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "FORCE_COLOR",
+})
 
 
 def _git(cwd: Path, *args: str, timeout: int = 30) -> str:
@@ -1086,6 +1095,9 @@ class AgentProtocol:
         self.seq = 0
         self.output: list[str] = []
         self.stderr: list[str] = []
+        self.session_id = ""
+        self.read_only = False
+        self.terminals: dict[str, dict[str, Any]] = {}
 
     async def _start(self):
         self.proc = await asyncio.create_subprocess_exec(
@@ -1123,17 +1135,265 @@ class AgentProtocol:
         await self._send(data)
 
     async def _server_request(self, msg):
-        method, params, rid = msg.get("method",""), msg.get("params") or {}, msg.get("id")
-        if method in {"session/request_permission","item/commandExecution/requestApproval",
-                      "item/fileChange/requestApproval","item/permissions/requestApproval"}:
+        method, params, rid = msg.get("method", ""), msg.get("params") or {}, msg.get("id")
+        if method in {
+            "session/request_permission", "item/commandExecution/requestApproval",
+            "item/fileChange/requestApproval", "item/permissions/requestApproval",
+        }:
             decision = await self.permission(self.agent, method, params)
             await self._reply(rid, decision)
-        else:
-            err = {"code":-32601,"message":"Método não suportado pelo conector IA-Suprema."}
-            data = {"id":rid,"error":err}
-            if not self.codex:
-                data["jsonrpc"] = "2.0"
-            await self._send(data)
+            return
+        if method.startswith("terminal/"):
+            try:
+                result = await self._terminal_request(method, params)
+                await self._reply(rid, result)
+            except (OSError, RuntimeError, ValueError, asyncio.TimeoutError) as exc:
+                data = {
+                    "id": rid,
+                    "error": {"code": -32000, "message": str(exc)[:700]},
+                }
+                if not self.codex:
+                    data["jsonrpc"] = "2.0"
+                await self._send(data)
+            return
+        err = {"code": -32601, "message": "Método não suportado pelo conector IA-Suprema."}
+        data = {"id": rid, "error": err}
+        if not self.codex:
+            data["jsonrpc"] = "2.0"
+        await self._send(data)
+
+    async def _capture_terminal_output(self, terminal: dict[str, Any]) -> None:
+        stream = terminal["process"].stdout
+        if stream is None:
+            return
+        while True:
+            chunk = await stream.read(8192)
+            if not chunk:
+                return
+            output = terminal["output"]
+            output.extend(chunk)
+            overflow = len(output) - terminal["output_limit"]
+            if overflow > 0:
+                del output[:overflow]
+                terminal["truncated"] = True
+
+    @staticmethod
+    def _terminal_exit_status(process) -> dict[str, Any] | None:
+        code = process.returncode
+        if code is None:
+            return None
+        terminated_by = None
+        exit_code = code
+        if code < 0:
+            exit_code = None
+            try:
+                terminated_by = signal.Signals(-code).name
+            except ValueError:
+                terminated_by = str(-code)
+        return {"exitCode": exit_code, "signal": terminated_by}
+
+    async def _terminate_terminal(self, terminal: dict[str, Any]) -> None:
+        process = terminal["process"]
+        if process.returncode is None:
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                try:
+                    process.terminate()
+                except ProcessLookupError:
+                    pass
+            try:
+                await asyncio.wait_for(process.wait(), timeout=2.0)
+            except asyncio.TimeoutError:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    try:
+                        process.kill()
+                    except ProcessLookupError:
+                        pass
+                await process.wait()
+        reader = terminal.get("reader")
+        if reader is not None and not reader.done():
+            try:
+                await asyncio.wait_for(reader, timeout=2.0)
+            except asyncio.TimeoutError:
+                reader.cancel()
+                await asyncio.gather(reader, return_exceptions=True)
+
+    async def _expire_terminal(self, terminal_id: str) -> None:
+        await asyncio.sleep(TERMINAL_COMMAND_TIMEOUT_SECONDS)
+        terminal = self.terminals.get(terminal_id)
+        if terminal is None or terminal["process"].returncode is not None:
+            return
+        terminal["timed_out"] = True
+        await self._terminate_terminal(terminal)
+        self.event("terminal_timeout", {"terminal_id": terminal_id})
+
+    async def _release_terminal(self, terminal_id: str) -> None:
+        terminal = self.terminals.pop(terminal_id, None)
+        if terminal is None:
+            return
+        watchdog = terminal.get("watchdog")
+        if watchdog is not None and watchdog is not asyncio.current_task():
+            watchdog.cancel()
+        await self._terminate_terminal(terminal)
+
+    async def _cleanup_terminals(self) -> None:
+        for terminal_id in list(self.terminals):
+            await self._release_terminal(terminal_id)
+
+    async def _terminal_request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(params, dict) or params.get("sessionId") != self.session_id:
+            raise ValueError("Sessão ACP inválida para a operação de terminal.")
+        if method == "terminal/create":
+            if len(self.terminals) >= MAX_TERMINALS_PER_TASK:
+                raise ValueError("Limite de terminais simultâneos desta tarefa atingido.")
+            bwrap = shutil.which("bwrap")
+            if not bwrap:
+                raise RuntimeError(
+                    "Execução de terminal bloqueada: Bubblewrap não está instalado; "
+                    "nenhum comando será executado fora do sandbox."
+                )
+            command = params.get("command")
+            args = params.get("args") or []
+            if (
+                not isinstance(command, str) or not command or len(command) > 256
+                or "\x00" in command
+                or not isinstance(args, list) or len(args) > 128
+                or any(not isinstance(item, str) or len(item) > 4096 or "\x00" in item for item in args)
+                or sum(len(item) for item in args) > 16000
+            ):
+                raise ValueError("Comando ou argumentos de terminal inválidos.")
+            workspace = self.cwd.resolve(strict=True)
+            requested_cwd = params.get("cwd")
+            candidate_cwd = Path(requested_cwd) if isinstance(requested_cwd, str) and requested_cwd else workspace
+            if not candidate_cwd.is_absolute():
+                raise ValueError("O diretório do terminal precisa ser absoluto.")
+            command_cwd = candidate_cwd.resolve(strict=True)
+            try:
+                relative_cwd = command_cwd.relative_to(workspace)
+            except ValueError as exc:
+                raise ValueError("O terminal só pode acessar o worktree desta tarefa.") from exc
+            if not command_cwd.is_dir():
+                raise ValueError("O diretório do terminal não existe.")
+            virtual_cwd = "/workspace" if not relative_cwd.parts else "/workspace/" + relative_cwd.as_posix()
+
+            output_limit = params.get("outputByteLimit", DEFAULT_TERMINAL_OUTPUT_BYTES)
+            if isinstance(output_limit, bool) or not isinstance(output_limit, int):
+                output_limit = DEFAULT_TERMINAL_OUTPUT_BYTES
+            output_limit = max(1024, min(MAX_TERMINAL_OUTPUT_BYTES, output_limit))
+
+            environment = {
+                "HOME": "/tmp/luma-agent-home",
+                "PATH": "/usr/local/bin:/usr/bin:/bin",
+                "TMPDIR": "/tmp",
+                "XDG_CACHE_HOME": "/tmp/luma-agent-cache",
+                "GIT_CONFIG_GLOBAL": "/dev/null",
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_TERMINAL_PROMPT": "0",
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "LANG": "C.UTF-8",
+                "TERM": "dumb",
+            }
+            supplied_env = params.get("env") or []
+            if not isinstance(supplied_env, list) or len(supplied_env) > 32:
+                raise ValueError("Ambiente do terminal inválido.")
+            for item in supplied_env:
+                if not isinstance(item, dict):
+                    raise ValueError("Variável de ambiente inválida.")
+                name, value = item.get("name"), item.get("value")
+                if (
+                    not isinstance(name, str) or name not in TERMINAL_ENV_ALLOWLIST
+                    or not isinstance(value, str) or len(value) > 256
+                    or "\x00" in value or "\n" in value or "\r" in value
+                ):
+                    raise ValueError("A tarefa tentou definir uma variável de ambiente não permitida.")
+                environment[name] = value
+
+            mount_flag = "--ro-bind" if self.read_only else "--bind"
+            sandbox_command = [
+                bwrap, "--die-with-parent", "--new-session", "--unshare-all",
+                "--ro-bind", "/", "/",
+                "--tmpfs", "/tmp",
+                "--dir", "/tmp/luma-agent-home",
+                "--dir", "/tmp/luma-agent-cache",
+                "--tmpfs", "/home",
+                "--tmpfs", "/run",
+                "--tmpfs", "/workspace",
+                mount_flag, str(workspace), "/workspace",
+                "--proc", "/proc",
+                "--dev", "/dev",
+                "--clearenv",
+            ]
+            for name, value in environment.items():
+                sandbox_command.extend(["--setenv", name, value])
+            sandbox_command.extend([
+                "--chdir", virtual_cwd, "--", command, *args,
+            ])
+            process = await asyncio.create_subprocess_exec(
+                *sandbox_command,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+                start_new_session=True,
+            )
+            terminal_id = uuid.uuid4().hex[:16]
+            terminal = {
+                "process": process,
+                "output": bytearray(),
+                "output_limit": output_limit,
+                "truncated": False,
+                "read_only": self.read_only,
+                "timed_out": False,
+                "started_at": time.monotonic(),
+            }
+            self.terminals[terminal_id] = terminal
+            terminal["reader"] = asyncio.create_task(self._capture_terminal_output(terminal))
+            terminal["watchdog"] = asyncio.create_task(self._expire_terminal(terminal_id))
+            self.event("terminal_started", {
+                "terminal_id": terminal_id, "read_only": self.read_only,
+                "workspace_writable": not self.read_only,
+            })
+            return {"terminalId": terminal_id}
+
+        terminal_id = params.get("terminalId")
+        if not isinstance(terminal_id, str) or terminal_id not in self.terminals:
+            raise ValueError("Terminal ACP inexistente ou já liberado.")
+        terminal = self.terminals[terminal_id]
+        process = terminal["process"]
+        if method == "terminal/output":
+            result = {
+                "output": bytes(terminal["output"]).decode("utf-8", "replace"),
+                "truncated": bool(terminal["truncated"]),
+            }
+            exit_status = self._terminal_exit_status(process)
+            if exit_status is not None:
+                result["exitStatus"] = exit_status
+            return result
+        if method == "terminal/wait_for_exit":
+            remaining = max(
+                0.0,
+                TERMINAL_COMMAND_TIMEOUT_SECONDS - (time.monotonic() - terminal["started_at"]),
+            )
+            if process.returncode is None:
+                try:
+                    await asyncio.wait_for(process.wait(), timeout=remaining)
+                except asyncio.TimeoutError as exc:
+                    terminal["timed_out"] = True
+                    await self._terminate_terminal(terminal)
+                    raise RuntimeError("O comando excedeu o limite de cinco minutos do sandbox.") from exc
+            reader = terminal.get("reader")
+            if reader is not None:
+                await reader
+            return self._terminal_exit_status(process) or {"exitCode": None, "signal": None}
+        if method == "terminal/kill":
+            await self._terminate_terminal(terminal)
+            return {}
+        if method == "terminal/release":
+            await self._release_terminal(terminal_id)
+            return {}
+        raise ValueError("Método de terminal ACP não suportado.")
 
     async def _notification(self, msg):
         method, params = msg.get("method",""), msg.get("params") or {}
@@ -1200,7 +1460,7 @@ class AgentProtocol:
                 {
                     "protocolVersion": 1,
                     "clientInfo": {"name": "ia-suprema", "version": "0.2.0"},
-                    "clientCapabilities": {"fs": {}, "terminal": {}},
+                    "clientCapabilities": {"terminal": bool(shutil.which("bwrap"))},
                 },
                 deadline,
             )
@@ -1214,8 +1474,10 @@ class AgentProtocol:
             )
             if not session.get("sessionId"):
                 raise RuntimeError("O agente ACP não abriu uma sessão de diagnóstico.")
+            self.session_id = str(session["sessionId"])
             return {"agent_id": self.agent, "protocol": "ACP", "ready": "true"}
         finally:
+            await self._cleanup_terminals()
             await self._stop()
 
     async def _stop(self) -> None:
@@ -1267,12 +1529,13 @@ class AgentProtocol:
             else:
                 await self._request("initialize", {"protocolVersion":1,
                     "clientInfo":{"name":"ia-suprema","version":"0.2.0"},
-                    "clientCapabilities":{"fs":{},"terminal":{}}}, deadline)
+                    "clientCapabilities":{"terminal":bool(shutil.which("bwrap"))}}, deadline)
                 await self._send({"jsonrpc":"2.0","method":"initialized","params":{}})
                 session = await self._request("session/new", {"cwd":str(self.cwd),"mcpServers":[]}, deadline)
                 sid = session.get("sessionId")
                 if not sid:
                     raise RuntimeError("O agente ACP não retornou sessionId.")
+                self.session_id = str(sid)
                 await self._request("session/prompt", {"sessionId":sid,
                     "prompt":[{"type":"text","text":prompt}]}, deadline)
             return "".join(self.output).strip() or "O agente concluiu sem emitir resposta textual."
