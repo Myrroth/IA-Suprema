@@ -32,8 +32,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from ia_suprema.config import APP_DATA_DIR, DEFAULT_DB
+from ia_suprema.config import APP_DATA_DIR, DEFAULT_DB, Settings
 from ia_suprema.agent import RESPONSE_SCHEMA
+from ia_suprema.runtime import LocalModelRuntime
 from ia_suprema.evolution import (
     AREAS, EXECUTOR_REGISTRY, EvolutionStore, area_executor_status,
     assess_candidate, benchmark_suite_for_area, normalize_metrics, supported_areas,
@@ -49,6 +50,50 @@ LOCK_FILE = EVOLUTION_DIR / "runner.lock"
 MAX_PROMPT_CHARS = 2200
 MAX_MEMORY_MIB = 4096
 ALLOWED_CYCLE_COUNTS = (1, 2, 3, 4, 5, 10, 50, 100)
+
+
+def _ensure_model_runtime(base_url: str) -> LocalModelRuntime | None:
+    """Start/attach the configured local model before any cycle is created.
+
+    Explicit non-default endpoints remain caller-managed and are only verified.
+    The returned runtime is intentionally kept alive by the caller for the run.
+    """
+    settings = Settings.load()
+    local_endpoint = f"http://127.0.0.1:{settings.port}"
+    if str(base_url or "").rstrip("/") != local_endpoint:
+        verify_model_endpoint(base_url)
+        return None
+
+    runtime = LocalModelRuntime(settings, attach_existing=True)
+    _set_status(
+        state="starting",
+        stage="model_startup",
+        message=(
+            "Verificando o modelo local. Se o servidor estiver parado, "
+            "a Luma vai iniciá-lo automaticamente."
+        ),
+    )
+    try:
+        runtime.start(startup_timeout=180)
+        verify_model_endpoint(base_url)
+    except Exception as exc:
+        # Never leave a process that this runner started behind if it did not
+        # become a usable OpenAI-compatible model endpoint. Attached runtimes
+        # are protected by LocalModelRuntime.stop() and are never terminated.
+        try:
+            runtime.stop()
+        except Exception:
+            pass
+        raise RuntimeError(
+            "O modelo local não ficou pronto para o Autopiloto. "
+            + str(exc)
+        ) from exc
+    _set_status(
+        state="starting",
+        stage="startup",
+        message="Modelo local pronto; preparando a execução do ciclo.",
+    )
+    return runtime
 
 PROPOSAL_FORMAT = {
     "type": "json_schema",
@@ -2432,6 +2477,9 @@ def run_agent_evolution(
         except BlockingIOError as exc:
             raise RuntimeError("Já existe um executor autônomo de evolução em execução.") from exc
 
+        # Bring up the CPU-local inference endpoint before creating any cycle
+        # or starting ACP agents, so a missing server cannot leave a phantom run.
+        model_runtime = _ensure_model_runtime(base_url)
         memory_budget = _shared_memory_budget()
         if not memory_budget.get("enforced"):
             raise RuntimeError(
@@ -2452,7 +2500,6 @@ def run_agent_evolution(
                 "confirmado. Agentes prontos: " + (", ".join(available_agents) or "nenhum")
                 + (". " + " | ".join(details) if details else ".")
             )
-        verify_model_endpoint(base_url)
         store = EvolutionStore(DEFAULT_DB)
         voice_ready = _voice_benchmark_readiness()
         allowed_area_ids = {
@@ -2783,7 +2830,8 @@ def run(
         except BlockingIOError as exc:
             raise RuntimeError("Já existe um executor autônomo de evolução em execução.") from exc
 
-        verify_model_endpoint(base_url)
+        # Auto-start or attach to the CPU-local llama-server before measuring.
+        model_runtime = _ensure_model_runtime(base_url)
         store = EvolutionStore(DEFAULT_DB)
         overview = store.overview()
         area_counts = {item["id"]: int(item["created"]) for item in overview.get("areas", [])}
