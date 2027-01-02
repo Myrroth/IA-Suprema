@@ -6,6 +6,56 @@ from ia_suprema.config import Settings
 from ia_suprema.runtime import LocalModelRuntime
 
 
+class RuntimeReadinessTests(unittest.TestCase):
+    def test_readiness_reports_online_only_when_health_and_models_api_are_ready(self):
+        runtime = LocalModelRuntime(Settings())
+        with patch.object(runtime, "ready", return_value=True), patch.object(
+            runtime, "_models_api_ready", return_value=True
+        ), patch("ia_suprema.runtime.shutil.which", return_value=None):
+            readiness = runtime.readiness()
+        self.assertTrue(readiness["online"])
+        self.assertTrue(readiness["available"])
+        self.assertFalse(readiness["can_start"])
+        self.assertEqual(readiness["state"], "online")
+
+    def test_stopped_model_is_startable_when_binary_and_gguf_exist(self):
+        runtime = LocalModelRuntime(Settings(model_path="/tmp/luma-model.gguf"))
+        with patch.object(runtime, "ready", return_value=False), patch(
+            "ia_suprema.runtime.shutil.which", return_value="/usr/bin/llama-server"
+        ), patch("ia_suprema.runtime.Path.is_file", return_value=True):
+            readiness = runtime.readiness()
+        self.assertFalse(readiness["online"])
+        self.assertTrue(readiness["can_start"])
+        self.assertTrue(readiness["available"])
+        self.assertTrue(readiness["will_start_on_demand"])
+        self.assertEqual(readiness["state"], "stopped_startable")
+
+    def test_missing_binary_or_model_blocks_local_evolution(self):
+        runtime = LocalModelRuntime(Settings(model_path="/tmp/missing-model.gguf"))
+        with patch.object(runtime, "ready", return_value=False), patch(
+            "ia_suprema.runtime.shutil.which", return_value=None
+        ), patch("ia_suprema.runtime.Path.is_file", return_value=False):
+            readiness = runtime.readiness()
+        self.assertFalse(readiness["online"])
+        self.assertFalse(readiness["can_start"])
+        self.assertFalse(readiness["available"])
+        self.assertEqual(readiness["state"], "unavailable")
+        self.assertIn("llama-server", readiness["reason"])
+        self.assertIn("GGUF", readiness["reason"])
+
+    def test_unhealthy_existing_port_is_not_reported_as_safe_to_start(self):
+        runtime = LocalModelRuntime(Settings(model_path="/tmp/luma-model.gguf"))
+        with patch.object(runtime, "ready", return_value=True), patch.object(
+            runtime, "_models_api_ready", return_value=False
+        ), patch("ia_suprema.runtime.shutil.which", return_value="/usr/bin/llama-server"), patch(
+            "ia_suprema.runtime.Path.is_file", return_value=True
+        ):
+            readiness = runtime.readiness()
+        self.assertEqual(readiness["state"], "unhealthy")
+        self.assertFalse(readiness["available"])
+        self.assertFalse(readiness["can_start"])
+
+
 class RuntimeReasoningTests(unittest.TestCase):
     def _run_chat(self, supported: bool, budget: int, response_tokens: int = 2200):
         runtime = LocalModelRuntime(Settings())
