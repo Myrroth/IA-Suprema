@@ -89,6 +89,8 @@ TOOL_CATALOG: list[dict[str, Any]] = [
     {"name": "web_fetch", "description": "Abre uma página pública HTTP/HTTPS e extrai texto para leitura. Bloqueia endereços locais, privados e redirecionamentos para eles.", "arguments": {"url": "URL pública"}},
     {"name": "trusted_web_search", "description": "Pesquisa fatos apenas em domínios explicitamente aprovados na allowlist local; retorna títulos e trechos de descoberta.", "arguments": {"query": "termos da pesquisa factual"}},
     {"name": "trusted_web_fetch", "description": "Abre somente domínios da allowlist e valida cada redirecionamento; extrai título, autor e datas fornecidas pela página.", "arguments": {"url": "URL de fonte aprovada"}},
+    {"name": "list_trusted_sources", "description": "Lista fontes pesquisadas e metadados persistidos; use apenas quando o usuário pedir para ver as fontes.", "arguments": {"query": "filtro opcional por título, domínio ou consulta (vazio para todas)", "limit": "limite inteiro entre 1 e 30"}},
+    {"name": "open_trusted_source", "description": "Abre no Brave uma fonte previamente registrada e ainda permitida na allowlist. Exige aprovação explícita; nunca abra fontes automaticamente.", "arguments": {"source_id": "ID de 12 caracteres retornado pela pesquisa/listagem"}},
     {"name": "github_inspect_repository", "description": "Consulta somente leitura, em uma operação, metadados, branch padrão, branches disponíveis, PR opcional e commits recentes. Use para pedidos que reúnam esses dados.", "arguments": {"repo": "proprietario/repositorio", "branch": "branch para consultar commits; vazio usa a padrão", "pr_number": "número do PR; vazio omite", "limit": "quantidade de commits de 1 a 20"}},
     {"name": "github_list_commits", "description": "Lista commits remotos recentes de uma branch GitHub; vazio usa a branch padrão.", "arguments": {"repo": "proprietario/repositorio", "branch": "branch remota; vazio usa a padrão", "limit": "quantidade de 1 a 20"}},
     {"name": "github_repo_status", "description": "Consulta metadados do repositório GitHub usando a sessão autenticada do GitHub CLI.", "arguments": {"repo": "proprietario/repositorio"}},
@@ -269,6 +271,20 @@ class ToolExecutor:
         if name == "control_desktop":
             optional.add("text")
             required.discard("text")
+        if name == "list_trusted_sources":
+            source_query = arguments.get("query", "")
+            if not isinstance(source_query, str) or len(source_query) > 120:
+                raise SafetyError("O filtro de fontes deve ser um texto de até 120 caracteres.")
+            try:
+                source_limit = int(arguments.get("limit", ""))
+            except (TypeError, ValueError) as exc:
+                raise SafetyError("O limite de fontes deve ser um inteiro entre 1 e 30.") from exc
+            if not 1 <= source_limit <= 30:
+                raise SafetyError("O limite de fontes deve ser um inteiro entre 1 e 30.")
+        if name == "open_trusted_source" and not re.fullmatch(
+            r"[a-f0-9]{12}", str(arguments.get("source_id", ""))
+        ):
+            raise SafetyError("ID de fonte inválido; use o identificador retornado pela pesquisa.")
         if name == "control_desktop_visual":
             action = arguments.get("action")
             x, y, scroll_y = arguments.get("x"), arguments.get("y"), arguments.get("scroll_y")
@@ -665,6 +681,20 @@ class ToolExecutor:
         from .research import fetch_trusted_webpage
         try:
             return fetch_trusted_webpage(url, self.settings.trusted_research_domains)
+        except (ValueError, RuntimeError) as exc:
+            raise SafetyError(str(exc)) from exc
+
+    def _tool_list_trusted_sources(self, query: str, limit: str) -> str:
+        from .research import list_trusted_sources
+        try:
+            return list_trusted_sources(query, limit)
+        except (ValueError, RuntimeError) as exc:
+            raise SafetyError(str(exc)) from exc
+
+    def _tool_open_trusted_source(self, source_id: str) -> str:
+        from .research import open_trusted_source
+        try:
+            return open_trusted_source(source_id, self.settings.trusted_research_domains)
         except (ValueError, RuntimeError) as exc:
             raise SafetyError(str(exc)) from exc
 

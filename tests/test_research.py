@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from ia_suprema.config import Settings
+from ia_suprema.research_audit import ResearchEvidenceStore
 from ia_suprema.research import (
     _PageMetadataParser, _SearchParser, _TrustedRedirect, _ensure_no_publish_secrets,
     _format_source_date, _url_is_trusted, _validate_public_url, fetch_trusted_webpage,
@@ -178,13 +179,21 @@ class ResearchSafetyTests(unittest.TestCase):
             {"title": "Impostor", "url": "https://evil-docs.python.org.example/fake",
              "snippet": "Untrusted."},
         ]
-        with patch("ia_suprema.research._duckduckgo_search", return_value=results) as search:
-            answer = search_trusted_web("Python documentation", ["docs.python.org"])
-        self.assertIn("Official documentation", answer)
-        self.assertIn("docs.python.org", answer)
-        self.assertNotIn("Lookalike", answer)
-        self.assertNotIn("Impostor", answer)
-        search.assert_called_once()
+        with tempfile.TemporaryDirectory() as temporary:
+            audit = ResearchEvidenceStore(Path(temporary) / "audit.sqlite3")
+            with patch("ia_suprema.research._research_audit_store", return_value=audit), \
+                 patch("ia_suprema.research._duckduckgo_search", return_value=results) as search:
+                answer = search_trusted_web("Python documentation", ["docs.python.org"])
+            self.assertIn("ID DA FONTE:", answer)
+            self.assertIn("Official documentation", answer)
+            self.assertIn("docs.python.org", answer)
+            self.assertNotIn("Lookalike", answer)
+            self.assertNotIn("Impostor", answer)
+            saved = audit.list_sources("Python documentation")
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(saved[0]["state"], "discovered")
+            self.assertEqual(saved[0]["url"], "https://docs.python.org/3/library/")
+            search.assert_called_once()
 
     def test_trusted_search_fails_closed_when_allowlist_is_empty(self):
         with patch("ia_suprema.research._duckduckgo_search") as search:
@@ -259,18 +268,27 @@ class ResearchSafetyTests(unittest.TestCase):
                 return "https://docs.python.org/3/reference/"
 
         opener = SimpleNamespace(open=Mock(return_value=Response()))
-        with patch("ia_suprema.research._validate_public_url", side_effect=lambda value: value), \
-             patch("ia_suprema.research.urllib.request.build_opener", return_value=opener):
-            result = fetch_trusted_webpage(
-                "https://docs.python.org/3/reference/", ["docs.python.org"]
-            )
-        self.assertIn("URL FINAL VALIDADA: https://docs.python.org/3/reference/", result)
-        self.assertIn("TÍTULO: Documento", result)
-        self.assertIn("AUTOR: Autoria oficial", result)
-        self.assertIn("DATA DE PUBLICAÇÃO", result)
-        self.assertIn("2026-11-30T00:00:00", result)
-        self.assertIn("DATA DO ACONTECIMENTO", result)
-        self.assertIn("Texto comprovado.", result)
+        with tempfile.TemporaryDirectory() as temporary:
+            audit = ResearchEvidenceStore(Path(temporary) / "audit.sqlite3")
+            with patch("ia_suprema.research._research_audit_store", return_value=audit), \
+                 patch("ia_suprema.research._validate_public_url", side_effect=lambda value: value), \
+                 patch("ia_suprema.research.urllib.request.build_opener", return_value=opener):
+                result = fetch_trusted_webpage(
+                    "https://docs.python.org/3/reference/", ["docs.python.org"]
+                )
+            self.assertIn("ID DA FONTE REGISTRADA:", result)
+            self.assertIn("URL FINAL VALIDADA: https://docs.python.org/3/reference/", result)
+            self.assertIn("TÍTULO: Documento", result)
+            self.assertIn("AUTOR: Autoria oficial", result)
+            self.assertIn("DATA DE PUBLICAÇÃO", result)
+            self.assertIn("2026-11-30T00:00:00", result)
+            self.assertIn("DATA DO ACONTECIMENTO", result)
+            self.assertIn("Texto comprovado.", result)
+            saved = audit.list_sources("", 5)
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(saved[0]["state"], "fetched")
+            self.assertEqual(saved[0]["published_at"], "2026-11-30")
+            self.assertEqual(len(saved[0]["content_sha256"]), 64)
 
     def test_trusted_fetch_rejects_unapproved_initial_and_final_domains(self):
         class Headers:

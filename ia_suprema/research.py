@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import hashlib
 import email.utils
 import html
 import ipaddress
@@ -17,6 +18,8 @@ import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
+
+from .research_audit import ResearchEvidenceStore
 
 
 USER_AGENT = "Luma-Research/1.0 (local personal assistant)"
@@ -377,6 +380,68 @@ def search_web(query: str, limit: int = 6) -> str:
     )
 
 
+def _research_audit_store() -> ResearchEvidenceStore:
+    return ResearchEvidenceStore()
+
+
+def list_trusted_sources(query: str = "", limit: int = 10) -> str:
+    """List source IDs and stored provenance; called only when the user asks to see sources."""
+    if not isinstance(query, str) or len(query) > 120:
+        raise ValueError("O filtro de fontes deve ter até 120 caracteres.")
+    try:
+        count = max(1, min(30, int(limit)))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("O limite de fontes deve ser um inteiro entre 1 e 30.") from exc
+    sources = _research_audit_store().list_sources(query, count)
+    if not sources:
+        return "Ainda não há fontes de pesquisa registradas para esse filtro."
+    lines = ["FONTES REGISTRADAS — itens descobertos não foram necessariamente abertos ou verificados:"]
+    for item in sources:
+        lines.append(
+            f"ID: {item['id']} | ESTADO: {item['state']} | DOMÍNIO: {item['domain']}\n"
+            f"TÍTULO: {item['title'] or '(sem título)'}\n"
+            f"AUTOR: {item['author'] or '(não fornecido)'} | "
+            f"PUBLICAÇÃO: {item['published_at'] or '(não fornecida)'} | "
+            f"ATUALIZAÇÃO: {item['modified_at'] or '(não fornecida)'}\n"
+            f"URL: {item['url']}\n"
+            f"TRECHO: {(item['excerpt'] or item['search_snippet'] or '(sem trecho registrado)')[:700]}\n"
+            f"SHA-256 DO TEXTO EXTRAÍDO: {item['content_sha256'] or '(ainda não calculado)'}"
+        )
+    return "\n\n".join(lines)[:12000]
+
+
+def open_trusted_source(source_id: str, trusted_domains: list[str]) -> str:
+    """Open only a previously recorded, still-allowlisted URL in Brave after explicit approval."""
+    source = _research_audit_store().get_source(source_id)
+    if source is None:
+        raise ValueError("A fonte registrada não foi encontrada.")
+    safe_url = _validate_public_url(str(source.get("url") or ""))
+    domains = _trusted_domain_list(trusted_domains)
+    if not _url_is_trusted(safe_url, domains):
+        raise ValueError("A fonte não pertence mais à allowlist atual; a abertura foi bloqueada.")
+    browser = None
+    for executable_name in ("brave", "brave-browser", "brave-browser-stable"):
+        browser = shutil.which(executable_name)
+        if browser:
+            break
+    if not browser:
+        raise RuntimeError(
+            "Brave não foi encontrado no PATH. Instale/adicione o executável Brave e tente novamente."
+        )
+    try:
+        subprocess.Popen(
+            [browser, safe_url],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            close_fds=True,
+        )
+    except OSError as exc:
+        raise RuntimeError("Não foi possível abrir a fonte no Brave: " + str(exc)[:240]) from exc
+    return f"Fonte {source_id} encaminhada ao Brave."
+
+
 def search_trusted_web(
     query: str, trusted_domains: list[str], limit: int = 6
 ) -> str:
@@ -413,16 +478,26 @@ def search_trusted_web(
             if isinstance(item, dict) and _url_is_trusted(str(item.get("url", "")), domains)
         ]
         if accepted:
+            audit = _research_audit_store()
             lines = [
                 "RESULTADOS DE DESCOBERTA EM DOMÍNIOS DA ALLOWLIST. "
                 "A allowlist restringe o domínio, mas não garante a qualidade de cada artigo. "
-                "Abra as fontes com trusted_web_fetch antes de tratá-las como evidência:"
+                "Trechos do buscador não são evidência; abra as fontes com trusted_web_fetch:"
             ]
             for number, item in enumerate(accepted[:limit], 1):
-                host = urllib.parse.urlsplit(str(item["url"])).hostname or ""
+                url = str(item["url"])
+                host = urllib.parse.urlsplit(url).hostname or ""
+                source_id = audit.record_discovery(
+                    query,
+                    url=url,
+                    domain=host,
+                    title=str(item.get("title") or ""),
+                    snippet=str(item.get("snippet") or ""),
+                )
                 lines.append(
-                    f"{number}. {item.get('title', '(sem título)')}\n"
-                    f"DOMÍNIO: {host}\nURL: {item['url']}\n"
+                    f"{number}. ID DA FONTE: {source_id}\n"
+                    f"TÍTULO: {item.get('title', '(sem título)')}\n"
+                    f"DOMÍNIO: {host}\nURL: {url}\n"
                     f"Trecho do buscador (não verificado): {item.get('snippet') or '(sem resumo)'}"
                 )
             return "\n\n".join(lines)[:10000]
@@ -472,8 +547,19 @@ def fetch_trusted_webpage(url: str, trusted_domains: list[str]) -> str:
     text_parser.feed(source)
     body = re.sub(r"\n{3,}", "\n\n", " ".join(text_parser.parts)).strip()
     host = urllib.parse.urlsplit(final_url).hostname or ""
+    source_id = _research_audit_store().record_fetch(
+        url=final_url,
+        domain=host,
+        title=metadata.get("title", ""),
+        author=metadata.get("author", ""),
+        published_at=metadata.get("published", ""),
+        modified_at=metadata.get("modified", ""),
+        excerpt=body[:1600],
+        content_sha256=hashlib.sha256(body.encode("utf-8")).hexdigest(),
+    )
     return (
         "FONTE DENTRO DA ALLOWLIST (a lista valida o domínio, não a veracidade do artigo).\n"
+        f"ID DA FONTE REGISTRADA: {source_id}\n"
         f"URL FINAL VALIDADA: {final_url}\n"
         f"DOMÍNIO: {host}\n"
         f"TÍTULO: {metadata.get('title') or '(não fornecido)'}\n"

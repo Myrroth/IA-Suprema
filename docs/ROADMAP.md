@@ -82,10 +82,12 @@ O protocolo dos ciclos e a separação entre benchmark e fine-tuning estão desc
 - [x] Implementar pesquisa web local, com ferramentas genéricas e ferramentas factuais separadas para busca/leitura de páginas sem abrir painéis ou links na conversa.
 - [x] Usar lista configurável de domínios confiáveis em settings.json, com defaults para documentação oficial, órgãos públicos, universidades, organismos internacionais e veículos/editoriais identificados.
 - [x] Validar o domínio inicial e cada redirecionamento; extrair autor e datas publicadas pela página, e instruir a Luma a distinguir publicação de acontecimento e declarar metadados ausentes.
-- [ ] Guardar internamente título, domínio, data e trecho usado para auditoria e verificação.
+- [x] Guardar em SQLite privado título, domínio, autoria, datas de publicação/atualização, trecho extraído, consulta de origem, estado e SHA-256; limitar a retenção a 500 registros.
 - [x] Mostrar por padrão uma síntese própria, sem URLs; declarar explicitamente quando a allowlist não sustentar a resposta e nunca promover busca genérica a fonte confiável.
-- [ ] Permitir que o usuário peça para ver as fontes ou abra a página no Brave, sem exibi-las automaticamente.
+- [x] Permitir que o usuário peça a listagem das fontes registradas e abra uma fonte no Brave por ID, somente após pedido explícito e revalidação da allowlist atual.
 
+
+A pesquisa registra fontes descobertas e consultadas no banco SQLite privado compartilhado, com IDs estáveis, metadados fornecidos pela página, trechos limitados e hash do texto extraído. A listagem só é invocada quando solicitada; a abertura no Brave usa um ID registrado, exige aprovação e valida novamente o domínio contra a allowlist vigente. A retenção é limitada a 500 fontes.
 
 ## Marco 8 — Painel web e sessões de agentes (protótipo 0.1)
 
