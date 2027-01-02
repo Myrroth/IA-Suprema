@@ -51,7 +51,10 @@ class EvolutionRunnerTests(unittest.TestCase):
     def test_default_local_endpoint_starts_or_attaches_runtime_before_evolution(self):
         settings = __import__("ia_suprema.config", fromlist=["Settings"]).Settings()
         runtime = Mock()
-        with patch("ia_suprema.evolution_runner.Settings.load", return_value=settings), patch(
+        with patch(
+            "ia_suprema.evolution_runner._shared_memory_budget",
+            return_value={"enforced": True},
+        ), patch("ia_suprema.evolution_runner.Settings.load", return_value=settings), patch(
             "ia_suprema.evolution_runner.LocalModelRuntime", return_value=runtime
         ) as runtime_factory, patch(
             "ia_suprema.evolution_runner.verify_model_endpoint", return_value=["Qwen local"]
@@ -68,6 +71,9 @@ class EvolutionRunnerTests(unittest.TestCase):
 
     def test_explicit_nondefault_model_endpoint_is_verified_without_local_autostart(self):
         with patch(
+            "ia_suprema.evolution_runner._shared_memory_budget",
+            return_value={"enforced": True},
+        ), patch(
             "ia_suprema.evolution_runner.Settings.load",
             return_value=__import__("ia_suprema.config", fromlist=["Settings"]).Settings(),
         ), patch("ia_suprema.evolution_runner.LocalModelRuntime") as runtime_factory, patch(
@@ -82,7 +88,10 @@ class EvolutionRunnerTests(unittest.TestCase):
         settings = __import__("ia_suprema.config", fromlist=["Settings"]).Settings()
         runtime = Mock()
         runtime.start.side_effect = RuntimeError("modelo GGUF ausente")
-        with patch("ia_suprema.evolution_runner.Settings.load", return_value=settings), patch(
+        with patch(
+            "ia_suprema.evolution_runner._shared_memory_budget",
+            return_value={"enforced": True},
+        ), patch("ia_suprema.evolution_runner.Settings.load", return_value=settings), patch(
             "ia_suprema.evolution_runner.LocalModelRuntime", return_value=runtime
         ), patch("ia_suprema.evolution_runner.verify_model_endpoint") as verify:
             with self.assertRaisesRegex(RuntimeError, "modelo GGUF ausente"):
@@ -90,6 +99,18 @@ class EvolutionRunnerTests(unittest.TestCase):
         runtime.stop.assert_called_once()
         verify.assert_not_called()
 
+
+    def test_missing_shared_memory_limit_blocks_before_loading_or_starting_model(self):
+        with patch(
+            "ia_suprema.evolution_runner._shared_memory_budget",
+            return_value={"enforced": False, "reason": "slice 4 GiB sem swap ausente"},
+        ), patch("ia_suprema.evolution_runner.Settings.load") as load_settings, patch(
+            "ia_suprema.evolution_runner.LocalModelRuntime"
+        ) as runtime_factory:
+            with self.assertRaisesRegex(RuntimeError, "4 GiB"):
+                _ensure_model_runtime("http://127.0.0.1:12345")
+        load_settings.assert_not_called()
+        runtime_factory.assert_not_called()
 
     def test_agent_proposal_receives_rejected_strategies_as_data(self):
         previous = [{
