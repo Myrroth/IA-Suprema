@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from ia_suprema.agent import load_evolution_prompt_suffix
 from ia_suprema.evolution_runner import (
