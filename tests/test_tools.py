@@ -54,8 +54,17 @@ class ToolSecurityTests(unittest.TestCase):
     def test_agent_inventory_distinguishes_detected_clis_from_delegation_connectors(self):
         fake_manager = Mock()
         fake_manager.catalog.return_value = [
-            {"id": "codex", "name": "Codex", "installed": True, "executable": "/usr/bin/codex"},
-            {"id": "claude", "name": "Claude Code", "installed": True, "executable": "/usr/bin/claude"},
+            {
+                "id": "codex", "name": "Codex", "installed": True, "executable": "/usr/bin/codex",
+                "capabilities": ["coding", "test_execution"],
+                "limitations": ["Login é verificado no início da tarefa."],
+                "cost_model": "account_plan_or_usage", "cost_note": "Plano/conta; preço exato não consultado.",
+            },
+            {
+                "id": "claude", "name": "Claude Code", "installed": True, "executable": "/usr/bin/claude",
+                "capabilities": ["coding"], "limitations": ["CLI sem conector neste fluxo."],
+                "cost_model": "account_plan_or_usage", "cost_note": "Plano/conta; preço não consultado.",
+            },
         ]
         fake_manager._find_executable.side_effect = lambda name: (
             "/usr/bin/" + name if name == "codex" else None
@@ -70,6 +79,10 @@ class ToolSecurityTests(unittest.TestCase):
         self.assertTrue(agents["codex"]["usable_for_task_delegation"])
         self.assertEqual(agents["codex"]["authentication_status"], "not_checked")
         self.assertFalse(agents["codex"]["connector_handshake_verified"])
+        self.assertEqual(agents["codex"]["capabilities"], ["coding", "test_execution"])
+        self.assertEqual(agents["codex"]["cost_model"], "account_plan_or_usage")
+        self.assertIn("preço exato não consultado", agents["codex"]["cost_note"])
+        self.assertTrue(agents["claude"]["limitations"])
         self.assertTrue(agents["claude"]["installed"])
         self.assertFalse(agents["claude"]["usable_for_task_delegation"])
 

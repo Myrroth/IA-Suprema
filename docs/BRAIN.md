@@ -54,6 +54,8 @@ Na interface de terminal, a ponte autenticada acompanha a tarefa até o estado f
 
 As sessões PTY interativas continuam independentes e não recebem mensagens automaticamente: o fluxo de delegação acima é o caminho para enviar uma tarefa e receber seu resultado pela conversa da Luma.
 
+O catálogo de auxiliares expõe capacidades, limitações conhecidas e uma classe de custo, sem inventar valores monetários: `account_plan_or_usage` indica dependência da conta/plano; `provider_or_model` indica que o CLI pode ser open-source, mas o modelo/provedor selecionado pode cobrar; `local_hardware_only` identifica inferência local sem tarifa de API, ainda sujeita a RAM, CPU, armazenamento e energia. Uma CLI detectada não prova login, handshake, crédito disponível nem custo final. Esses estados só são confirmados quando a tarefa é iniciada ou no provedor correspondente.
+
 Tarefas de pesquisa somente leitura não recebem memória compartilhada nem histórico de outras tarefas. O pedido tem um limite conservador de tamanho; quando o provedor rejeita explicitamente a janela de contexto, a equipe pode reenviar uma única versão resumida, preservando objetivo, evidências e critérios. Falhas de autorização, autenticação ou pesquisa não são tratadas como estouro de contexto nem repetidas automaticamente.
 
 ## Central de missões

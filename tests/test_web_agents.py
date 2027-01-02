@@ -12,6 +12,30 @@ class AgentRegistryTests(unittest.TestCase):
         self.assertIn("codex", ids)
         self.assertIn("ollama", ids)
 
+    def test_catalog_exposes_capabilities_limitations_and_cost_class_without_inventing_prices(self):
+        with tempfile.TemporaryDirectory() as temp:
+            manager = AgentManager(workspace=Path(temp))
+            manager._find_executable = lambda _name: None
+            catalog = {item["id"]: item for item in manager.catalog()}
+
+        self.assertEqual(set(catalog), {agent.id for agent in AGENTS})
+        for item in catalog.values():
+            self.assertTrue(item["capabilities"])
+            self.assertTrue(item["limitations"])
+            self.assertIn(
+                item["cost_model"],
+                {"account_plan_or_usage", "provider_or_model", "local_hardware_only"},
+            )
+            self.assertTrue(item["cost_note"])
+            self.assertNotIn("$", item["cost_note"])
+            self.assertNotIn("R$", item["cost_note"])
+
+        self.assertEqual(catalog["ollama"]["cost_model"], "local_hardware_only")
+        self.assertIn("RAM", catalog["ollama"]["cost_note"])
+        self.assertEqual(catalog["goose"]["cost_model"], "provider_or_model")
+        self.assertIn("no ACP/Codex connector", " ".join(catalog["devin"]["limitations"]))
+        self.assertIn("no ACP/Codex connector", " ".join(catalog["claude"]["limitations"]))
+
     def test_workspace_root_is_authorized(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
