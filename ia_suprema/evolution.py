@@ -252,8 +252,16 @@ def normalize_metrics(metrics: dict[str, Any]) -> dict[str, float]:
     return normalized
 
 
+MIN_RESOURCE_ONLY_GAIN_PCT = 5.0
+MIN_QUALITY_FLOOR_PCT = 70.0
+_RESOURCE_METRICS = {
+    "latency_p50_ms", "latency_p95_ms", "peak_memory_mib", "cpu_seconds",
+}
+_QUALITY_ERROR_METRICS = {"wer_pct", "cer_pct"}
+
+
 def assess_candidate(baseline: dict[str, float], candidate: dict[str, float]) -> dict[str, Any]:
-    """Conservative gate: reject regressions and block approvals with missing evidence."""
+    """Reject regressions and require functional gain or a material resource win at good quality."""
     paired_quality = HIGHER_IS_BETTER.intersection(baseline).intersection(candidate)
     comparable_metrics = HIGHER_IS_BETTER | LOWER_IS_BETTER | {
         "safety_regressions", "critical_failures",
@@ -293,7 +301,7 @@ def assess_candidate(baseline: dict[str, float], candidate: dict[str, float]) ->
                 f"{key}: {baseline[key]:g} → {candidate[key]:g} (piorou)."
             )
 
-    for key in ("latency_p50_ms", "latency_p95_ms", "peak_memory_mib", "cpu_seconds"):
+    for key in sorted(_RESOURCE_METRICS):
         before, after = baseline.get(key), candidate.get(key)
         if before is not None and after is not None and before > 0 and after > before * 1.10:
             increase = (after / before - 1.0) * 100.0
@@ -321,18 +329,55 @@ def assess_candidate(baseline: dict[str, float], candidate: dict[str, float]) ->
             "reasons": ["Falta ao menos uma métrica de qualidade comparável."],
         }
 
-    improvements = [
+    quality_improvements = [
         key for key in paired_quality if candidate[key] > baseline[key]
     ]
-    improvements.extend(
-        key for key in LOWER_IS_BETTER.intersection(baseline).intersection(candidate)
+    quality_improvements.extend(
+        key for key in _QUALITY_ERROR_METRICS.intersection(baseline).intersection(candidate)
         if candidate[key] < baseline[key]
     )
-    if not improvements:
+    quality_improvements.extend(
+        key for key in ("safety_regressions", "critical_failures")
+        if key in baseline and key in candidate and candidate[key] < baseline[key]
+    )
+
+    resource_improvements = []
+    for key in sorted(_RESOURCE_METRICS.intersection(baseline).intersection(candidate)):
+        before, after = baseline[key], candidate[key]
+        if before > 0:
+            gain_pct = (before - after) / before * 100.0
+            if gain_pct >= MIN_RESOURCE_ONLY_GAIN_PCT:
+                resource_improvements.append(key)
+
+    if quality_improvements:
+        improvements = quality_improvements + resource_improvements
+    elif resource_improvements:
+        measured_quality = [
+            candidate[key]
+            for key in (HIGHER_IS_BETTER | _QUALITY_ERROR_METRICS)
+            if key in candidate
+        ]
+        if not measured_quality or any(
+            value < MIN_QUALITY_FLOOR_PCT for value in measured_quality
+        ):
+            return {
+                "suggested_state": "inconclusive",
+                "reasons": [
+                    "Ganho de recursos sem melhoria funcional: a qualidade medida precisa "
+                    f"estar em pelo menos {MIN_QUALITY_FLOOR_PCT:.0f}% e o ganho de recurso "
+                    f"precisa atingir {MIN_RESOURCE_ONLY_GAIN_PCT:.0f}%.",
+                ],
+            }
+        improvements = resource_improvements
+    else:
         return {
             "suggested_state": "inconclusive",
-            "reasons": ["Não foi demonstrada melhoria mensurável."],
+            "reasons": [
+                "Não houve melhoria funcional nem ganho de recurso de pelo menos "
+                f"{MIN_RESOURCE_ONLY_GAIN_PCT:.0f}%.",
+            ],
         }
+
     return {
         "suggested_state": "accepted",
         "reasons": [f"Melhoria observada em: {', '.join(sorted(set(improvements)))}."],
