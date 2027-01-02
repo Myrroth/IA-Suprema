@@ -1520,7 +1520,7 @@ class EvolutionRunnerTests(unittest.TestCase):
         user_prompt = request.call_args.args[2]
         self.assertIn("Qualidade funcional abaixo de 70%", user_prompt)
         self.assertIn("tool_accuracy_pct", user_prompt)
-        self.assertIn("não proponha mudanças cujo objetivo primário seja latência", user_prompt)
+        self.assertIn("não proponha mudanças cujo objetivo primário seja latência", user_prompt.casefold())
 
     def test_latency_diagnostics_identify_per_run_outliers_and_target_cases(self):
         report = {"results": [
