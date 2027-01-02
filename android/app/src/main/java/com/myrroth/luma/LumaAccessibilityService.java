@@ -77,6 +77,8 @@ public class LumaAccessibilityService extends AccessibilityService {
     private void collectMatches(AccessibilityNodeInfo node, String wanted,
                                 List<AccessibilityNodeInfo> matches, int depth) {
         if (node == null || depth > 20 || matches.size() > 5) return;
+        // Never use the current value of an editable/password field as a remote target.
+        if (node.isEditable() || node.isPassword()) return;
         CharSequence text = node.getText();
         CharSequence description = node.getContentDescription();
         if ((equalsText(text, wanted) || equalsText(description, wanted)) && node.isVisibleToUser()) {
@@ -118,7 +120,8 @@ public class LumaAccessibilityService extends AccessibilityService {
 
     private void collectVisibleText(AccessibilityNodeInfo node, JSONArray items, int depth) throws Exception {
         if (node == null || depth > 20 || items.length() >= 150) return;
-        if (AccessibilityContentPolicy.canExposeText(node.isVisibleToUser(), node.isPassword())) {
+        if (AccessibilityContentPolicy.canExposeText(
+                node.isVisibleToUser(), node.isEditable(), node.isPassword())) {
             CharSequence text = node.getText();
             CharSequence description = node.getContentDescription();
             String value = AccessibilityContentPolicy.safeText(text, false, 500);
@@ -130,6 +133,8 @@ public class LumaAccessibilityService extends AccessibilityService {
                         .put("class", String.valueOf(node.getClassName())));
             }
         }
+        // Editable/password subtrees may expose values through descendants; do not traverse them.
+        if (node.isEditable() || node.isPassword()) return;
         for (int i = 0; i < node.getChildCount() && items.length() < 150; i++) {
             collectVisibleText(node.getChild(i), items, depth + 1);
         }
