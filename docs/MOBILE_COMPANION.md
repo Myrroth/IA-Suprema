@@ -8,7 +8,7 @@ O companion Android nativo mantém o chat compartilhado com o cérebro Luma do n
 - Pareamento autenticado pelo login web existente; token aleatório exclusivo do dispositivo, armazenado criptografado com AES-GCM no Android Keystore. O notebook persiste somente SHA-256 do token.
 - Serviço de primeiro plano remoteMessaging, iniciado pelo usuário, com notificação persistente e botão para parar.
 - Notificações de novas respostas da Luma quando o companion está em segundo plano, com deduplicação local e acesso ao chat completo ao tocar no aviso.
-- Heartbeat, fila de comandos por aparelho, resultados, revogação e expiração; comandos atrasados não são repetidos automaticamente.
+- Heartbeat, fila de comandos por aparelho, resultados, revogação e expiração; comandos atrasados não são repetidos automaticamente. O estado de conclusão é determinado pelo servidor, não pelo JSON de resultado do telefone. O histórico terminal mantém até 500 resultados antigos e os resultados dos últimos dois minutos; itens terminais com mais de 30 dias são removidos.
 - Acessibilidade Android para iniciar app por pacote, navegação global, clique em um único texto acessível, digitar em campo editável já focado e leitura da árvore acessível da janela atual.
 - Notification Listener separado para ler notificações ativas quando o usuário habilita o acesso nas Configurações do Android.
 - No notebook, ferramentas android_* são integradas ao executor normal e continuam fora da allowlist autônoma: ações precisam ser aprovadas no notebook antes de chegar ao celular.
