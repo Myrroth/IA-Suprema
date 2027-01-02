@@ -53,11 +53,18 @@ ALLOWED_CYCLE_COUNTS = (1, 2, 3, 4, 5, 10, 50, 100)
 
 
 def _ensure_model_runtime(base_url: str) -> LocalModelRuntime | None:
-    """Start/attach the configured local model before any cycle is created.
+    """Enforce the shared resource cap, then start/attach the model before any cycle.
 
     Explicit non-default endpoints remain caller-managed and are only verified.
     The returned runtime is intentionally kept alive by the caller for the run.
     """
+    memory_budget = _shared_memory_budget()
+    if memory_budget.get("enforced") is not True:
+        raise RuntimeError(
+            "O Autopiloto foi bloqueado antes de iniciar o modelo porque o limite "
+            "compartilhado de 4 GiB com swap desativado não foi confirmado. "
+            + str(memory_budget.get("reason") or "")
+        )
     settings = Settings.load()
     local_endpoint = f"http://127.0.0.1:{settings.port}"
     if str(base_url or "").rstrip("/") != local_endpoint:
@@ -2477,15 +2484,9 @@ def run_agent_evolution(
         except BlockingIOError as exc:
             raise RuntimeError("Já existe um executor autônomo de evolução em execução.") from exc
 
-        # Bring up the CPU-local inference endpoint before creating any cycle
-        # or starting ACP agents, so a missing server cannot leave a phantom run.
+        # Resource enforcement happens inside this preflight before the model
+        # process or any ACP agent is started, and before a cycle is created.
         model_runtime = _ensure_model_runtime(base_url)
-        memory_budget = _shared_memory_budget()
-        if not memory_budget.get("enforced"):
-            raise RuntimeError(
-                "A evolução multiagente foi bloqueada porque o limite compartilhado de 4 GiB "
-                "com swap desativado não foi confirmado. " + str(memory_budget.get("reason") or "")
-            )
         bridge = BrainBridgeClient()
         inventory = bridge.inventory()
         available_agents = inventory.get("delegatable_agents") or []
@@ -2830,7 +2831,8 @@ def run(
         except BlockingIOError as exc:
             raise RuntimeError("Já existe um executor autônomo de evolução em execução.") from exc
 
-        # Auto-start or attach to the CPU-local llama-server before measuring.
+        # The shared 4 GiB / no-swap limit is verified before model startup.
+        # The same guard protects prompt-only and multiagent evolution.
         model_runtime = _ensure_model_runtime(base_url)
         store = EvolutionStore(DEFAULT_DB)
         overview = store.overview()
