@@ -477,7 +477,8 @@ class EvolutionAgentTeam:
             f"ESCOPO: {_clip_prompt_text(profile.get('scope') or 'Melhoria limitada ao objetivo e aos critérios.', 360)}\n"
             f"FOCO DA PESQUISA: {_clip_prompt_text(profile.get('research_focus') or 'Investigar causa observável e riscos.', 440)}\n"
             "Leia somente os arquivos e testes diretamente relacionados ao objetivo. "
-            "Diferencie fatos observados de hipóteses; não modifique arquivos nem execute comandos.\n\n"
+            "Diferencie fatos observados de hipóteses; não modifique arquivos. Quando necessário, use apenas "
+            "inspeções locais pelo terminal ACP isolado em Bubblewrap, sem rede, com o worktree somente leitura.\n\n"
             f"OBJETIVO:\n{_clip_prompt_text(objective, 1050)}\n\n"
             f"CONTEXTO:\n{_clip_prompt_text(context, 1500)}\n\n"
             f"CRITÉRIOS DE SUCESSO:\n{_clip_prompt_text(success_criteria, 520)}\n"
@@ -616,8 +617,9 @@ class EvolutionAgentTeam:
 
         review_prompt = (
             "[REVISÃO DE CÓDIGO — SOMENTE LEITURA]\n"
-            "PAPEL: revisor independente. Revise o diff e os resultados sem alterar arquivos "
-            "ou executar comandos. Procure bugs, regressões, falhas de segurança, mudanças fora "
+            "PAPEL: revisor independente. Revise o diff e os resultados sem alterar arquivos. "
+            "Use somente inspeções locais no terminal ACP isolado em Bubblewrap, com o worktree somente leitura. "
+            "Procure bugs, regressões, falhas de segurança, mudanças fora "
             "do escopo, testes frágeis e descumprimento dos critérios. Não aceite a conclusão "
             "do implementador sem evidência.\n"
             f"PERFIL ESPECIALIZADO: {profile_id or 'genérico'}\n"
